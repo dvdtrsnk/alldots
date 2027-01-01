@@ -6,11 +6,13 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.LockRefusal
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionReads
+import cz.alldots.app.domain.CollectionScope
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FacetResult
 import cz.alldots.app.domain.HEALTH_RECORDS_KEY
 import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemTenants
+import cz.alldots.app.domain.LastingIds
 import cz.alldots.app.domain.NewItemRule
 import cz.alldots.app.domain.OpenCollection
 import cz.alldots.app.domain.OpenedCollection
@@ -71,6 +73,7 @@ class CollectionViewModel internal constructor(
     private val tenants: ItemTenants = ItemTenants(),
     private val own: Tenant = Tenant.Personal,
     choices: ProjectChoices? = null,
+    private val lastingIds: LastingIds = LastingIds.Unchanged,
 ) : ScreenViewModel<CollectionState, CollectionAction, CollectionEffect>(
     CollectionState(inSpace = access != null, readOnly = access?.readOnly?.value == true),
 ) {
@@ -90,12 +93,16 @@ class CollectionViewModel internal constructor(
             AppModuleKey.ofModule(config.ownerModuleId)
         }
     private var facets: List<FacetResult> = emptyList()
+
+    /** [CollectionConfig.subtreeOf] as the server knew it at the last read. */
+    private var subtreeOf = config.subtreeOf
     private var loadJob: Job? = null
     private var moreJob: Job? = null
     private var sheetJob: Job? = null
     private val host =
         FlowHost<CollectionState, CollectionEffect>(viewModelScope, { state.value }, { update(it) }, { emit(it) })
-    private val adding = CollectionWriteFlow(host, writes, config, { loaded?.opened?.database }, ::query, undo, own)
+    private val adding =
+        CollectionWriteFlow(host, writes, ::relationOfNew, { loaded?.opened?.database }, ::query, undo, own)
     private val reader = CollectionReader(reads, config)
     private val schema = CollectionSchemaFollower(reads, openCollection, config)
     private val showSaving: () -> Unit = {
@@ -168,11 +175,21 @@ class CollectionViewModel internal constructor(
     override val lifelong: (CollectionState) -> CollectionState
         get() = { state ->
             val rule = newItemRule(state.header?.key, own, recordProject())
-            val canCreate = state.canCreate && rule != NewItemRule.NONE
-            state.copy(inSpace = access != null, readOnly = readOnly, canCreate = canCreate)
+            // A list of items that nothing new can be tied to takes no new item and no upload.
+            val linked = config.scope !is CollectionScope.Matching || relationOfNew() != null
+            state.copy(
+                inSpace = access != null,
+                readOnly = readOnly,
+                canCreate = state.canCreate && rule != NewItemRule.NONE && linked,
+                canUpload = state.canUpload && linked,
+            )
         }
 
-    private fun recordProject(): String? = config.relationFor()?.takeIf { it.first == PROJECTS_RELATION }?.second
+    /** What a new item or an uploaded file is linked by; `null` before the database is read. */
+    private fun relationOfNew(): Pair<String, String>? =
+        loaded?.let { reads.relationOfNew(it.opened.database, config.scope) }
+
+    private fun recordProject(): String? = relationOfNew()?.takeIf { it.first == PROJECTS_RELATION }?.second
 
     private fun followRecordRefusals(space: SpaceAccess) {
         viewModelScope.launch {
@@ -325,11 +342,16 @@ class CollectionViewModel internal constructor(
                     inputs = Inputs(quickKey = chip?.key, isTable = inputs.isTable)
                     val page = reader.read(inputs, database, null)
                     val opened = schema.follow(opening.value, page.items())
+                    askSubtree()
                     ensureActive()
                     publish(opened, page, previous = emptyList())
                 }
             }
         }
+    }
+
+    private suspend fun askSubtree() {
+        subtreeOf = config.subtreeOf?.let { lastingIds.of(it) }
     }
 
     /** Runs the current inputs again from the first page, over the rows that are still shown. */
@@ -341,6 +363,7 @@ class CollectionViewModel internal constructor(
         loadJob = viewModelScope.launch {
             val page = reader.read(inputs, current.opened.database, null)
             val opened = schema.follow(current.opened, page.items())
+            askSubtree()
             ensureActive()
             publish(opened, page, previous = emptyList())
             if (state.value.filterSheet != null) loadFacets()
@@ -361,7 +384,7 @@ class CollectionViewModel internal constructor(
         val current = loaded ?: return
         if (layout !in state.value.layouts) return
         inputs = inputs.copy(layout = layout)
-        update { collectionState(current, inputs, facets, it, tree, config.subtreeOf) }
+        update { collectionState(current, inputs, facets, it, tree, subtreeOf) }
     }
 
     private fun loadMore() {
@@ -374,6 +397,7 @@ class CollectionViewModel internal constructor(
             val database = current.opened.database
             val page = reader.read(inputs, database, cursor)
             val opened = schema.follow(current.opened, page.items())
+            askSubtree()
             ensureActive()
             when (page) {
                 is Answer.Rejected -> update { it.copy(loadingMore = false) }
@@ -422,7 +446,7 @@ class CollectionViewModel internal constructor(
     /** Shows [now] as the loaded answer, as a move between sections changes one of its items. */
     private fun show(now: CollectionLoaded) {
         loaded = now
-        update { collectionState(now, inputs, facets, it, tree, config.subtreeOf) }
+        update { collectionState(now, inputs, facets, it, tree, subtreeOf) }
     }
 
     private fun publish(opened: OpenedCollection, page: Answer<CollectionRead>, previous: List<CollectionItem>) {
@@ -451,7 +475,7 @@ class CollectionViewModel internal constructor(
                     (earlier + read.page.unavailableProjects).distinct(),
                 )
                 loaded = now
-                update { collectionState(now, inputs, facets, it, tree, config.subtreeOf) }
+                update { collectionState(now, inputs, facets, it, tree, subtreeOf) }
             }
         }
     }

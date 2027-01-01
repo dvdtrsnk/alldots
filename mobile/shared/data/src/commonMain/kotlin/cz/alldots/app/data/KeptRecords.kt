@@ -15,17 +15,19 @@ private val ID_IN_TEXT = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-
  * texts. Which items those are, the kept answers say (`sharedRecord`). All of them go at once, as an answer does not
  * say which record a file or subpage is of. A page with a text the server does not hold stays: a record of a shared
  * project is read-only and has none, so such a page is one the person wrote that the text of a record only links.
+ * Answers whether anything was deleted.
  */
-internal suspend fun OfflineStore.purgeRecords(account: String, space: String, gone: MailGone) {
+internal suspend fun OfflineStore.purgeRecords(account: String, space: String, gone: MailGone): Boolean {
     val records = answersOf(account, space).flatMapTo(mutableSetOf()) { (_, body) -> recordIdsIn(body) }
     val named = (gone as? MailGone.Named)?.let { it.ids + it.items.map { item -> item.second } }
-    if (records.isEmpty() || (named != null && named.none { it in records })) return
+    if (records.isEmpty() || (named != null && named.none { it in records })) return false
     // A subpage that was only ever opened is named by the text of the page that links it.
     val linked = records.flatMap { id -> linkedFrom(account, id, space) }
     withContext(NonCancellable) {
         purge(account, space, records)
         using(account, keeping = false) { (records + linked).forEach { pages.deleteUnwritten(account, it, space) } }
     }
+    return true
 }
 
 /** The ids the kept page of [itemId] and the pages it links name. */
@@ -40,7 +42,8 @@ private suspend fun OfflineStore.linkedFrom(account: String, itemId: String, spa
     return found
 }
 
-private fun recordIdsIn(body: String): Set<String> {
+/** The `id` and `itemId` of every object of the kept answer [body] that carries the mark `sharedRecord`. */
+internal fun recordIdsIn(body: String): Set<String> {
     val found = mutableSetOf<String>()
     fun walk(element: JsonElement) {
         when (element) {

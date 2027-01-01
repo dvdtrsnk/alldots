@@ -4,7 +4,6 @@ import cz.alldots.app.core.EntityRef
 import cz.alldots.app.core.EventLock
 import cz.alldots.app.core.EventMergeRefusal
 import cz.alldots.app.core.EventResponse
-import cz.alldots.app.core.EventShareRefusal
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.LockRefusal
@@ -149,18 +148,6 @@ data class ItemDetailsState(
     val privateNote: String = "",
     /** Whether the item of a space is in the member's day by the rule and their value; `null` outside a space. */
     val inMyDay: Boolean? = null,
-    /** The personal event is on a writable calendar of an internet account, so it can move into a space. */
-    val canShare: Boolean = false,
-    /** The spaces the person is an owner or an editor of, to move the event into; empty until they are read. */
-    val shareSpaces: List<ShareSpace> = emptyList(),
-    /** The space whose projects [shareProjects] lists, `null` before one was asked for. */
-    val shareProjectsSpaceId: String? = null,
-    val shareProjects: List<ProjectRef> = emptyList(),
-    val shareProjectsPhase: ChoicesPhase = ChoicesPhase.IDLE,
-    /** The event is being moved into a space. */
-    val sharing: Boolean = false,
-    /** Why the server refused to move the event; the event is as it was. */
-    val shareRefusal: EventShareRefusal? = null,
     /** The space events this personal event looks like, which the person may merge it into; empty until read. */
     val mergeProposals: List<ItemMergeProposal> = emptyList(),
     /** The event is being merged into a space event, or was: no proposal can be decided and no edit made. */

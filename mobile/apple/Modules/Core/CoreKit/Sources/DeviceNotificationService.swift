@@ -27,6 +27,9 @@ public protocol DeviceNotificationService: AnyObject {
     /// Where a notification with `payload` (`NotificationPayload.strings(of:)` of its user info) leads, or nil.
     func target(of payload: [String: String]) -> NotificationTarget?
 
+    /// Whether a notification with `payload` is of the space `spaceId`.
+    func belongs(_ payload: [String: String], toSpace spaceId: String) -> Bool
+
     /// The `userInfo` of the local notification of `reminder`, which `target(of:)` reads back when it is tapped.
     func userInfo(of reminder: DeviceReminder) -> [String: String]
 

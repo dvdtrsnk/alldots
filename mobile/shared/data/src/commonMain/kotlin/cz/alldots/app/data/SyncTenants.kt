@@ -5,6 +5,10 @@ import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncTopic
 import cz.alldots.app.domain.Tenant
 import io.ktor.http.HttpMethod
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.Serializable
 
 /**
@@ -16,6 +20,7 @@ internal class SyncTenants(
     private val changes: SyncChanges,
     private val offline: OfflineLayer?,
     private val timeoutMillis: Long,
+    private val sweep: ItemSweep,
 ) {
     private val positions = SyncPositions(api, offline, timeoutMillis)
 
@@ -43,6 +48,7 @@ internal class SyncTenants(
         val caught = tenants.associate { it.space to positions.changeOf(it, askedBy) }
         dropMail(caught)
         offline?.connected(caught.getValue(null).change, spaces.map { caught.getValue(it).change })
+        sweep.caughtUp(caught)
         caught.values.forEach { it.applied() }
         databaseKeys.clear()
         tenants.forEach { databaseKeys[it.space] = it.caughtUp?.databaseKeys ?: readDatabaseKeys(it.space) }
@@ -62,6 +68,7 @@ internal class SyncTenants(
         val shared = spaces.map { positions.catchUp(it) }
         dropMail(spaces.zip(shared).toMap())
         offline?.connected(personal.change, shared.map { it.change })
+        sweep.caughtUp(spaces.zip(shared).toMap())
         (listOf(personal) + shared).forEach { it.applied() }
         databaseKeys.clear()
         (listOf(null) + spaces).forEach { space -> databaseKeys[space] = readDatabaseKeys(space) }
@@ -69,7 +76,10 @@ internal class SyncTenants(
         return emptyList()
     }
 
-    /** Drops what the catch-up of each tenant says may be gone of its mail, before the windows are told to read. */
+    /**
+     * Drops what the catch-up of each tenant says may be gone of its mail and health records, before the windows are
+     * told to read.
+     */
     private suspend fun dropMail(caught: Map<out String?, Caught>) {
         val account = positions.account() ?: return
         caught.forEach { (space, tenant) ->
@@ -96,13 +106,17 @@ internal class SyncTenants(
     }
 
     /**
-     * What a `spaces` frame does: the list of the spaces is read, then the offline layer is told that anything may
-     * have changed, and every topic of the personal tenant and of each listed space is raised. `false`, having done
-     * none of it, when the list cannot be read.
+     * What a `spaces` frame does: the list of the spaces is read, the mail and health records that may have left a
+     * listed space are dropped, then the offline layer is told that anything may have changed, and every topic of the personal tenant
+     * and of each listed space is raised. `false`, having done none of it, when the list cannot be read.
      */
     suspend fun followSpaces(): Boolean {
         val spaces = api.spaces.refresh(requestTimeoutMillis = timeoutMillis) ?: return false
+        val caught = positions.catchUpKept(offline, spaces)
+        dropMail(caught)
         offline?.connected(KeptChange.Everything)
+        sweep.spacesChanged(spaces)
+        caught.values.forEach { it.applied() }
         raiseEveryTopic(spaces.sorted())
         return true
     }
@@ -123,6 +137,22 @@ internal class SyncTenants(
                     .mapNotNull { database -> database.key?.let { database.databaseId to it } }
                     .toMap()
         }
+}
+
+/**
+ * What changed since its cursor in each space of [spaces] the device keeps mail or a health record of. The reads run at
+ * the same time, so that they hold the caller for one time limit at most.
+ */
+private suspend fun SyncPositions.catchUpKept(offline: OfflineLayer?, spaces: Collection<String>): Map<String, Caught> {
+    val account = account()
+    if (offline == null || account == null) return emptyMap()
+    val keeping = spaces.filter { offline.keepsMailOrRecords(account, it) }
+    return coroutineScope {
+        // Started undispatched: a read takes its cursor before the next one starts.
+        keeping.map { space -> async(start = CoroutineStart.UNDISPATCHED) { space to catchUp(space) } }
+            .awaitAll()
+            .toMap()
+    }
 }
 
 @Serializable

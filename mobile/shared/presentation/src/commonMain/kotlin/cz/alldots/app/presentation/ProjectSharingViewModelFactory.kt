@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.domain.LastingIds
 import cz.alldots.app.domain.ProjectSharingRepository
 import cz.alldots.app.domain.SpacesRepository
 import kotlinx.coroutines.flow.Flow
@@ -17,10 +18,11 @@ class ProjectSharingViewModelFactory(
     private val sharing: ProjectSharingRepository,
     private val spaces: SpacesRepository,
     private val changes: Flow<Unit> = emptyFlow(),
+    private val lastingIds: LastingIds = LastingIds.Unchanged,
 ) {
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun sharingViewModel(projectId: String): ProjectSharingViewModel =
-        ProjectSharingViewModel(projectId, sharing, spaces, changes)
+        ProjectSharingViewModel(projectId, sharing, spaces, changes, lastingIds)
 
     fun invitationsViewModel(): ProjectInvitationsViewModel = ProjectInvitationsViewModel(spaces, changes)
 }

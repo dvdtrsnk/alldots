@@ -158,7 +158,7 @@ final class NoteBlockHandle {
         guard let (first, last) = rows(of: moving) else { return nil }
         var target = editor.rows.rows.indices.first { view.rowRect($0).midY > point.y } ?? editor.rows.count
         if (first...(last + 1)).contains(target) { target = first }
-        let levels = editor.outline.dropLevels(before: target, moving: moving, folded: editor.folded)
+        let levels = editor.outline.dropLevels(before: target, moving: moving, folded: editor.closed)
         let wanted = level + Int(((point.x - origin.x) / editor.style.step).rounded())
         return NoteDrop(blockIds: ids, target: target, indent: min(max(wanted, levels.lowerBound), levels.upperBound))
     }

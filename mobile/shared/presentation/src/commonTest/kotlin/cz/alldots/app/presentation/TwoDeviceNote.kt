@@ -67,18 +67,21 @@ internal class DeviceNotePages(private val server: SharedNoteServer, private val
         }
     }
 
-    override suspend fun read(itemId: String): RepositoryResult<PageDocument> = lock.withLock {
+    override suspend fun read(itemId: String): RepositoryResult<PageDocument> = heldBack() ?: lock.withLock {
         val waiting = local
         if (waiting != null) push(waiting, waiting) else if (keptAt != signal) fetch()
         RepositoryResult.Content(PageDocument(local ?: base, "$version", onServer = base))
     }
+
+    override fun author(): String? = "me"
 
     override suspend fun replace(
         itemId: String,
         markdown: String,
         etag: String,
         base: String,
-    ): RepositoryResult<PageWrite> = lock.withLock {
+        author: String?,
+    ): RepositoryResult<PageWrite> = heldBack() ?: lock.withLock {
         val current = local ?: this.base
         val text = if (current == base) markdown else NoteMerge.merge(base, markdown, current)
         push(text, markdown)
@@ -122,10 +125,15 @@ internal class DeviceNotePages(private val server: SharedNoteServer, private val
     }
 
     override suspend fun info(itemId: String): RepositoryResult<NotePageInfo> =
-        RepositoryResult.Content(NotePageInfo("Note", emptyList(), "2026-11-01T10:00:00Z", emptyList()))
+        heldBack() ?: RepositoryResult.Content(NotePageInfo("Note", emptyList(), "2026-11-01T10:00:00Z", emptyList()))
 
-    override suspend fun subpageFromBlock(itemId: String, blockId: String) = RepositoryResult.Content(null)
-    override suspend fun duplicateSubpage(pageItemId: String) = RepositoryResult.Content(Unit)
-    override suspend fun restoreSubpages(pageItemIds: List<String>) = RepositoryResult.Content(Unit)
-    override suspend fun rename(pageItemId: String, title: String, over: String?) = RepositoryResult.Content(Unit)
+    override suspend fun subpageFromBlock(itemId: String, blockId: String) =
+        heldBack() ?: RepositoryResult.Content(null)
+
+    override suspend fun duplicateSubpage(pageItemId: String) = heldBack() ?: RepositoryResult.Content(Unit)
+
+    override suspend fun restoreSubpages(pageItemIds: List<String>) = heldBack() ?: RepositoryResult.Content(Unit)
+
+    override suspend fun rename(pageItemId: String, title: String, over: String?) =
+        heldBack() ?: RepositoryResult.Content(Unit)
 }

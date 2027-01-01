@@ -31,6 +31,9 @@ client is not served from this host.
 - `host/alldots-deploy` — the root deploy helper (`/usr/local/sbin/alldots-deploy`).
 - `host/alldots-ssh-entry` — the forced command of every deploy key.
 - `host/alldots-egress`, `host/alldots-egress.service` — container egress rules.
+- `host/alldots-backup`, `.service`, `.timer` — the nightly backup of prod; `host/alldots-backup-expired`
+  is its retention rule and `host/alldots-restore-database` restores one (below).
+- `mini/` — the nightly pull of the backups to the Mac mini.
 
 ## Separation
 
@@ -42,10 +45,12 @@ directories `/srv/alldots/<env>/data/{files,mail-attachments}`, the secret files
 keys. Only Caddy and the firewall are shared.
 
 - Postgres sits on the `db` network only, which is `internal`: no route out of the host and none
-  to anything but its own environment's api container. Nothing publishes the Postgres port.
-- The api container owns the environment's network namespace; `ai-gateway`, `agents` and
-  `transcribe` join it (`network_mode: service:api`), so the gateway stays on `127.0.0.1:3002` as
-  the services expect and is never published. Only the API port is published, on the host's
+  to anything but its own environment's network namespace and the one-shot `migrate` and
+  `db-roles` containers. Nothing publishes the Postgres port.
+- The `netns` container owns the environment's network namespace and runs nothing else; `api`,
+  `ai-gateway`, `agents` and `transcribe` join it (`network_mode: service:netns`), so the gateway
+  stays on `127.0.0.1:3002` as the services expect and is never published, and a service that
+  crashes and restarts keeps the network of the others. Only the API port is published, on the host's
   loopback, for Caddy.
 - `alldots-egress` rejects new connections from either `edge` bridge to `10/8`, `172.16/12`,
   `192.168/16`, `169.254/16` (cloud metadata) and `100.64/10`, which covers the other
@@ -104,8 +109,8 @@ key; dev accepts a full commit SHA or a release tag.
 1. unpacks the archive (at most 256 MB) as the environment's user and builds
    `alldots-<env>/backend:<label>` and `alldots-<env>/postgres:<label>` on the host;
 2. compares the SHA-256 of the baseline migrations with the one the database was created from.
-   On a change, dev drops its database and data and starts from an empty one; prod refuses until
-   an operator runs `alldots-deploy prod reset-database`
+   On a change, dev drops its database and data and starts from an empty one; prod refuses
+   the deploy; never answer that with `reset-database`, which destroys the owner's data
    ([migrations-and-seeding.md](../../docs/architecture/migrations-and-seeding.md));
 3. starts Postgres, runs `migrate` (migrations, queue schema, seed, tenancy verification as the
    owner role) and `db-roles` (the runtime roles' passwords);
@@ -142,12 +147,151 @@ only when both labels have the same baseline.
   `/var/lib/alldots-<env>/.ssh/authorized_keys` as
   `restrict,command="/usr/local/lib/alldots/alldots-ssh-entry <env>" <key>`.
 - `alldots-deploy <env> status`, `alldots-deploy <env> reset-database` (drops the environment's
-  database and data; root only).
+  database and data; root only; never on prod, which holds the owner's data).
 - An operator running `alldots-deploy prod deploy <full-sha>` as root may deploy a commit to prod,
   for bringing up a host before a release can run on it.
 - Logs: `journalctl -t alldots-<env>-api-1` (likewise `-agents-1`, `-transcribe-1`,
   `-ai-gateway-1`, `-postgres-1`), Caddy in `journalctl -u caddy`.
 
-Not part of this deployment: backups, the restore test, the dead-man ping and the stdio MCP
+Not part of this deployment: a scheduled restore test, the dead-man ping and the stdio MCP
 sandbox. Their systemd-era scripts are described in [`deploy/README.md`](../README.md) and do not
 run on the Docker host.
+
+## Backups
+
+Only prod is backed up. `alldots-backup.timer` runs `alldots-backup` at 02:30 host time and writes
+to `/var/backups/alldots/prod` (`root:root 0700`):
+
+- `snapshots/<UTC stamp>/` — `database.dump` (custom format, without the rows of `tenant_keys`),
+  `roles.sql` (roles without passwords), `files/`, `mail-attachments/`, `env/` with
+  `CREDENTIALS_MASTER_KEY`, `compose.env`, `manifest.json` (deployed version, baseline hash) and
+  `SHA256SUMS`. The newest of each of the last 14 days and 8 weeks that have one are kept;
+  unchanged files are hard links between snapshots.
+- `keys/<UTC stamp>/` — `tenant-keys.dump` and `tenant-deletions.ledger`; the newest of each
+  of the last 7 days that have one are kept. They are apart
+  because deleting a tenant's key is what makes its secrets unreadable
+  ([tenancy-and-security.md](../../docs/architecture/tenancy-and-security.md#third-party-secrets)).
+- `last-success` — stamp and version of the newest complete run.
+
+A backup holds the deploy lock while it dumps and copies, so a deploy or `status` started in that
+minute is refused and can be repeated. A failed run exits non-zero, shows in
+`systemctl --failed` and `journalctl -u alldots-backup`, and leaves `last-success` unchanged. A
+backup by hand is `systemctl start alldots-backup.service`.
+
+The second copy is on the Mac mini, which pulls it; the host has no access to the Mini.
+`mini/install.sh`, run there from a checkout, installs `alldots-backup-pull` into
+`~/Developer/Services/alldots-backup/` (`0700`) and the launchd agent `cz.alldots.backup-pull`
+(04:30, over ssh with the operator's root key). It verifies each `SHA256SUMS` and keeps 30 daily and
+12 weekly snapshots and 7 daily keys. `pull.log` ends with `FAILED` after a failure, which includes
+a host whose newest backup is older than 30 hours; `last-success` there is the newest stamp it holds.
+
+Both copies contain every secret of prod in clear text: whoever can read them can read everything.
+
+## Restoring
+
+Run as root on the host, in one shell. The snapshot can be of any age; the keys
+directory is always the newest one. Nothing here touches dev.
+
+```sh
+B=/var/backups/alldots/prod
+SNAPSHOT="$B/snapshots/<stamp>"
+KEYS="$(ls -d "$B"/keys/* | tail -n 1)"
+prod() { docker compose -f /usr/local/lib/alldots/compose.yml -p alldots-prod --env-file /srv/alldots/prod/compose.env --profile ai "$@"; }
+```
+
+1. On a new host, or when the copy on the host is lost, copy the backup from the Mini to
+   `/var/backups/alldots/prod` first (`rsync -a snapshots keys`, `chown -R root:root`). On a new host
+   run `provision.sh`, then replace the generated secrets **before the first deploy**:
+   `cp "$SNAPSHOT"/env/*.env /srv/alldots/prod/env/ && chmod 0600 /srv/alldots/prod/env/*.env`.
+2. If `alldots-deploy prod status` does not report the `version` of `$SNAPSHOT/manifest.json`, deploy that
+   label. When its baseline differs from the running one, the deploy is refused: stop and
+   ask the owner, because going on means deleting the current database and files.
+3. Stop the nightly backup and the services, restore the database and the files. A backup taken before
+   step 5 would lack the later deletions and become the newest keys directory:
+
+   ```sh
+   systemctl stop alldots-backup.timer alldots-backup.service
+   prod stop api agents transcribe ai-gateway
+   alldots-restore-database alldots-prod-postgres-1 "$SNAPSHOT" "$KEYS"
+   for d in files mail-attachments; do
+     rsync -a --delete --chown=alldots-prod:alldots-prod "$SNAPSHOT/$d/" "/srv/alldots/prod/data/$d/"
+   done
+   ```
+
+4. Check the ledger of deletions before it is replayed. The step works on a copy and leaves the one
+   of the backup as it is:
+
+   ```sh
+   install -m 0644 "$KEYS/tenant-deletions.ledger" /tmp/alldots-deletions.ledger
+   ```
+
+   First ask which script wrote the ledger. The changed `alldots-backup` leaves out a space whose
+   project went back to its owner for as long as that account exists; an older one always names it.
+   Replaying such a space on a snapshot in which the project is still shared erases the project.
+   - `$KEYS` was made after `provision.sh` brought the changed `alldots-backup` to the host that wrote
+     it: run the statement below all the same. Rule 1 applies to every listed id; every other id stays
+     in, listed or not, and rules 2 and 3 are not applied. Such a ledger names a returned space
+     only once the account that got the project back is deleted. The project is then usually gone with
+     it, but it can live with another owner, shared again after the return and handed over. Take no id
+     out without the owner of the product: a project can also be handed over after the snapshot, come
+     home to its new owner and be deleted with that person's account. The restored database still names
+     the former owner, who is not in the ledger, and the project must be deleted all the same.
+   - `$KEYS` was made before that: the ledger is an old one, and all three rules below apply.
+   - You cannot tell: stop and ask the owner of the product.
+
+   List the ids of the ledger that are a shared project in the restored database. The statement only
+   reads:
+
+   ```sh
+   docker exec -i alldots-prod-postgres-1 sh -c \
+     'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-psqlrc --set=ON_ERROR_STOP=1 --set=ledger="$1"' \
+     sh "$(cat /tmp/alldots-deletions.ledger)" <<'SQL'
+   SELECT s.id AS space, u.tenant_id AS owner_tenant,
+          CASE WHEN u.tenant_id IS NULL THEN 'no active owner'
+               WHEN u.tenant_id = ANY (l.ids) THEN 'in the ledger'
+               ELSE 'not in the ledger' END AS owner
+     FROM (SELECT string_to_array(:'ledger', E'\n')::uuid[] AS ids) AS l
+     JOIN tenants s ON s.id = ANY (l.ids) AND s.kind = 'space' AND s.status IN ('active', 'suspended')
+     JOIN space_profiles p ON p.tenant_id = s.id AND p.project_item_id IS NOT NULL
+     LEFT JOIN tenant_memberships m ON m.tenant_id = s.id AND m.role = 'owner' AND m.state = 'active'
+     LEFT JOIN users u ON u.id = m.user_id
+    ORDER BY s.id;
+   SQL
+   ```
+
+   For each listed `space` apply the first of these rules that fits:
+   1. There is no active owner, or you cannot rule out that the project was handed over to another
+      owner after the snapshot: stop and ask the owner of the product. This holds whether or not the
+      ledger names the owner of the restored database, because the ids alone do not tell whose the
+      project was in the end.
+   2. `not in the ledger`: the owner's account was not deleted, so the project went home by a return.
+      Take the id of the space out of the copy (`sed -i '/<space id>/d' /tmp/alldots-deletions.ledger`).
+   3. `in the ledger`: the owner's account was deleted, and the space it still owned with it, or the
+      project that had come home to it. The id stays.
+
+5. Repeat the account deletions completed after the snapshot with the copy of step 4. A refused tenant
+   stops here ([deploy/README.md](../README.md#re-applying-account-deletions-after-a-restore-issue-1078)):
+
+   ```sh
+   prod run --rm --no-deps -v /tmp/alldots-deletions.ledger:/ledger:ro api \
+     sh -c 'DATABASE_URL="$ALLDOTS_API_DATABASE_URL" node packages/data/dist/tenancy/replayTenantDeletionsCli.js /ledger'
+   ```
+
+6. `prod up -d --wait` and `systemctl start alldots-backup.timer`, then `alldots-deploy prod status` and
+   a sign-in.
+
+A project whose sharing ended after the snapshot is shared again after the restore, as it was in the
+snapshot and with the members of that time; its owner ends the sharing again. When it had been handed
+over since the snapshot and the former owner's account was deleted, step 5 refuses that account as
+`spaceOwned` and stops.
+
+To prove a backup without touching prod, start a container of the same Postgres image without a
+network or a published port, restore into it, compare, and remove it with its volume:
+
+```sh
+docker run -d --name alldots-restore-check --network none -e POSTGRES_USER=alldots_owner \
+  -e POSTGRES_DB=alldots -e POSTGRES_HOST_AUTH_METHOD=trust \
+  "$(docker inspect -f '{{.Config.Image}}' alldots-prod-postgres-1)" postgres -c max_locks_per_transaction=2048
+alldots-restore-database alldots-restore-check "$SNAPSHOT" "$KEYS"
+docker rm -f -v alldots-restore-check
+```

@@ -107,8 +107,8 @@ private extension SettingsSidebar {
         case .internetAccounts: profile.figures?.mailAccountsNeedingReauth ?? 0
         case .semp: profile.figures?.problemCount ?? 0
         case .projectInvitations: invitations
-        case .profile, .internetAccount, .calendars, .notifications, .appearance, .modules, .devices, .aiUsage,
-             .appBlocking, .trash, .about: 0
+        case .profile, .internetAccount, .calendars, .notifications, .appearance, .shortcuts, .modules, .devices,
+             .aiUsage, .appBlocking, .trash, .about: 0
         }
         if count > 0 {
             Text(count, format: .number)

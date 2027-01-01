@@ -16,6 +16,7 @@ import cz.alldots.app.domain.FacetResult
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.FilterTree
 import cz.alldots.app.domain.PageContent
+import cz.alldots.app.domain.PageWrite
 import cz.alldots.app.domain.ProjectMoveOutcome
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.PropertyOption
@@ -271,9 +272,14 @@ class FakeCollections : CollectionReads, CollectionWrites {
     var setRelationAnswer: suspend () -> RepositoryResult<Unit> = { RepositoryResult.Content(Unit) }
     var moveProjectAnswer: suspend () -> RepositoryResult<ProjectMoveOutcome> =
         { RepositoryResult.Content(ProjectMoveOutcome.Moved) }
-    var replacePageAnswer: suspend () -> RepositoryResult<PageContent> = {
-        RepositoryResult.Content(PageContent("saved", "e1"))
+    var replacePageAnswer: suspend () -> RepositoryResult<PageWrite> = {
+        RepositoryResult.Content(PageWrite.Saved("e1"))
     }
+    override var keepsPages = false
+
+    /** The account signed in, and the author each page replacement named. */
+    var signedIn: String? by TestDevice::signedIn
+    val pageAuthors = mutableListOf<String?>()
     var uploadAnswer: suspend () -> RepositoryResult<CollectionItem> = { RepositoryResult.Content(fileItem("f", "F")) }
     var addOptionAnswer: suspend (String) -> RepositoryResult<PropertyOption> =
         { label -> RepositoryResult.Content(PropertyOption(label.lowercase(), label, null)) }
@@ -292,16 +298,19 @@ class FakeCollections : CollectionReads, CollectionWrites {
     val updates = mutableListOf<Triple<String, String, Map<String, FieldValue?>>>()
     val creates = mutableListOf<Triple<String, String, Pair<String, String>?>>()
     val uploads = mutableListOf<Triple<String, String, Pair<String, String>?>>()
-    val pageReplacements = mutableListOf<Triple<String, String, String>>()
+    /** Each write of a page as its item, Markdown, version and base. */
+    val pageReplacements = mutableListOf<List<String>>()
     var itemReads = 0
 
-    override suspend fun schema() = schemaAnswer()
+    override suspend fun schema() = heldBack() ?: schemaAnswer()
     override suspend fun refreshSchema(): RepositoryResult<CollectionSchema> {
+        heldBack()?.let { return it }
         calls += "refreshSchema"
         return schemaAnswer()
     }
 
     override suspend fun query(database: CollectionDatabase, query: CollectionQuery): RepositoryResult<CollectionPage> {
+        heldBack()?.let { return it }
         queries += query
         return queryAnswer(database, query)
     }
@@ -311,11 +320,13 @@ class FakeCollections : CollectionReads, CollectionWrites {
         query: CollectionQuery,
         propertyKeys: List<String>,
     ): RepositoryResult<List<FacetResult>> {
+        heldBack()?.let { return it }
         facetQueries += query to propertyKeys
         return facetsAnswer()
     }
 
     override suspend fun item(itemId: String, expand: List<String>): RepositoryResult<CollectionItem> {
+        heldBack()?.let { return it }
         itemReads += 1
         calls += "item:$itemId:${expand.joinToString(",")}"
         return itemAnswer(itemId)
@@ -325,20 +336,22 @@ class FakeCollections : CollectionReads, CollectionWrites {
         itemId: String,
         includeSubprojects: Boolean,
     ): RepositoryResult<List<RelatedCollection>> {
+        heldBack()?.let { return it }
         relatedCalls += itemId to includeSubprojects
         return relatedAnswer()
     }
     override suspend fun relatedAnswer(itemId: String, includeSubprojects: Boolean) =
-        related(itemId, includeSubprojects).map { RelatedAnswer(it, missingProjects) }
-    override suspend fun deleteImpact(itemId: String) = impactAnswer()
-    override suspend fun page(itemId: String) = pageAnswer()
-    override suspend fun blob(blobId: String) = blobAnswer()
+        heldBack() ?: related(itemId, includeSubprojects).map { RelatedAnswer(it, missingProjects) }
+    override suspend fun deleteImpact(itemId: String) = heldBack() ?: impactAnswer()
+    override suspend fun page(itemId: String) = heldBack() ?: pageAnswer()
+    override suspend fun blob(blobId: String) = heldBack() ?: blobAnswer()
 
     override suspend fun create(
         database: CollectionDatabase,
         title: String,
         relation: Pair<String, String>?,
     ): RepositoryResult<CollectionItem> {
+        heldBack()?.let { return it }
         creates += Triple(database.id, title, relation)
         return createAnswer()
     }
@@ -356,6 +369,7 @@ class FakeCollections : CollectionReads, CollectionWrites {
         changes: Map<String, FieldValue?>,
         over: Map<String, FieldValue?>?,
     ): RepositoryResult<CollectionItem> {
+        heldBack()?.let { return it }
         updates += Triple(itemId, version, changes)
         updatedOver += over
         writeOrder += "update:$itemId:$version"
@@ -368,6 +382,7 @@ class FakeCollections : CollectionReads, CollectionWrites {
         targetId: String?,
         over: ShownTarget?,
     ): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         shownTargets += over
         calls += "set:$itemId:$propertyKey:$targetId"
         return setRelationAnswer()
@@ -378,6 +393,7 @@ class FakeCollections : CollectionReads, CollectionWrites {
         parentId: String?,
         over: ShownTarget?,
     ): RepositoryResult<ProjectMoveOutcome> {
+        heldBack()?.let { return it }
         projectMoves += projectId to parentId
         shownTargets += over
         writeOrder += "parent:$projectId:$parentId"
@@ -385,31 +401,37 @@ class FakeCollections : CollectionReads, CollectionWrites {
     }
 
     override suspend fun link(itemId: String, propertyKey: String, targetId: String): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "link:$itemId:$propertyKey:$targetId"
         return unitAnswer()
     }
 
     override suspend fun unlinkEdge(itemId: String, propertyKey: String, targetId: String): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "unlinkEdge:$itemId:$propertyKey:$targetId"
         return unitAnswer()
     }
 
     override suspend fun unlinkValue(itemId: String, propertyKey: String): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "unlinkValue:$itemId:$propertyKey"
         return unitAnswer()
     }
 
     override suspend fun relinkValue(itemId: String, propertyKey: String): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "relinkValue:$itemId:$propertyKey"
         return unitAnswer()
     }
 
     override suspend fun delete(itemId: String): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "delete:$itemId"
         return unitAnswer()
     }
 
     override suspend fun addOption(property: CollectionProperty, label: String): RepositoryResult<PropertyOption> {
+        heldBack()?.let { return it }
         calls += "addOption:${property.id}:$label"
         return addOptionAnswer(label)
     }
@@ -421,17 +443,29 @@ class FakeCollections : CollectionReads, CollectionWrites {
         color: String?,
         icon: String?,
     ): RepositoryResult<PropertyOption> {
+        heldBack()?.let { return it }
         calls += "updateOption:${property.id}:$key:$label:$color" + (icon?.let { ":icon=$it" } ?: "")
         return updateOptionAnswer(key, label, color)
     }
 
     override suspend fun removeOption(property: CollectionProperty, key: String): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "removeOption:${property.id}:$key"
         return removeOptionAnswer(key)
     }
 
-    override suspend fun replacePage(itemId: String, markdown: String, etag: String): RepositoryResult<PageContent> {
-        pageReplacements += Triple(itemId, markdown, etag)
+    override fun author(): String? = signedIn
+
+    override suspend fun replacePage(
+        itemId: String,
+        markdown: String,
+        etag: String,
+        base: String,
+        author: String?,
+    ): RepositoryResult<PageWrite> {
+        pageReplacements += listOf(itemId, markdown, etag, base)
+        pageAuthors += author
+        if (author != signedIn) return RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
         return replacePageAnswer()
     }
 
@@ -441,6 +475,7 @@ class FakeCollections : CollectionReads, CollectionWrites {
         bytes: ByteArray,
         attachTo: Pair<String, String>?,
     ): RepositoryResult<CollectionItem> {
+        heldBack()?.let { return it }
         uploads += Triple(filename, mimeType, attachTo)
         return uploadAnswer()
     }

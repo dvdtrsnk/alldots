@@ -142,6 +142,57 @@ public enum NoteEditorProblem: Equatable, Sendable {
     case failed(FailureKind?)
 }
 
+/// A block a reply took out of the page, drawn before the block `beforeBlockId`, at the end without one.
+public struct NoteEditorGhost: Equatable, Sendable, Identifiable {
+
+    public var id: String { block.id }
+    public let beforeBlockId: String?
+    public let block: NoteEditorBlock
+
+    public init(beforeBlockId: String?, block: NoteEditorBlock) {
+        self.beforeBlockId = beforeBlockId
+        self.block = block
+    }
+}
+
+/// What a reply changed in the page: the blocks it added or rewrote, and those it took out.
+public struct NoteEditorReview: Equatable, Sendable {
+
+    public var added: Set<String>
+    public var changed: Set<String>
+    public var removed: [NoteEditorGhost]
+
+    public init(added: Set<String> = [], changed: Set<String> = [], removed: [NoteEditorGhost] = []) {
+        self.added = added
+        self.changed = changed
+        self.removed = removed
+    }
+}
+
+/// What a reply did to a block.
+public enum NoteReviewMark: Equatable, Sendable {
+
+    case added, changed, removed
+}
+
+// MARK: - Review marks
+extension NoteEditorReview {
+
+    public func mark(of blockId: String) -> NoteReviewMark? {
+        if added.contains(blockId) { return .added }
+        return changed.contains(blockId) ? .changed : nil
+    }
+
+    public func ghosts(before blockId: String?) -> [NoteEditorGhost] {
+        removed.filter { $0.beforeBlockId == blockId }
+    }
+
+    /// The first of `blocks` that is marked or has a removed one before it; nil when the only changes are at the end.
+    public func firstPlace(in blocks: [NoteEditorBlock]) -> String? {
+        blocks.first { mark(of: $0.id) != nil || !ghosts(before: $0.id).isEmpty }?.id
+    }
+}
+
 /// The note editor. `caret` with its `caretRequest`, counted up on every move, tells the editor where to put the
 /// cursor after an edit; a `nil` caret ends editing. `lastEditedAt` is an ISO instant.
 public struct NoteEditorState: Equatable, Sendable {
@@ -168,6 +219,8 @@ public struct NoteEditorState: Equatable, Sendable {
     public var canRedo: Bool
     /// Leads to a subpage from its outermost item; empty for any other page.
     public var path: [NoteEditorPathStep]
+    /// What a reply of Semp changed in the page, while the person looks through it.
+    public var review: NoteEditorReview?
 
     public init(
         phase: NoteEditorPhase,
@@ -186,7 +239,8 @@ public struct NoteEditorState: Equatable, Sendable {
         readOnly: Bool = false,
         canUndo: Bool = false,
         canRedo: Bool = false,
-        path: [NoteEditorPathStep] = []
+        path: [NoteEditorPathStep] = [],
+        review: NoteEditorReview? = nil
     ) {
         self.phase = phase
         self.title = title
@@ -205,6 +259,7 @@ public struct NoteEditorState: Equatable, Sendable {
         self.canUndo = canUndo
         self.canRedo = canRedo
         self.path = path
+        self.review = review
     }
 }
 

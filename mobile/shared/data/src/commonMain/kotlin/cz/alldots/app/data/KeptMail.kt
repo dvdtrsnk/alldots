@@ -27,8 +27,7 @@ internal sealed interface MailGone {
  * space's mail and what names what those named, or an item of its mail databases.
  */
 internal suspend fun OfflineStore.purgeMail(account: String, space: String, gone: MailGone) {
-    val schema = keptSchema(account, space).databases()
-    val databases = THREADS_AND_EMAILS.mapNotNull(schema::get).toSet()
+    val databases = mailDatabases(account, space)
     val named = when (gone) {
         MailGone.All -> emptySet()
         is MailGone.Named ->
@@ -46,6 +45,27 @@ internal suspend fun OfflineStore.purgeMail(account: String, space: String, gone
         gone is MailGone.All && isKeptMail(key, body, databases)
     }
 }
+
+/**
+ * Whether the device keeps mail or a health record of the space [space]: an answer of its mail, or one that shows a
+ * record ([recordIdsIn]). When it keeps neither, what a request of the space that already went out answers is not kept
+ * either, for it may be the first of either.
+ */
+internal suspend fun OfflineStore.keepsMailOrRecords(account: String, space: String): Boolean {
+    suspend fun holds(): Boolean {
+        val databases = mailDatabases(account, space)
+        return answersOf(account, space).any { (key, body) ->
+            isKeptMail(key, body, databases) || recordIdsIn(body).isNotEmpty()
+        }
+    }
+    if (holds()) return true
+    dropAnswersOnTheWay(account, space)
+    // One may have arrived between the two.
+    return holds()
+}
+
+private suspend fun OfflineStore.mailDatabases(account: String, space: String): Set<String> =
+    THREADS_AND_EMAILS.mapNotNull(keptSchema(account, space).databases()::get).toSet()
 
 private fun isKeptMail(key: String, body: String, databases: Set<String>): Boolean {
     val path = requestPathOf(key) ?: return false

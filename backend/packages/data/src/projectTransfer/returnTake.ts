@@ -17,6 +17,7 @@ import { assertUnreferenced, takeRows } from "./movedRows.js";
 import { THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { MCP_SERVERS_MODULE_ID } from "../seed/mcpModuleKeys.js";
 import { takeSpaceAgent, type SpaceAgent } from "./parts/agentReturn.js";
+import { listRecordedItemIds } from "./parts/recordings.js";
 import type { TransferHalf } from "./moveBetweenOwnTenants.js";
 import { contentNotMovable, SPACE_SEEDED_AT_SQL, type PartName, type PartReturn } from "./parts/part.js";
 import { copyKeptMail, takeMail, type TakenMail } from "./returnMail.js";
@@ -97,6 +98,8 @@ export interface SpaceContent {
   blobs: readonly SourceBlob[];
   /** The preparations of transcriptions, as JSON text by item. */
   preparations: ReadonlyMap<string, string>;
+  /** The items something was recorded about, so a copy among them is a file of its own. */
+  recordedIds: ReadonlySet<string>;
   /** What each part that brings its own content back puts into the owner's tenant, once the items are there. */
   partReturns: readonly PartReturn[];
   mail: TakenMail;
@@ -149,6 +152,12 @@ export type TakeOverrides = Partial<
   >
 >;
 
+/** Takes the documents of the items out of the space, before the items go. */
+export type TakeDocuments = (
+  client: PoolClient,
+  itemIds: readonly string[],
+) => Promise<{ pages: readonly SpacePage[]; docs: TakenDocs }>;
+
 /**
  * Takes the space's content, or with `set` the rows of that set alone, whose pages leave a detached document behind.
  * The caller holds the space's tenant row and all its memberships, so nobody writes.
@@ -157,7 +166,7 @@ export async function takeSpaceContent(
   half: TransferHalf,
   waiting: ReadonlyMap<string, WaitingOriginal>,
   set?: LeavingSet,
-  overrides: TakeOverrides = {},
+  { overrides = {}, takeDocuments }: { overrides?: TakeOverrides; takeDocuments?: TakeDocuments } = {},
 ): Promise<SpaceContent> {
   const { client } = half;
   const { ownerUserId } = half.transfer;
@@ -257,8 +266,13 @@ export async function takeSpaceContent(
   );
 
   const copied = new Set(set?.copiedMailIds);
-  const pages = await readSpacePages(client, itemIds, waiting);
-  const docs = await takeDocs(client, pages, { leaveDetached: set !== undefined });
+  const taking: TakeDocuments =
+    takeDocuments ??
+    (async () => {
+      const read = await readSpacePages(client, itemIds, waiting);
+      return { pages: read, docs: await takeDocs(client, read, { leaveDetached: set !== undefined }) };
+    });
+  const { pages, docs } = await taking(client, itemIds);
   const blobReferences = await listBlobReferences(client, itemIds);
   const mailBlobs = await listMailBlobIds(client, [...itemIds, ...(set?.copiedMailIds ?? [])]);
   const blobs = await readSourceBlobs(client, [
@@ -266,6 +280,8 @@ export async function takeSpaceContent(
   ]);
   const preparations = await readPreparations(client, itemIds);
 
+  // Before the parts take these rows.
+  const recordedIds = await listRecordedItemIds(client, itemIds);
   const partReturns: PartReturn[] = [];
   for (const part of TRANSFER_PARTS) {
     const override = overrides[part.name];
@@ -378,6 +394,7 @@ export async function takeSpaceContent(
     blobReferences,
     blobs,
     preparations,
+    recordedIds,
     mail,
   };
 }

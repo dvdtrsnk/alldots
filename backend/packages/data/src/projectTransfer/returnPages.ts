@@ -214,7 +214,7 @@ async function stillTrashed(client: PoolClient, entries: ReadonlyMap<string, unk
 export async function appendToOriginal(
   client: PoolClient,
   docId: string,
-  page: SpacePage,
+  page: Pick<SpacePage, "updates" | "wholeState">,
   options: AppendOptions,
 ): Promise<void> {
   const doc = await loadFullDoc(client, docId);
@@ -367,12 +367,22 @@ function idOf(row: string, column: "id" | "doc_id"): string {
   return z.uuid().parse(z.record(z.string(), z.unknown()).parse(JSON.parse(row))[column]);
 }
 
-/** The detached documents of the tenant in scope, by the item each was the document of. */
-export async function listDetachedDocs(client: PoolClient, itemIds: readonly string[]): Promise<Map<string, string>> {
+/**
+ * The detached documents of the tenant in scope but those of `except`, by the item each was the document of; of two of
+ * one item, the one whose history starts later. `withHistory` leaves out the bare rows a move to the person leaves,
+ * which hold no page.
+ */
+export async function listDetachedDocs(
+  client: PoolClient,
+  itemIds: readonly string[],
+  { except = new Set(), withHistory = false }: { except?: ReadonlySet<string>; withHistory?: boolean } = {},
+): Promise<Map<string, string>> {
   const { rows } = await client.query<{ id: string; detached_item_id: string }>(
     `SELECT id, detached_item_id FROM docs
-      WHERE tenant_id = app_tenant_default() AND detached_item_id = ANY($1::uuid[])`,
-    [itemIds],
+      WHERE tenant_id = app_tenant_default() AND detached_item_id = ANY($1::uuid[]) AND NOT id = ANY($2::uuid[])
+        AND (NOT $3::boolean OR history_available_from IS NOT NULL)
+      ORDER BY history_available_from NULLS FIRST, id`,
+    [itemIds, [...except], withHistory],
   );
   return new Map(rows.map((row) => [row.detached_item_id, row.id]));
 }
@@ -481,7 +491,7 @@ export async function bringPages(client: PoolClient, returned: ReturnedPages): P
   }
 }
 
-async function reattach(client: PoolClient, docId: string, itemId: string): Promise<void> {
+export async function reattach(client: PoolClient, docId: string, itemId: string): Promise<void> {
   requireAffectedRows(
     await client.query(
       `UPDATE docs SET item_id = $2, detached_item_id = NULL

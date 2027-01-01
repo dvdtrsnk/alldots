@@ -10,12 +10,12 @@ import { withTransaction } from "../db/pool.js";
 import { setInvalidationHook, type InvalidationEvent } from "../realtimeHook.js";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { EVENTS_MODULE_ID, PROJECTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { detachUsersFromSpaces } from "../tenancy/spaceMemberErasure.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 import { startTaskSeries } from "../testSupport/taskSeriesFixtures.js";
+import { createSeededSpace } from "../testSupport/spaceFixtures.js";
 
 // A personal property keeps one value per member in a space, written through the personal route and read back as the
 // reading member's own. Everything runs on the runtime role pool.
@@ -64,7 +64,7 @@ async function newSpace(): Promise<Space> {
   const ownerId = (await newUser()).userId;
   const editorId = (await newUser()).userId;
   const viewerId = (await newUser()).userId;
-  const id = await createSpace(pool, { ownerUserId: ownerId, name: "Shared" });
+  const id = await createSeededSpace(pool, { ownerUserId: ownerId, name: "Shared" });
   await runAsSystem("test", () =>
     withTransaction(pool, async (client) => {
       await activateMembership(client, id, editorId, "editor");

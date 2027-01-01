@@ -169,6 +169,7 @@ struct MacSidebarHeader<Trailing: View>: View {
 private struct MacSidebarSearchRow: View {
 
     let window: MacWindowModel
+    @ObservedObject private var shortcuts = MacShortcutStore.shared
 
     var body: some View {
         Button { window.showSearch() } label: {
@@ -176,7 +177,9 @@ private struct MacSidebarSearchRow: View {
                 MacPageIconView(MacPageIcon(symbol: "magnifyingglass"), size: 18)
                 Text("sidebar.search", bundle: .module).font(MacTypography.body)
                 Spacer(minLength: 0)
-                Text(verbatim: "⌘K").font(MacTypography.caption).foregroundStyle(.tertiary)
+                if let keys = shortcuts.shortcut(.search)?.display {
+                    Text(verbatim: keys).font(MacTypography.caption).foregroundStyle(.tertiary)
+                }
             }
             .padding(.horizontal, 7)
             .frame(height: MacMetrics.rowHeight)

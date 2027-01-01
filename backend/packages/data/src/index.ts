@@ -495,6 +495,7 @@ export {
   type ReplacePageMarkdownResult,
 } from "./docs/pageMarkdown.js";
 export { readProjectNotes } from "./docs/projectNotesRead.js";
+export * from "./semp/exports.js";
 export { listPageChanges, type PageChange, type PageChangeKind } from "./docs/pageChanges.js";
 export { isPageOpenToPerson, resolvePageOwner, resolvePageOwnerDatabase } from "./docs/pageOwnerDatabase.js";
 export { computePageReplaceProjection, type PageReplaceCheck } from "./docs/pageReplaceApproval.js";
@@ -823,7 +824,6 @@ export * from "./projectTransfer/exports.js";
 export { acceptInvitation } from "./tenancy/acceptInvitation.js";
 export { getUserTenantBinding } from "./tenancy/tenantsStore.js";
 export { getActiveMembership, lockActiveMembership, listActiveSpaceMemberships } from "./tenancy/membershipsStore.js";
-export { getSpaceProject } from "./tenancy/spaceProfilesStore.js";
 export * from "./tenancy/accountsAdminStore.js";
 export * from "./tenancy/deleteAccount.js";
 export * from "./tenancy/profileAccountSummary.js";
@@ -916,7 +916,6 @@ export {
   startSempMessageTurn,
 } from "./semp/sempMessagesStore.js";
 export { enqueueSempThreadTitleIfFirst, handleSempThreadTitle } from "./semp/sempThreadTitle.js";
-export { buildSempReplySummary, type SempReplySummary } from "./semp/sempReplySummary.js";
 export { projectSempReplySteps, type SempReplyStep } from "./semp/sempReplySteps.js";
 export { classifySempTurnFailure, renderSempReplyFailure } from "./semp/sempReplyErrors.js";
 

@@ -32,8 +32,10 @@ internal fun ShownTarget.of(key: String) =
  * item; `null` for any other route and for the personal tenant. A repetition is the value it was sent as, and the
  * command that closes a task in an event sets its status, `done` when the body names none.
  */
-internal fun ApiRequest.comparedChange(): JsonObject? {
-    if (space == null) return null
+internal fun ApiRequest.comparedChange(): JsonObject? = if (space == null) null else setValues()
+
+/** The values this write sets, by property key, on the routes of [comparedChange] in either tenant. */
+private fun ApiRequest.setValues(): JsonObject? {
     val sent = parseJsonObject(body) ?: JsonObject(emptyMap())
     fun one(key: String, value: JsonElement?) = JsonObject(mapOf(key to (value ?: JsonNull)))
     return when (QueuedRoute.of(method, path)) {
@@ -91,18 +93,17 @@ internal fun ApiRequest.isConditional(): Boolean = comparedChange() != null &&
     (namedVersion() != null || parseJsonObject(body)?.containsKey(EXPECTED_TARGET) == true)
 
 /**
- * What the server stored for this acknowledged write of a space, by property key: the values of the [answer] for the
+ * What the server stored for this acknowledged write, by property key: the values of the [answer] for the
  * keys of an item change or a repetition, the status a command in an event sent, the target of a relation as it was sent, none for one whose target was
  * removed, the title a page got, and for an item or an occurrence this write created all its properties and the relations sent. A create answered with a later version
  * than the first was most often sent before and its answer lost, so the item may hold what others wrote since: it counts
- * as it was sent. Empty for the personal tenant, for a route that is not compared and for an occurrence somebody else had
- * stored (`200`).
+ * as it was sent. Empty for a route that is not compared and for an occurrence somebody else had stored (`200`).
  */
 internal fun ApiRequest.storedValues(answer: ApiResponse.Success): Map<String, JsonElement> {
     val stored = parseJsonObject(answer.body)
     val properties = stored?.objectAt("properties")
-    val change = comparedChange().orEmpty()
-    return when (QueuedRoute.of(method, path).takeIf { space != null }) {
+    val change = setValues().orEmpty()
+    return when (QueuedRoute.of(method, path)) {
         QueuedRoute.CREATE_ITEM ->
             if (properties == null) {
                 emptyMap()
@@ -131,15 +132,6 @@ internal fun ApiRequest.storedValues(answer: ApiResponse.Success): Map<String, J
         -> emptyMap()
     }
 }
-
-/** What [answer] of the server tells of this write that later changes of the item need. */
-internal fun ApiRequest.stored(answer: ApiResponse.Success): StoredAnswer {
-    val from = namedVersion()?.takeIf { comparedChange() != null }
-    return StoredAnswer(storedValues(answer), from, from?.let { parseJsonObject(answer.body)?.text("version") })
-}
-
-/** The version of an item nobody changed since it was created. */
-private const val FIRST_VERSION = "1"
 
 /** The first target of each relation this create sets, by key. */
 internal fun ApiRequest.sentRelations(): Map<String, JsonElement> =

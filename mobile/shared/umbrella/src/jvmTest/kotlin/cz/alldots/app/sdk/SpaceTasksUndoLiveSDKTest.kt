@@ -22,7 +22,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
@@ -41,7 +40,7 @@ private const val LIST_DATABASES = """{"databases":[
 private val LIST_NAME = Regex(""""name":"([^"]*)"""")
 private val LIST_VERSION = Regex(""""ifVersion":"(\d+)"""")
 
-/** The server of three tasks of a space, which refuses a write that names a version its task no longer has. */
+/** The server of three tasks of a shared project, which refuses a write that names a version its task no longer has. */
 private class TaskListServer {
     /** The title and the version of each task. */
     val tasks = ConcurrentHashMap((1..3).associate { "t$it" to ("Plan $it" to 1) })
@@ -71,10 +70,12 @@ private class TaskListServer {
         val id = path.removePrefix("/api/items/").takeIf(tasks::containsKey)
         when {
             path == "/api/spaces" -> json(
-                """{"spaces":[{"id":"$LIST_SPACE","role":"editor","timezone":"UTC","name":"S","locale":"en"}]}""",
+                """{"spaces":[{"id":"$LIST_SPACE","role":"editor","timezone":"UTC","locale":"en",""" +
+                    """"project":{"id":"root","name":"Root"}}]}""",
             )
+            path == "/api/shared-projects/places" -> json("""{"places":[]}""")
             path == "/api/databases" -> json(LIST_DATABASES)
-            path == "/api/databases/db-task/query" ->
+            request.path() == "/api/spaces/$LIST_SPACE/api/databases/db-task/query" ->
                 json("""{"items":[${tasks.keys.sorted().joinToString(",", transform = ::item)}],"nextCursor":null}""")
             path.endsWith("/query") -> json("""{"items":[],"nextCursor":null}""")
             id != null && request.httpMethod == HttpMethod.Get -> json(item(id))
@@ -95,14 +96,14 @@ private class TaskListServer {
         respondText(body, ContentType.Application.Json, status)
 }
 
-/** What the undo of one gesture does to several tasks of a space, over a real server and the real queue. */
+/** What the undo of one gesture does to several tasks of a shared project, over a real server and the real queue. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SpaceTasksUndoLiveSDKTest {
     private val server = TaskListServer()
     private val directory = Files.createTempDirectory("space-tasks-undo").toFile()
     private val closers = mutableListOf<() -> Unit>()
 
-    @BeforeTest fun installMain() = Dispatchers.setMain(UnconfinedTestDispatcher())
+    @BeforeTest fun installMain() = Dispatchers.setMain(Dispatchers.Default.limitedParallelism(1))
 
     @AfterTest fun tearDown() {
         closers.forEach { it() }
@@ -121,7 +122,7 @@ class SpaceTasksUndoLiveSDKTest {
                 dataDirectory = directory.path,
             )
             val status = sdk.sync.statusViewModel().also { closers += { it.closeAndJoin() } }
-            val list = sdk.space(LIST_SPACE).tasksViewModel({ "2026-12-10" }, TasksStart())
+            val list = sdk.tasksViewModel({ "2026-12-10" }, TasksStart())
             closers += { list.closeAndJoin() }
             withTimeout(LIST_WAIT_MILLIS) { list.state.first { it.phase == TasksPhase.CONTENT } }
 

@@ -19,16 +19,6 @@ final class SharedTasksMappingTests: XCTestCase {
     }
 
     @MainActor
-    func testTasksMapsWhetherTheyAreInASpaceAndWhetherTheMemberCanOnlyRead() {
-        let flags = [(false, false), (true, false), (true, true)]
-        for (inSpace, readOnly) in flags {
-            let state = Tasks.state(tasksState(.content, inSpace: inSpace, readOnly: readOnly))
-            XCTAssertEqual(state.inSpace, inSpace)
-            XCTAssertEqual(state.readOnly, readOnly)
-        }
-    }
-
-    @MainActor
     func testTasksMapsTheFilterTheCountsAndTheNotice() {
         let state = Tasks.state(
             tasksState(
@@ -92,7 +82,7 @@ final class SharedTasksMappingTests: XCTestCase {
     @MainActor
     func testTasksMapsEveryTab() {
         let tabs: [(SharedSDK.TasksTab, CoreKit.TasksTab)] = [
-            (.today, .today), (.planned, .planned), (.all, .all), (.assignedToMe, .assignedToMe)
+            (.today, .today), (.planned, .planned), (.all, .all)
         ]
         for (shared, native) in tabs {
             XCTAssertEqual(Tasks.state(tasksState(.content, tab: shared)).tab, native)
@@ -331,8 +321,6 @@ private extension SharedTasksMappingTests {
         matchesNothing: Bool = false,
         notice: SharedSDK.FailureKind? = nil,
         deleted: SharedSDK.DeletedTask? = nil,
-        inSpace: Bool = false,
-        readOnly: Bool = false,
         me: String? = nil,
         unavailableProjects: [String] = [],
         assignedToMeOnly: Bool = false,
@@ -360,8 +348,6 @@ private extension SharedTasksMappingTests {
             matchesNothing: matchesNothing,
             notice: notice,
             deleted: deleted,
-            inSpace: inSpace,
-            readOnly: readOnly,
             me: me,
             unavailableProjects: unavailableProjects,
             assignedToMeOnly: assignedToMeOnly,

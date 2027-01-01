@@ -1,4 +1,6 @@
 import * as Y from "yjs";
+import { readPageBlocks } from "@alldots/block-model";
+import { activePageEditRecorder } from "./pageEditRecorder.js";
 import type { Pool, PoolClient } from "pg";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import { currentActingUserId } from "@alldots/shared";
@@ -211,6 +213,8 @@ export async function mutateDocWithClient<T>(
   retentionDays = resolveDocHistoryRetentionDays(),
 ): Promise<T> {
   const doc = await loadDocWithClient(client, docId, compactionThreshold, retentionDays);
+  const recorder = activePageEditRecorder();
+  const blocksBefore = recorder ? readPageBlocks(doc) : undefined;
 
   let capturedUpdate: Uint8Array | null = null;
   const onUpdate = (update: Uint8Array) => {
@@ -226,6 +230,7 @@ export async function mutateDocWithClient<T>(
 
   if (capturedUpdate) {
     await appendDocUpdateWithClient(client, docId, capturedUpdate, origin, retentionDays);
+    if (recorder && blocksBefore) await recorder.record(client, docId, blocksBefore, readPageBlocks(doc));
   }
   return result;
 }

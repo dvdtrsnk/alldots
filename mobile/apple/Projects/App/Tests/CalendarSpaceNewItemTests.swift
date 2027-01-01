@@ -4,29 +4,25 @@ import XCTest
 
 @testable import Alldots
 
-/// The new item sheet of the calendar, over a scripted model that offers the calendar of a shared space: the scene
-/// presents it on the calendar's stack, the sheet takes its model from the scene, and an item created in the space's
-/// calendar dismisses it.
+/// The new item sheet of the calendar, over a scripted model that offers a shared project: the scene presents it on
+/// the calendar's stack, the sheet takes its model from the scene, and an item created in the shared project dismisses
+/// it.
 final class CalendarSpaceNewItemTests: XCTestCase {
 
     // MARK: - Tests
     @MainActor
-    func testAnEventCreatedInTheCalendarOfASpaceDismissesTheSheetThatOfferedIt() async throws {
-        let family = NewItemSpace(id: "s1", name: "Family")
+    func testAnEventCreatedInASharedProjectDismissesTheSheetThatOfferedIt() async throws {
+        let family = ProjectRef(id: "p1", title: "Family", color: "#0B8043", spaceId: "s1", isShared: true)
         let model = ScriptedNewItemScreenModel(
             state: NewItemState(
                 phase: .editing,
                 groups: [
                     NewItemCalendarGroup(calendars: [
                         NewItemCalendar(id: "personal", name: "Personal", color: "#5856D6", isDefault: true)
-                    ]),
-                    NewItemCalendarGroup(calendars: [
-                        NewItemCalendar(
-                            id: "s1c", name: "Shared", color: "#0B8043", qualifier: .space, space: family
-                        )
                     ])
                 ],
-                defaultDay: "2026-10-16"
+                defaultDay: "2026-10-16",
+                projects: [family]
             )
         )
         let models = SignedInModels()
@@ -45,14 +41,14 @@ final class CalendarSpaceNewItemTests: XCTestCase {
             .newItem(day: "2026-10-16", startMinutes: 540)
         )
         XCTAssertEqual(models.newItemDays, ["2026-10-16"], "The sheet's model comes from the scene")
-        XCTAssertEqual(model.state.spaces, [family], "The sheet is made over the state that offers the space")
+        XCTAssertEqual(model.state.projects, [family], "The sheet is made over the state that offers the project")
 
         model.emit(.created(itemId: "e-space"))
         try await eventually { calendar.navigator.presentingSheetOrCover == nil }
 
         XCTAssertNil(
             calendar.navigator.presentingSheetOrCover,
-            "An item created in the space's calendar dismisses the sheet"
+            "An item created in the shared project dismisses the sheet"
         )
         window.close()
     }

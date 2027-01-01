@@ -14,6 +14,9 @@ import kotlinx.serialization.json.JsonPrimitive
 /** A path whose `DELETE` removes the item itself, not something of it. */
 private val DELETES_ITEM = Regex("^/api/(?:items|tasks/series|events/series|tasks|events)/[^/?]+$")
 
+/** The writes about one recording or one event's attendance, which [pathItemId] does not read. */
+private val RECORDING_OR_ATTENDANCE = Regex("^/api/(?:transcripts|calendar/events)/([^/?]+)")
+
 private const val QUEUE = "queue.json"
 private val PAGE_TEXT_PATH = Regex("/api/items/[^/]+/page\\.md")
 
@@ -109,9 +112,13 @@ internal data class RefusedText(val base: String?, val order: Long, val recorded
  * A queued write the server acknowledged, as the [seq]-th acknowledged write of the account: the answers kept from
  * requests that went out before it ([KeptAnswer.acknowledged] below [seq]) still show it ([QueuedViews]), so what a
  * screen shows does not step back to before the write until the screen reads the server again. [stored] is what the
- * server stored for it, by property key ([ApiRequest.storedValues]), empty for the personal tenant: what the person saw
- * once it was acknowledged. [against] and [version] are the versions of the item it was written to and left, for a write
- * of a space that names one. What the person saw before it is not kept with it.
+ * server stored for it, by property key ([ApiRequest.storedValues]): what the person saw once it was acknowledged, empty
+ * for a write the personal tenant answered. What that tenant stored is [personal], which only the comparison of a change
+ * whose item was shared reads ([Acknowledged]).
+ * [against] and [version] are the versions of the item it was written to and left, for a write of a space that names one.
+ * [left] is the version it left in either tenant, `null` when the item may hold there what another member wrote
+ * ([ApiRequest.versionLeft]). [found] are the keys the server held as sent before the write reached it
+ * ([ValueComparison.foundSet]). What the person saw before it is not kept with it.
  */
 @Serializable
 internal data class SettledWrite(
@@ -120,17 +127,22 @@ internal data class SettledWrite(
     val stored: Map<String, JsonElement> = emptyMap(),
     val against: String? = null,
     val version: String? = null,
+    val left: String? = null,
+    val personal: Map<String, JsonElement> = emptyMap(),
+    val found: Set<String> = emptySet(),
 )
 
 /**
  * What the answer to a write tells of its item, as [SettledWrite] keeps it: the tenant it moved to, and what is stored of
- * it, nothing for the personal tenant.
+ * it.
  */
 internal data class StoredAnswer(
     val values: Map<String, JsonElement> = emptyMap(),
     val against: String? = null,
     val version: String? = null,
     val movedTo: MovedTo? = null,
+    val left: String? = null,
+    val personal: Map<String, JsonElement> = emptyMap(),
 )
 
 /**
@@ -304,6 +316,15 @@ internal class KeptQueue(private val store: OfflineStore) {
     /** The ids the device made up for items the server has not created yet. Called with the store's lock held. */
     fun unmade(account: String): Set<String> = unmadeIn(load(account))
 
+    /**
+     * Every id the device made up: of an item not created yet, of a created one and of one whose create was dropped,
+     * under each of which a page may still be kept. The server knows none of them. Called with the store's lock held.
+     */
+    fun madeUp(account: String): Set<String> =
+        load(account).let { state ->
+            state.writes.mapNotNullTo(HashSet()) { it.newId } + state.ids.keys + state.dropped.keys
+        }
+
     private fun unmadeIn(state: QueueState): Set<String> =
         state.writes.mapNotNull { it.newId }.filterNot { it in state.ids }.toSet()
 
@@ -313,6 +334,22 @@ internal class KeptQueue(private val store: OfflineStore) {
         return (state.writes + state.settled.map { it.write }).any {
             it.method == HttpMethod.Delete.value && DELETES_ITEM.matches(it.path) && itemId in it.subjects(state.ids)
         }
+    }
+
+    /**
+     * Forgets the acknowledged writes made to the item [itemId] shown in [space], and answers whether there was one:
+     * what they and their answers hold of it must not stay. Called with the store's lock held.
+     */
+    fun forgetSettled(account: String, itemId: String, space: String?): Boolean {
+        val state = load(account)
+        val (gone, kept) = state.settled.partition { settled ->
+            val write = settled.write
+            val subject = pathItemId(write.path) ?: RECORDING_OR_ATTENDANCE.find(write.path)?.groupValues?.get(1)
+                ?: write.newId
+            write.shownIn == space && (state.ids[subject] ?: subject) == itemId
+        }
+        if (gone.isNotEmpty()) edited(account) { it.copy(settled = kept) }
+        return gone.isNotEmpty()
     }
 
     /** Records [failure]; called with the store's lock held. */
@@ -330,7 +367,7 @@ internal class KeptQueue(private val store: OfflineStore) {
      * as unreadable, and it is not remembered. Nor is a write of a space that is no longer queued: the space was lost
      * while it was sent ([dropSpace]).
      *
-     * [stored] is what the server stored for a write of a space. It takes the place of what the person saw in every
+     * [stored] is what the server stored for the write. It takes the place of what the person saw in every
      * change of the same item that waits, for the keys this one wrote: they made those changes over their own value.
      * The version named by a waiting change of a key they saw no value of moves with it ([seenAfter]). Nothing else
      * moves what a waiting change has, so a value another member writes meanwhile is found. A key of [unseen], which
@@ -349,7 +386,16 @@ internal class KeptQueue(private val store: OfflineStore) {
         val settles = !lost && (made == null || serverId != null)
         val ids = if (made != null && serverId != null) it.ids + (made to serverId) else it.ids
         val answered = write.withoutSeen().copy(movedTo = stored.movedTo)
-        val settled = SettledWrite(answered, seq, stored.values, stored.against, stored.version)
+        val settled = SettledWrite(
+            write = answered,
+            seq = seq,
+            stored = stored.values,
+            against = stored.against,
+            version = stored.version,
+            left = stored.left,
+            personal = stored.personal,
+            found = unseen,
+        )
         // A write that names what this one created is shown where that is.
         val waiting = it.writes.filterNot { queued -> queued.id == write.id }.map { queued -> placed(queued, ids) }
         it.copy(
@@ -368,9 +414,15 @@ internal class KeptQueue(private val store: OfflineStore) {
     /**
      * Removes the refused [write] and records [failure]; what it would have created is dropped with it. The text of a
      * page that is no longer queued is not recorded: its space was lost while it was sent ([dropSpace]). Nor are the
-     * values of the space that any other write of it kept.
+     * values of the space that any other write of it kept. Without [record] nothing is listed: the caller of the write
+     * takes the refusal.
      */
-    suspend fun drop(account: String, write: QueuedWrite, failure: QueuedWriteFailure): QueueState? =
+    suspend fun drop(
+        account: String,
+        write: QueuedWrite,
+        failure: QueuedWriteFailure,
+        record: Boolean = true,
+    ): QueueState? =
         change(account) {
             val current = it.writes.firstOrNull { queued -> queued.id == write.id }
             val lost = write.isPageText() && current == null
@@ -382,8 +434,15 @@ internal class KeptQueue(private val store: OfflineStore) {
             }
             val refused = failure.copy(write = kept)
             val spaceLost = write.space != null && current == null
-            if (lost) next else next.recording(if (spaceLost) refused.withoutValues() else refused)
+            if (lost || !record) next else next.recording(if (spaceLost) refused.withoutValues() else refused)
         }
+
+    /**
+     * Lists [failure], the refusal of a write that already left the queue; without any value of its space where that
+     * was [lostSpace].
+     */
+    suspend fun list(account: String, failure: QueuedWriteFailure, lostSpace: Boolean): QueueState? =
+        change(account) { it.recording(if (lostSpace) failure.withoutValues() else failure) }
 
     /**
      * A later text of the page at [path] in [space] was saved, so no refused text of it tells what a writer goes on from
@@ -432,7 +491,8 @@ internal class KeptQueue(private val store: OfflineStore) {
      * Forgets the acknowledged writes of the space [space] and removes every write that waits for it. No value of the
      * space stays with a change that was refused, or is by this. Each removed write is recorded as refused with [kind],
      * at [at]; what they would have created is dropped with them. A text of a page, waiting or refused, becomes the
-     * lines the person wrote of it, listed with those of [texts], the ones of its kept pages. Returns the queue after
+     * lines the person wrote of it, listed with those of [texts], the ones of its kept pages. A write of [answered],
+     * whose caller takes the refusal, is removed without a record. Returns the queue after
      * it and the ids of the writes removed. Called with the store's lock held.
      */
     fun dropSpace(
@@ -441,6 +501,7 @@ internal class KeptQueue(private val store: OfflineStore) {
         kind: FailureKind,
         at: String,
         texts: List<QueuedWriteFailure> = emptyList(),
+        answered: Set<String> = emptySet(),
     ): Pair<QueueState, List<String>> {
         var removed = emptyList<String>()
         val next = edited(account) { state ->
@@ -455,7 +516,7 @@ internal class KeptQueue(private val store: OfflineStore) {
                 settled = state.settled.filterNot { it.write.shownIn == space },
                 failures = (state.failures - refusedTexts.toSet())
                     .map { if (it.write?.shownIn == space) it.withoutValues() else it } +
-                    doomed.filterNot { it.isPageText() }.map { it.lost(kind, at) },
+                    doomed.filterNot { it.isPageText() || it.id in answered }.map { it.lost(kind, at) },
             )
             (written + texts).fold(remaining) { queue, failure -> queue.recording(failure) }
         }

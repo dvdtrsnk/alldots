@@ -36,6 +36,17 @@ enum MacSempIdentifiers {
     static let dictate = "semp.dictate"
     static let attachSubject = "semp.attachSubject"
     static let attachmentPrefix = "semp.attachment."
+    static let attach = "semp.composer.attach"
+    static let filePrefix = "semp.file."
+    static let fileRetryPrefix = "semp.fileRetry."
+    static let unreadableFile = "semp.composer.unreadableFile"
+    static let mentions = "semp.composer.mentions"
+    static let mentionsFailed = "semp.composer.mentions.failed"
+    static let mentionPrefix = "semp.mention."
+    static let chipPrefix = "semp.chip."
+    static let showChangesPrefix = "semp.showChanges."
+    static let undo = "semp.undo"
+    static let undone = "semp.undone"
 
     // MARK: - Chats
     static let chats = "semp.chats"

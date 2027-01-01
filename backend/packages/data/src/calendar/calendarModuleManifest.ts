@@ -5,6 +5,13 @@ import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
 import { CALENDAR_INGEST_INVITATION_ACTION_ID } from "./invitationIngestAction.js";
 import { CALENDAR_APPLY_INVITATION_REPLY_ACTION_ID } from "./invitationReplyAction.js";
 import { NEXT_OCCURRENCE_REFRESH_ACTION_ID } from "./nextOccurrenceRefreshAction.js";
+import { moduleAgentTools } from "../agentTools/moduleToolFactories.js";
+import { createCalendarTimelineTool } from "./calendarTimelineTool.js";
+import {
+  createCalendarPlaceTaskInEventTool,
+  createCalendarRemoveTaskFromEventTool,
+  createCalendarRespondToInvitationTool,
+} from "./calendarAgentTools.js";
 
 export { createCalendarTimelineRouteHandler } from "./timelineRouteHandler.js";
 export { createCalendarAgendaRouteHandler } from "./agendaRouteHandler.js";
@@ -79,47 +86,55 @@ export const manifest: ModuleManifest = {
     { key: SUBSCRIBED_EVENTS_MODULE_ID, name: "Subscribed events" },
   ],
   capabilities: ["calendar.read", "calendar.write"],
-  agentTools: [
+  agentTools: moduleAgentTools(
     {
-      name: "calendar.timeline",
-      handlerExport: "createCalendarTimelineTool",
-      argumentSchemaExport: "calendarTimelineArgsSchema",
-      capability: "calendar.read",
-      approval: "none",
-      riskClass: "read",
-      mcp: { humanHandlerExport: "createCalendarTimelineUserTool" },
+      createCalendarTimelineTool,
+      createCalendarRespondToInvitationTool,
+      createCalendarPlaceTaskInEventTool,
+      createCalendarRemoveTaskFromEventTool,
     },
-    {
-      name: "calendar.respondToInvitation",
-      handlerExport: "createCalendarRespondToInvitationTool",
-      argumentSchemaExport: "calendarRespondToInvitationArgsSchema",
-      capability: "calendar.write",
-      approval: "always",
-      riskClass: "outbound",
-      requiresApproval: true,
-      mcp: { humanHandlerExport: "createCalendarRespondToInvitationUserTool" },
-    },
-    {
-      name: "calendar.placeTaskInEvent",
-      handlerExport: "createCalendarPlaceTaskInEventTool",
-      argumentSchemaExport: "calendarPlaceTaskInEventArgsSchema",
-      capability: "calendar.write",
-      approval: "always",
-      riskClass: "write",
-      requiresApproval: true,
-      mcp: { humanHandlerExport: "createCalendarPlaceTaskInEventUserTool" },
-    },
-    {
-      name: "calendar.removeTaskFromEvent",
-      handlerExport: "createCalendarRemoveTaskFromEventTool",
-      argumentSchemaExport: "calendarRemoveTaskFromEventArgsSchema",
-      capability: "calendar.write",
-      approval: "always",
-      riskClass: "write",
-      requiresApproval: true,
-      mcp: { humanHandlerExport: "createCalendarRemoveTaskFromEventUserTool" },
-    },
-  ],
+    [
+      {
+        name: "calendar.timeline",
+        handlerExport: "createCalendarTimelineTool",
+        argumentSchemaExport: "calendarTimelineArgsSchema",
+        capability: "calendar.read",
+        approval: "none",
+        riskClass: "read",
+        mcp: { humanHandlerExport: "createCalendarTimelineUserTool" },
+      },
+      {
+        name: "calendar.respondToInvitation",
+        handlerExport: "createCalendarRespondToInvitationTool",
+        argumentSchemaExport: "calendarRespondToInvitationArgsSchema",
+        capability: "calendar.write",
+        approval: "always",
+        riskClass: "outbound",
+        requiresApproval: true,
+        mcp: { humanHandlerExport: "createCalendarRespondToInvitationUserTool" },
+      },
+      {
+        name: "calendar.placeTaskInEvent",
+        handlerExport: "createCalendarPlaceTaskInEventTool",
+        argumentSchemaExport: "calendarPlaceTaskInEventArgsSchema",
+        capability: "calendar.write",
+        approval: "always",
+        riskClass: "write",
+        requiresApproval: true,
+        mcp: { humanHandlerExport: "createCalendarPlaceTaskInEventUserTool" },
+      },
+      {
+        name: "calendar.removeTaskFromEvent",
+        handlerExport: "createCalendarRemoveTaskFromEventTool",
+        argumentSchemaExport: "calendarRemoveTaskFromEventArgsSchema",
+        capability: "calendar.write",
+        approval: "always",
+        riskClass: "write",
+        requiresApproval: true,
+        mcp: { humanHandlerExport: "createCalendarRemoveTaskFromEventUserTool" },
+      },
+    ],
+  ),
   // Advances `nextOccurrenceDate` of recurring Events; ingests invitations from new email (new, updated,
   // cancelled); applies an invited person's reply to their participant edge.
   heartbeatActions: [

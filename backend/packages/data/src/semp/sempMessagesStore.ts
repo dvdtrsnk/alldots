@@ -1,3 +1,4 @@
+import type { SempRecordedChange } from "@alldots/shared";
 import type { Pool, PoolClient } from "pg";
 import { requireAffectedRows, requireManagedTransaction, requireSingleRow } from "../db/pool.js";
 import { assertKnownValue } from "../dbRowValidation.js";
@@ -162,6 +163,7 @@ export async function insertApprovalOutcomeSystemMessage(
   requestId: string,
   key: string,
   params: Record<string, string | number | null>,
+  changes: readonly (SempRecordedChange & { spaceId?: string })[] = [],
 ): Promise<void> {
   requireManagedTransaction(client);
   const heartbeat = await client.query<{ id: string }>(
@@ -172,14 +174,15 @@ export async function insertApprovalOutcomeSystemMessage(
   );
   const createdAt = await allocateSempMessageTimestamp(client, threadId);
   const inserted = await client.query<{ id: string }>(
-    `INSERT INTO semp_messages (thread_id, role, system_key, system_params, context, created_at)
-     VALUES ($1, 'system', $2, $3::jsonb, $4::jsonb, $5::timestamptz) RETURNING id`,
+    `INSERT INTO semp_messages (thread_id, role, system_key, system_params, context, changes, created_at)
+     VALUES ($1, 'system', $2, $3::jsonb, $4::jsonb, $6::jsonb, $5::timestamptz) RETURNING id`,
     [
       threadId,
       key,
       JSON.stringify(params),
       JSON.stringify([{ kind: "approvalRequest", approvalRequestId: requestId }]),
       createdAt,
+      JSON.stringify(changes),
     ],
   );
   const { id: sourceId } = requireSingleRow(inserted.rows, "inserting approval outcome message");

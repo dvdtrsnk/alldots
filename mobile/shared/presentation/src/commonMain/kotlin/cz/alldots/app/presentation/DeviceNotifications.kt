@@ -70,9 +70,6 @@ sealed interface NotificationTarget {
     /** The approval request [approvalId] of the person's own tenant; with a [spaceId] one of that space. */
     data class Approval(val approvalId: String, val spaceId: String? = null) : NotificationTarget
 
-    /** The spaces the person belongs to and the invitations to them. */
-    data object Spaces : NotificationTarget
-
     /** The invitations to projects that wait for an answer. */
     data object ProjectInvitations : NotificationTarget
 
@@ -162,10 +159,9 @@ class DeviceNotifications internal constructor(
      * the invitations, a change of an event or an event's reminder opens the event, a task's reminder the task,
      * a notification whose link (`link_href`) names an approval request opens that request, one whose link is the
      * page of the project invitations, of a project (with its `id` and `space`) or of the projects opens those, one
-     * whose link is the page of the space invitations or of the spaces opens the spaces, and one whose link is the
-     * page of a task opens that task, and one whose link is the page of an item (with its `id`, `database` and, in a
-     * shared project, `space`) opens that item. An event, a task and a request are the ones of the space `space_id` names when
-     * it names one.
+     * whose link is the page of a task opens that task, and one whose link is the page of an item (with its `id`,
+     * `database` and, in a shared project, `space`) opens that item. An event, a task and a request are the ones of
+     * the space `space_id` names when it names one.
      * `null` for a notification that leads nowhere in particular.
      */
     fun target(payload: Map<String, String>): NotificationTarget? {
@@ -182,15 +178,22 @@ class DeviceNotifications internal constructor(
         }
     }
 
+    /**
+     * Whether a notification with [payload] is of the space [spaceId]: its `space_id` is that space, or its link names
+     * it. A notification that names no space, as the notice of being removed from a project, is of none.
+     */
+    fun belongs(payload: Map<String, String>, spaceId: String): Boolean =
+        payload[SPACE_ID] == spaceId || linkParameter(payload[LINK_HREF], SPACE_PARAMETER) == spaceId
+
     /** Where the link [href] of a notification leads by its page; [spaceId] is the space of the task it names. */
     private fun pageTarget(href: String?, spaceId: String?): NotificationTarget? =
-        when (val page = linkParameter(href, PAGE)) {
+        when (linkParameter(href, PAGE)) {
             PROJECT_INVITATIONS_PAGE -> NotificationTarget.ProjectInvitations
             PROJECT_PAGE -> projectTarget(href)
             PROJECTS_PAGE -> NotificationTarget.Projects
             ITEM_PAGE -> itemTarget(href)
             TASK_PAGE -> linkParameter(href, ID)?.let { NotificationTarget.Task(it, spaceId) }
-            else -> NotificationTarget.Spaces.takeIf { page in SPACES_PAGES }
+            else -> null
         }
 
     /** A link to a project names both the project and its space. */
@@ -207,9 +210,6 @@ class DeviceNotifications internal constructor(
         DeviceReminderKind.BEDTIME -> emptyMap()
     }
 
-    private fun spaceOf(reminder: DeviceReminder): Map<String, String> =
-        reminder.spaceId?.let { mapOf(SPACE_ID to it) }.orEmpty()
-
     /** What a silent push with [payload] asks the device to read again, or `null` when it asks for nothing. */
     fun resync(payload: Map<String, String>): DeviceResync? = when (payload[KIND]) {
         REMINDERS_RESYNC -> DeviceResync.REMINDERS
@@ -218,6 +218,9 @@ class DeviceNotifications internal constructor(
     }
 
     private companion object {
+        fun spaceOf(reminder: DeviceReminder): Map<String, String> =
+            reminder.spaceId?.let { mapOf(SPACE_ID to it) }.orEmpty()
+
         const val INVITATION_ID = "invitation_id"
         const val EVENT_ID = "event_id"
         const val TASK_ID = "task_id"
@@ -243,9 +246,6 @@ class DeviceNotifications internal constructor(
             val space = linkParameter(href, SPACE_PARAMETER)?.takeIf { it.isNotBlank() }
             return if (item == null || database == null) null else NotificationTarget.Item(item, database, space)
         }
-
-        /** The `page` of the links of the notifications about membership of a space. */
-        val SPACES_PAGES = setOf("space-invitations", "spaces")
     }
 }
 

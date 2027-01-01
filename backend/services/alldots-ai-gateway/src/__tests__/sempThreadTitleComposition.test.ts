@@ -61,15 +61,18 @@ const provider: StructuredCompletionProvider = {
   },
 };
 
+type AttachedItem = { kind: "item"; itemId: string; databaseId: string };
+
 async function completedChat(
   userText = "My first question",
   assistantText = "First answer",
   enqueueTitle = false,
   tenantId = tenant,
+  context: AttachedItem[] = [],
 ): Promise<string> {
   return runInTenant(tenantId, () =>
     withTransaction(pool, async (client) => {
-      const turn = await sendSempMessage(client, { text: userText, context: [], hasContext: false });
+      const turn = await sendSempMessage(client, { text: userText, context, hasContext: context.length > 0 });
       expect(await claimSempMessage(client, turn.threadId, turn.assistantMessageId)).toBe(true);
       const run = await createAgentRun(client, {
         triggeredBy: "user",
@@ -247,6 +250,34 @@ describe("Semp title through the real gateway", () => {
         )
       ).rows,
     ).toEqual([{ title: "Useful title" }]);
+  });
+
+  it.each([
+    [
+      "a mention by its name, not its link",
+      `Plan [@Roof](alldots://items/${randomUUID()}) today`,
+      false,
+      "Plan @Roof today",
+    ],
+    ["a message without text as its attached files", "", true, "(attached files)"],
+  ])("sends %s", async (_case, text, attached, sent) => {
+    const context: AttachedItem[] = attached
+      ? await runInTenant(tenant, async () => {
+          const files = await withTransaction(pool, (client) => getDatabaseByModuleId(client, "files"));
+          if (!files) throw new Error("Missing Files database");
+          const file = await createChokePoint(pool).createItem({
+            databaseId: files.id,
+            properties: { name: "notes.txt" },
+          });
+          return [{ kind: "item" as const, itemId: file.id, databaseId: files.id }];
+        })
+      : [];
+    const threadId = await completedChat(text, "Answer", false, tenant, context);
+    const before = calls.length;
+
+    await runInTenant(tenant, () => handleSempThreadTitle(pool, threadId, createHttpAiGatewayClient({ port, token })));
+
+    expect(calls[before]?.messages[0]).toEqual({ role: "user", content: sent });
   });
 
   it("keeps user titles, budget refusals and provider failures unchanged", async () => {

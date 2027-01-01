@@ -34,7 +34,7 @@ struct CalendarBlockLayout {
         } else {
             check = nil
         }
-        let leading: CGFloat = item.isTask ? 20 : item.isGhost ? 5 : 8
+        let leading: CGFloat = item.isTask ? 20 : item.isGhost ? 5 : 10
         content = CGRect(
             x: frame.minX + leading,
             y: frame.minY + top,
@@ -124,7 +124,7 @@ extension CalendarPainter {
     private static func lowBlock(
         _ item: CalendarItem, time: String, strong: NSColor, soft: NSColor, in room: CGRect
     ) {
-        let used = line(text(item.shownTitle, font: titleFont, color: strong, struck: item.isClosed), in: room)
+        let used = line(text(item.shownTitle, font: titleFont, color: strong), in: room)
         let left = room.width - used - 5
         let beside = text(item.note ?? time, font: detailFont, color: soft)
         guard left >= min(beside.size().width, 34) else { return }
@@ -136,7 +136,7 @@ extension CalendarPainter {
         _ item: CalendarItem, color: NSColor, isFull: Bool, in room: CGRect, height: CGFloat
     ) -> CGFloat {
         let words = text(
-            item.shownTitle, font: titleFont, color: color, struck: item.isClosed, wraps: item.tasks.isEmpty
+            item.shownTitle, font: titleFont, color: color, wraps: item.tasks.isEmpty
         )
         guard item.tasks.isEmpty else {
             let row = CGRect(x: room.minX, y: room.minY, width: room.width, height: lineHeight)
@@ -164,8 +164,7 @@ extension CalendarPainter {
             check(done: row.task.isDone, skipped: row.task.skipped, color: tint, in: row.check)
             let words = row.frame.divided(atDistance: 14, from: .minXEdge).remainder
             let title = text(
-                row.task.title, font: .systemFont(ofSize: 10.5), color: row.task.isDone ? soft : strong,
-                struck: row.task.isDone
+                row.task.title, font: .systemFont(ofSize: 10.5), color: row.task.isDone ? soft : strong
             )
             let used = line(title, in: words)
             if let note = row.task.stateNote, words.width - used > 30 {

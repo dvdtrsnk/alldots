@@ -89,6 +89,10 @@ metadata says `reversible`.
 
 ### Module agent tools
 
+- A manifest declares its tools through `moduleAgentTools` (`backend/packages/data/src/agentTools/moduleToolFactories.ts`),
+  given the factories by name. The composer calls each one as `(pool, ruleKinds)`, and the registry hands it out
+  untyped, so this is the only place where the compiler refuses a factory that expects another second argument. A
+  variant of a tool that needs one is a function of its own that no manifest names.
 - Every `ModuleAgentToolDescriptor` declares `approval: "none" | "always" | "unlessProjectPermitted"` and an optional
   `riskClass` from the closed `RISK_CLASSES` set (`unclassified`, `read`, `write`, `destructive`, `outbound`,
   `breaksLink`). Omission is a manifest validation error, never a safe default. Mode `none` admits only no class,
@@ -113,6 +117,7 @@ Every send by an agent run or a run credential creates an `outbound` approval re
 (`requestMailSendApproval`, `backend/packages/data/src/mail/mailSendApproval.ts`); no project property, including
 `emailSendAutonomous`, lets mail leave without approval. A human session (REST or `/mcp` human token) sends directly.
 The project set on a mail thread never takes part in a send decision.
+The updated invitation of an Event is no such send (_Text of others_).
 
 ## Approval requests
 
@@ -411,16 +416,19 @@ An approval of a chat's write in a shared project is a row of the person's own t
   item of a page) is sensitive or inherits sensitivity. Lookup failures count as sensitive. `runAgentTurn` stores
   such a `tool_result` via `redactSensitiveToolResult`
   (`backend/packages/agent-runtime/src/sensitiveToolResult.ts`): content `[redacted: sensitive]`, `toolCallId` and
-  ids kept, `details.changes` values dropped, `details.createdItemId` kept. The live turn sees the real result.
+  ids kept, `details.changes` values and the content of `details.edits` dropped, `details.createdItemId` kept. The live
+  turn sees the real result.
 - After a marked result in one `runAgentTurn` call, later `tool_use` arguments and assistant text are stored as the
-  marker (`sensitiveTurnRedaction.ts`); `item.create`/`item.patch` arguments targeting a sensitive database are
+  marker and later results lose the content of `details.edits` (`sensitiveTurnRedaction.ts`), so those writes can be
+  neither drawn nor reverted; `item.create`/`item.patch` arguments targeting a sensitive database are
   redacted from the start, as are the arguments of every call of a sensitive module write (`SENSITIVE_MODULE_WRITES`,
   matched by tool name, no database lookup: `sleepNightSet`), including the preceding assistant `toolCall` blocks. Replay redacts remaining blocks
   (`conversationReconstruction.ts`); compaction runs only on reconstructed history; `agent_runs.result` stores the
   stored form (`runAgentTurnWithStoredForm`). A new content-bearing write must be added to that list.
 - `item.patch` change details classify keys from the typed property definitions used by the write itself (a
   module-private enumerable symbol on the result); `longText`, unknown or missing classification yields key-only
-  changes.
+  changes. The `details.edits` a reply keeps to show and revert its writes hold the values themselves (_What a reply
+  changed_).
 
 ## MCP
 
@@ -641,12 +649,19 @@ An approval of a chat's write in a shared project is a row of the person's own t
   `max(clock_timestamp(), latest + 1µs)` (`semp/sempMessageOrder.ts`). A cached session is reused only when the thread's
   latest stored message is the reply it completed; otherwise the history is reconstructed.
 - Wakes replay complete history within 2000 event rows, 2000 entries and 256 KiB payload; overflow fails the turn
-  before the provider call, never truncating.
+  before the provider call, never truncating. The recorded edits of a tool result (`details.edits`) are neither counted
+  nor replayed.
 - Refs on Semp messages are validated against observed tenant state in the send transaction (≤20, no new locks) and
   confer no access; expansion and history labels read through `readSempRefContext` under the turn's tenant scope. An
   `item`, `block` or `transcriptSegment` ref to an item a disabled app module hides is refused as a ref to an id that
   names nothing is (`validateSempMessageRefs`; the switches are read without a lock, so the send takes none)
-  (data-model-and-writes.md, _App modules_).
+  (data-model-and-writes.md, _App modules_). A message with refs may have empty text. An upload of no recognised type
+  (`application/octet-stream`) is read into the prompt as text when its name has a text extension and its bytes are
+  UTF-8 without NUL (`alldots-agents/src/refTextFile.ts`), within the size cap of other attachments.
+- A mention in a message's text is the Markdown link `[@Title](alldots://items/<itemId>)`; it grants nothing, the client
+  adds an `item` ref for it. A title or preview made of the text reads it as `@Title` (`shared/src/chatMentions.ts`).
+  `GET /api/mentions` lists what a person's message can name: items of their own tenant only, by title, without
+  diacritics.
 - A rejected tick approval outcome continues with a tool-less acknowledgement turn; the outcome excerpt is untrusted
   data capped at 32 KiB.
 - Heartbeat agent runs receive composition-root dependencies (gateway client, run project resolvers) as an argument;
@@ -659,13 +674,63 @@ An approval of a chat's write in a shared project is a row of the person's own t
   search jobs queued inside a failed step; any new transaction-level queue must be restored by it.
 - `raiseProblem` validates a project reference against the tenant's Projects database inside its conditional insert.
 
+### What a reply changed
+
+The person can see what a reply wrote and undo it (`data/src/semp/sempRecordedChanges.ts`, `sempChangeReview.ts`,
+`sempChangeRevert.ts`).
+
+- **Recorded as it is written.** The operation tool records the writes of each call: item values, relations and
+  creations from the call's arguments and answer, page blocks from the document writer itself
+  and the edges a `relation.set` replaced from the relation writer (`chokePoint/recordRelationSet.ts`). The entries travel in the tool result's details and the turn's projector merges them,
+  one per item, into `semp_messages.changes`. An approved operation runs after its turn ended, so its entries are stored
+  on the `approval.outcome` system message of the chat. The entry of a created item names the keys of its properties
+  and of the relations it was created with, and holds those links. A `relation.put` that replaces the metadata of an
+  existing link by different metadata is an `updated` entry with no inverse; the metadata from before is read under the
+  locks of the write. One that leaves the metadata equal, the order of its keys aside, records nothing.
+- **What is kept.** The values and blocks before and after. Nothing for content of a sensitive database or one that
+  inherits sensitivity. An entry over 200,000 characters first loses what the items that came along held, and keeps
+  their ids; if it is still over, nothing is kept for it: it is listed but can be neither drawn nor reverted. Writes
+  of module tools and of outside MCP tools are not recorded.
+- **Review** (`GET /api/semp/messages/:messageId/changes/:itemId`) draws the current page with the added, changed and
+  removed blocks marked, from the stored edits.
+- **Revert** (`POST /api/semp/messages/:messageId/revert`) is the person's own write through the choke point and the
+  document writer, for every entry of the message, with the message row locked, so a second call answers as the first.
+  A property or block that holds something else than the reply left is kept and reported (`changedSince`), and so is a
+  block the reply added that the page no longer holds, as saving a rewritten line makes a new block. The `page` block
+  of a subpage that the reply created or restored and that is in the trash is not missed, as the trash of a page takes
+  its block out of the page above; a line the reply turned into such a subpage is put back. What the reply created
+  goes to the trash, unless its values or blocks are no longer what the reply left, or it has a link that was neither
+  there at creation nor added by the reply, which is reported the same way. What it deleted is restored first and the
+  rest of its writes to that item are then taken back; what it restored goes to the trash after they are taken back,
+  unless its values, blocks or links are no longer what the reply left; in a shared project a restored item with
+  subpages always stays, as nothing tells what others wrote in them. A subpage the reply created or restored is undone
+  in the transaction that writes the page above, so that nobody can write in the subpage between the two. A block that
+  names a live subpage only since the reply, added or made of an earlier line, is not taken out unless an older block
+  names that page too, because the nightly sweep trashes a page that no page names: one that stays, for example
+  because somebody worked in it since, keeps its block, and both are reported, the page above as `changedSince` and
+  the subpage with the reason of its own undo. The blocks of an item that came along with a restored or copied one are
+  left to the undo of that one: they go to the trash with it, or stay with it and are reported (`changedSince`). An
+  item found in the trash that the reply did not delete is undone last, as the undo of a deletion can bring it back.
+  An item the reply created or restored goes back to the trash only when everything the trash would take now (its
+  nested databases' rows, its subtasks and series, its subpages, a calendar's events) was created or brought back by
+  the reply and still holds what the reply left; what came back is recorded with the write, and an entry that lost
+  what they held only takes an item alone and leaves the pages of a copy as they are. A replayed create and a restore
+  of a live item wrote nothing, so their item stays (`changedSince`). A page rename, a conversion to a block, a
+  journal merge, a change of a link's metadata and the deletion of what the reply itself created or restored have no
+  inverse (`notRevertible`, for the whole entry of the item). The rules of a person's write apply, so a past day put
+  back on an open task moves to today. An entry the person may not write, in their own tenant or in a shared project,
+  is left unmarked and reported (`refused`), and so is one of an item that is not in the tenant and database the reply
+  wrote to any more, as a revert does not follow an item that moved. The same holds for an entry one of whose writes
+  fails with a domain error, such as the restore of a journal entry whose day has a new one: its writes are rolled
+  back whole. A link that no longer fits is the exception. It is left as it is by itself, and the entry is marked and
+  reported (`changedSince`). A later call tries the unmarked entries again; one with no inverse stays `notRevertible`.
+
 ### A chat and shared projects
 
 A chat of a person reaches their shared projects like their own. **One tool call works in one tenant**, or, for a list
 or a search, in one after the other; no query reads two. Agents of projects, heartbeats, `/mcp` clients and the agent of
 an Inbox card stay in their tenant: only a run on a `chat` thread of a personal tenant is routed
 (`findSpaceHandoffCaller`).
-A space made by hand is no shared project: the chat neither lists nor reads what it holds.
 
 - **Where a call runs** (`agent-runtime/src/tools/generic/chatOperations.ts`, `data/src/semp/chatReach.ts`). The ids a
   call names decide, the person's own tenant asked first; a shared project is entered with `runInSpace` as the member
@@ -694,7 +759,9 @@ A space made by hand is no shared project: the chat neither lists nor reads what
 
 - **Reply changes** (`data/src/semp/sempChangeHistory.ts`). A changed item of a project is stored with its `spaceId`
   and answered with it, `null` for a personal one. The history reads such a card in the project; for a person who is no
-  member any more it is purged, with no label, values or earlier values.
+  member any more it is purged, with no label, values or earlier values. An item that is not found when the turn ends makes
+  no entry, so nothing is kept without its project. Review and revert enter the project as the
+  member the person is then; a viewer or a person who left can revert nothing there.
 
 ### Text of others
 
@@ -705,8 +772,12 @@ reference; the project notes of a space run. So does a draft that quotes mail of
 A run that such text has reached is flagged (`agent_runs.read_shared_text`): by the answer of a tool, which every generic
 operation and module tool of a space run gives, by a reference, and by project notes in the prompt of a space run. A run on a thread on which any
 run is flagged counts too, for the history carries the text on. A run of a thread whose rebuilt history holds such a reference is flagged when its turn starts. From then on an MCP tool
-that needs no approval of its own is held for one (`createApprovalGatedMcpInvokeTool`). No tool sends mail without a
-person's approval anyway.
+that needs no approval of its own is held for one (`createApprovalGatedMcpInvokeTool`). No mail-send tool of an agent's
+run sends without the person's approval, and an agent's trash of an Event waits for one as every trash of an agent does.
+A known limit: an agent's change of the date, times or place of an Event of the person whose guests they invited mails
+those guests without an approval, as a change by hand does (_Event participants and invitations_ in
+`domain-calendar-tasks-and-media.md`), so text a model wrote into the Event reaches them, also in a run that text of
+others has reached.
 
 A run that a hand-off starts from a run holding such text is flagged too.
 

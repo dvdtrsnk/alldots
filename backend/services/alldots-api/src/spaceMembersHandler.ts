@@ -8,13 +8,10 @@ import {
   listMembersOfSpace,
   listPendingSpaceInvitations,
   listSpaceInvitationOffers,
-  parseSpaceUpdate,
   RateLimitedError,
-  readSpaceSummary,
   removeSpaceMember,
   revokeSpaceInvitation,
   transferSpaceOwnership,
-  updateSpace,
   type SpaceInvitationMailer,
 } from "@alldots/data";
 import {
@@ -26,7 +23,7 @@ import {
 import type { RouteDefinition } from "./adapter/routeTable.js";
 import type { ClientIpThrottle } from "./clientIpThrottle.js";
 
-/** `{ email, role }`, `{ role }`, `{ userId }` or a few profile fields. */
+/** `{ email, role }`, `{ role }` or `{ userId }`. */
 const SPACE_MEMBERS_MAX_BODY_BYTES = 16 * 1024;
 
 const OK = { status: 200, body: { ok: true } } as const;
@@ -50,18 +47,6 @@ export function createSpaceMembersRoutes(
   const idParam = (params: Record<string, string>, name: string): string =>
     requireUuidParam(params, name).toLowerCase();
   return [
-    {
-      method: "PATCH",
-      path: "/api/spaces/:spaceId",
-      crossTenant: true,
-      maxBodyBytes: SPACE_MEMBERS_MAX_BODY_BYTES,
-      handler: async (ctx) => {
-        const spaceId = idParam(ctx.params, "spaceId");
-        const update = parseSpaceUpdate(requireJsonObjectBody(ctx.body));
-        await updateSpace(pool, { spaceId, actorUserId: ctx.identity.user.id, update });
-        return { status: 200, body: { space: await readSpaceSummary(pool, spaceId, "owner") } };
-      },
-    },
     {
       method: "POST",
       path: "/api/spaces/:spaceId/invitations",

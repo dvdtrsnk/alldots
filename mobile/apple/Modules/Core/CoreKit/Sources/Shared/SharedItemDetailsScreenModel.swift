@@ -124,7 +124,7 @@ extension SharedItemDetailsScreenModel {
             travelMinutes: state.travelMinutes.map { Int(truncating: $0) },
             response: state.response.map(EventResponse.init),
             privateNote: state.privateNote,
-            inMyDay: state.inMyDay?.boolValue, sharing: EventSharingState(state)
+            inMyDay: state.inMyDay?.boolValue
         )
     }
 
@@ -249,14 +249,6 @@ extension ItemDetailsAction {
         case .addSubtask(let title): SharedSDK.ItemDetailsActionAddSubtask(title: title)
         case .toggleSubtask(let id): SharedSDK.ItemDetailsActionToggleSubtask(taskId: id)
         case .openPerson(let personId): SharedSDK.ItemDetailsActionOpenPerson(personId: personId)
-        case .loadShareProjects(let spaceId): SharedSDK.ItemDetailsActionLoadShareProjects(spaceId: spaceId)
-        case .shareToSpace(let spaceId, let projectId, let privateDetails):
-            SharedSDK.ItemDetailsActionShareToSpace(
-                spaceId: spaceId,
-                projectId: projectId,
-                privateDetails: privateDetails
-            )
-        case .dismissShareRefusal: SharedSDK.ItemDetailsActionDismissShareRefusal.shared
         case .acceptMerge(let proposalId): SharedSDK.ItemDetailsActionAcceptMerge(proposalId: proposalId)
         case .dismissMerge(let proposalId): SharedSDK.ItemDetailsActionDismissMerge(proposalId: proposalId)
         case .dismissMergeRefusal: SharedSDK.ItemDetailsActionDismissMergeRefusal.shared

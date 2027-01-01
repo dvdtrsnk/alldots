@@ -4,7 +4,6 @@ import type { Pool, PoolClient } from "pg";
 import { runAsSystem, runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { takeOverSpaceEventSource } from "../calendar/calendarSourceTakeover.js";
 import {
   CalendarSyncConsentRequiredError,
@@ -23,11 +22,8 @@ import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { lockItemById } from "../chokePoint/itemsStore.js";
 import { requireAffectedRows, withTransaction } from "../db/pool.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership, setMembershipRole } from "../tenancy/membershipsStore.js";
-import { deleteSpace } from "../tenancy/spaceDeletion.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
-import { updateSpace } from "../tenancy/updateSpace.js";
 import {
   FakeCalendarProvider,
   remoteEvent,
@@ -47,6 +43,8 @@ import {
 import { holdTransaction, outcomeOf } from "../testSupport/heldTransaction.js";
 import { backendPid, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase, setTestTenantStatus } from "../testSupport/testDb.js";
+import { createSeededSpace, endSpace, setSeededSpaceProfile } from "../testSupport/spaceFixtures.js";
+import { bindSyncedEvent } from "../testSupport/boundEventAttach.js";
 
 // A member's sync pass whose bound events change under it: a binding that ends while the pass runs or before one that
 // stops early, an event that becomes bound between the pass's steps, a push that waited for the account, a member's
@@ -222,7 +220,7 @@ const personalStateCount = (person: Person, remoteIds: readonly string[]) =>
   ]);
 
 async function attach(space: string, person: Person, remoteId: string): Promise<string> {
-  const { eventId } = await attachEventToSpace(pool, {
+  const { eventId } = await bindSyncedEvent(pool, {
     userId: person.userId,
     eventId: await personalEventId(person, remoteId),
     spaceId: space,
@@ -418,9 +416,7 @@ describe("a pass of a member whose bindings ended", () => {
     if (end === "leave") {
       HOOKS.at("beforeSpaceStep", () => leave(world, a));
     } else {
-      await meanwhile(() =>
-        deleteSpace(pool, { spaceId: world.space, actorUserId: world.owner.userId, confirmName: "Family" }),
-      );
+      await meanwhile(() => endSpace(pool, world.space));
     }
 
     await worlds.pass(a);
@@ -506,7 +502,7 @@ describe("a pass of a member whose bindings ended", () => {
       exceptionOf(series, "2026-12-16", {}, uid),
     ];
     // The owner's copy is another space's before the first space has the Event, so it is not paired with that one.
-    const second = await createSpace(pool, { ownerUserId: owner.userId, name: "Club" });
+    const second = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Club" });
     for (const event of listed("owner-weekly")) owner.fake.putEvent("work", event);
     await worlds.pass(owner);
     const clubSeries = await attach(second, owner, "owner-weekly");
@@ -534,7 +530,7 @@ describe("a pass of a member whose bindings ended", () => {
     const world = await worlds.newWorld();
     const { owner, a } = world;
     const uid = { icalUid: "kept-weekly@provider.example" };
-    const second = await createSpace(pool, { ownerUserId: owner.userId, name: "Club" });
+    const second = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Club" });
     owner.fake.putEvent("work", weekly("owner-weekly", {}, uid));
     await worlds.pass(owner);
     const clubSeries = await attach(second, owner, "owner-weekly");
@@ -602,7 +598,7 @@ describe("a pass of a member whose bindings ended", () => {
     await expect(steppedPass(a, () => Promise.reject(new Error("the worker stopped")))).rejects.toThrow(
       "the worker stopped",
     );
-    const again = await attach(await createSpace(pool, { ownerUserId: a.userId, name: "Club" }), a, "weekly");
+    const again = await attach(await createSeededSpace(pool, { ownerUserId: a.userId, name: "Club" }), a, "weekly");
 
     await worlds.pass(a);
 
@@ -650,6 +646,44 @@ describe("an event that becomes bound while a pass runs", () => {
     ]);
     expect(await personalStateCount(a, ["weekly", "weekly-2026-12-09"])).toBe(0);
     expect(await personalNames(a)).toEqual([]);
+  });
+
+  describe.each(["pass", "push"] as const)("when the member's %s meets the provider's change first", (first) => {
+    it.each([
+      {
+        what: "keeps the provider's name with one notification when both changed it",
+        local: { name: "Ours" },
+        provider: { name: "Theirs" },
+        both: { name: "Theirs", ...NOON },
+        notices: 1,
+      },
+      {
+        what: "keeps both changes when they are of different fields",
+        local: TWO,
+        provider: { name: "Theirs" },
+        both: { name: "Theirs", ...TWO },
+        notices: 0,
+      },
+    ])("$what", async ({ local, provider, both, notices }) => {
+      const world = await worlds.newWorld();
+      const { a } = world;
+      const eventId = await worlds.attachRemote(world, a, timed("lunch", "Lunch"));
+      await worlds.edit(world, a, eventId, local);
+      a.fake.putEvent("work", timed("lunch", "Lunch", provider));
+
+      if (first === "pass") {
+        await dropQueuedPush(eventId);
+        await worlds.pass(a);
+        expect(await propertiesOf(eventId)).toMatchObject(local);
+      }
+      expect(await runQueuedPush(world, a, eventId)).toMatchObject({ kind: "merged" });
+      await worlds.pass(a);
+
+      expect(await propertiesOf(eventId)).toMatchObject(both);
+      expect(a.fake.event("work", "lunch").fields).toMatchObject(both);
+      expect(await overwrittenNotices(eventId)).toBe(notices);
+      expect(await queuedPushes(world)).toEqual([]);
+    });
   });
 
   it.each([
@@ -759,21 +793,6 @@ describe("an event that becomes bound while a pass runs", () => {
     expect([await passing, await moved]).toEqual(["committed", "committed"]);
     return moving;
   }
-
-  it("is attached while a batch changes its exception, which sorts before it", async () => {
-    const world = await worlds.newWorld();
-    const { a } = world;
-    const series = await seriesAfterItsException(a);
-
-    const eventId = await overlapBatch(a, series, () => attach(world.space, a, series.remoteId));
-
-    const [exception] = await worlds.occurrencesOf(eventId);
-    expect(exception?.properties).toMatchObject({ name: "Weekly (moved)" });
-    expect(await worlds.boundStates(a)).toEqual([
-      { calendar: "work", remoteId: series.remoteId, spaceEventId: eventId },
-      { calendar: "work", remoteId: `${series.remoteId}-2026-12-09`, spaceEventId: exception?.id },
-    ]);
-  });
 
   it("is paired while a batch changes its exception, which sorts before it", async () => {
     const world = await worlds.newWorld();
@@ -1023,7 +1042,7 @@ describe("a push that waited for the member's account", () => {
   it("is queued although the resume fails in another space of the member", async () => {
     const family = await worlds.newWorld();
     const { a } = family;
-    const space = await createSpace(pool, { ownerUserId: a.userId, name: "Club" });
+    const space = await createSeededSpace(pool, { ownerUserId: a.userId, name: "Club" });
     const events = await worlds.inTenant(space, (client) => getDatabaseByModuleId(client, EVENTS_MODULE_ID));
     if (events === null) throw new Error("The space has no Events database");
     const club: BoundWorld = { ...family, space, eventsDatabaseId: events.id };
@@ -1129,44 +1148,6 @@ describe("a member's change that waits for its push", () => {
     expect(a.fake.event("work", "lunch-a").fields).toMatchObject(TWO);
     expect(await queuedPushes(world)).toEqual([]);
     expect(await overwrittenNotices(eventId)).toBe(0);
-  });
-
-  describe.each(["pass", "push"] as const)("when the member's %s meets the provider's change first", (first) => {
-    it.each([
-      {
-        what: "keeps the provider's name with one notification when both changed it",
-        local: { name: "Ours" },
-        provider: { name: "Theirs" },
-        both: { name: "Theirs", ...NOON },
-        notices: 1,
-      },
-      {
-        what: "keeps both changes when they are of different fields",
-        local: TWO,
-        provider: { name: "Theirs" },
-        both: { name: "Theirs", ...TWO },
-        notices: 0,
-      },
-    ])("$what", async ({ local, provider, both, notices }) => {
-      const world = await worlds.newWorld();
-      const { a } = world;
-      const eventId = await worlds.attachRemote(world, a, timed("lunch", "Lunch"));
-      await worlds.edit(world, a, eventId, local);
-      a.fake.putEvent("work", timed("lunch", "Lunch", provider));
-
-      if (first === "pass") {
-        await dropQueuedPush(eventId);
-        await worlds.pass(a);
-        expect(await propertiesOf(eventId)).toMatchObject(local);
-      }
-      expect(await runQueuedPush(world, a, eventId)).toMatchObject({ kind: "merged" });
-      await worlds.pass(a);
-
-      expect(await propertiesOf(eventId)).toMatchObject(both);
-      expect(a.fake.event("work", "lunch").fields).toMatchObject(both);
-      expect(await overwrittenNotices(eventId)).toBe(notices);
-      expect(await queuedPushes(world)).toEqual([]);
-    });
   });
 
   it.each([
@@ -1416,11 +1397,7 @@ describe("a member's change that waits for its push", () => {
     const world = await worlds.newWorld();
     const { a } = world;
     // The series is in the zone of its member's tenant, which is not the space's.
-    await updateSpace(pool, {
-      actorUserId: world.owner.userId,
-      spaceId: world.space,
-      update: { timezone: "America/New_York" },
-    });
+    await setSeededSpaceProfile(pool, world.space, { timezone: "America/New_York" });
     const floating = { timeZone: null };
     const seriesId = await worlds.attachRemote(world, a, weekly("weekly", floating));
     await worlds.openOccurrence(world, a, seriesId, "2026-12-09");

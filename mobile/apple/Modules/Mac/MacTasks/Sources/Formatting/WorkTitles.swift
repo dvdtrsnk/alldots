@@ -4,15 +4,11 @@ import Foundation
 // MARK: - Tabs
 extension TasksTab {
 
-    /// The lists the Mac offers: the tasks assigned to the person are a list of a space, which it has no pages of.
-    static let offered: [TasksTab] = allCases.filter { $0 != .assignedToMe }
-
     var title: String {
         switch self {
         case .today: String(localized: "tasks.tab.today", bundle: .module)
         case .planned: String(localized: "tasks.tab.planned", bundle: .module)
         case .all: String(localized: "tasks.tab.all", bundle: .module)
-        case .assignedToMe: String(localized: "tasks.tab.assignedToMe", bundle: .module)
         }
     }
 
@@ -21,7 +17,6 @@ extension TasksTab {
         case .today: "today"
         case .planned: "planned"
         case .all: "all"
-        case .assignedToMe: "assignedToMe"
         }
     }
 }

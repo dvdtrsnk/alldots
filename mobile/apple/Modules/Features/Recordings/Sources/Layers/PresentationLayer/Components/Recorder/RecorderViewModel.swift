@@ -3,7 +3,9 @@ import CoreKit
 import Foundation
 
 /// Thin adapter between a recorder panel and its shared screen model: republishes the state and forwards intents. It
-/// owns the model; releasing it closes the shared ViewModel, which ends a take that is still open.
+/// owns the model; releasing it closes the shared ViewModel, which ends a take that is still open. It follows the state
+/// for as long as it lives, so that what asks before a screen closes knows of the take while another screen covers the
+/// recorder's.
 @MainActor
 final class RecorderViewModel: ObservableObject {
 
@@ -13,24 +15,31 @@ final class RecorderViewModel: ObservableObject {
     // MARK: - Published Properties
     @Published private(set) var state: RecorderState
 
+    // MARK: - Properties
+    private var following: Task<Void, Never>?
+
     // MARK: - Init
     init(model: any RecorderScreenModel) {
         self.model = model
         state = model.state
+        let states = model.states()
+        following = Task { [weak self] in
+            for await state in states { self?.state = state }
+        }
+    }
+
+    deinit {
+        following?.cancel()
     }
 
     // MARK: - Methods
-    /// Applies shared state until the screen's task is cancelled, and calls `onUploaded` once for each recording that
-    /// reached the server.
+    /// Calls `onUploaded` once for each recording that reached the server, until the screen's task is cancelled.
     func observe(onUploaded: @escaping @MainActor () -> Void) async {
-        await model.observe(
-            onState: { [weak self] in self?.state = $0 },
-            onEffect: { effect in
-                switch effect {
-                case .uploaded: onUploaded()
-                }
+        for await effect in model.effects() {
+            switch effect {
+            case .uploaded: onUploaded()
             }
-        )
+        }
     }
 
     func send(_ action: RecorderAction) {

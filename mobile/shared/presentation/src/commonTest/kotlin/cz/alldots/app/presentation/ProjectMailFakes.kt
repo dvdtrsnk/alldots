@@ -90,36 +90,43 @@ internal class FakeProjectMail : ProjectMailRepository {
         written?.let { RepositoryResult.Failure(it) } ?: RepositoryResult.Content(value)
 
     override suspend fun threads(projectId: String, cursor: String?): RepositoryResult<ProjectMailPage> {
+        heldBack()?.let { return it }
         asked("threads $projectId $cursor")
         return pages(cursor)
     }
 
     override suspend fun thread(threadId: String): RepositoryResult<ProjectMailThread> {
+        heldBack()?.let { return it }
         asked("thread $threadId")
         return conversation
     }
 
     override suspend fun content(emailId: String, remoteImages: Boolean): RepositoryResult<MailMessageContent> {
+        heldBack()?.let { return it }
         calls += "content $emailId $remoteImages"
         return write(MailMessageContent(emailId, "Text", "<img src='x'>"))
     }
 
     override suspend fun attachment(emailId: String, attachmentId: String): RepositoryResult<ByteArray> {
+        heldBack()?.let { return it }
         calls += "attachment $emailId $attachmentId"
         return write(byteArrayOf(1, 2, 3))
     }
 
     override suspend fun saveAttachment(emailId: String, attachmentId: String): RepositoryResult<String> {
+        heldBack()?.let { return it }
         calls += "save $emailId $attachmentId"
         return write("file-1")
     }
 
     override suspend fun createTask(threadId: String): RepositoryResult<String> {
+        heldBack()?.let { return it }
         asked("task $threadId")
         return write("task-1")
     }
 
     override suspend fun takeOut(threadId: String, projectId: String): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "takeOut $threadId $projectId"
         return write(Unit)
     }

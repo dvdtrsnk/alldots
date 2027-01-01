@@ -1213,6 +1213,14 @@ describe("GET /api/agent-runs of a project, one row per chat answer (issue gh-19
     expect(await listRows(projectItemId, { userId: randomUUID() })).toEqual([]);
   });
 
+  it("titles the answer to a message of attachments alone with the run's task, not with an empty question", async () => {
+    const projectItemId = await createProject();
+    const session = await chatSession(projectItemId, "Chat about files");
+    await playAnswer(setup(), session, "", { startMs: 0, durationMs: 4000 });
+
+    expect((await listRows(projectItemId)).map((row) => row.title)).toEqual(["Chat about files"]);
+  });
+
   it("orders the answers of a chat run together with the other runs of the project by start time", async () => {
     const projectItemId = await createProject();
     const session = await chatSession(projectItemId);

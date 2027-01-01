@@ -146,7 +146,7 @@ private extension SempApprovalsPage {
             details(item, isOpen: state.expanded.contains(item.id))
         })
         .overlay {
-            RoundedRectangle(cornerRadius: MacMetrics.Radius.medium)
+            RoundedRectangle(cornerRadius: MacMetrics.Radius.card)
                 .strokeBorder(Theme.Colors.appAccent.opacity(cursor.current == item.id ? 0.55 : 0), lineWidth: 1.5)
         }
         .simultaneousGesture(TapGesture().onEnded { cursor.select(item.id) })

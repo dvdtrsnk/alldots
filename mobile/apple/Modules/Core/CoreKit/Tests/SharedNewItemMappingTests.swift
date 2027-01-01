@@ -44,20 +44,10 @@ final class SharedNewItemMappingTests: XCTestCase {
                         )
                     ]
                 ),
-                CoreKit.NewItemCalendarGroup(account: CoreKit.NewItemAccount(id: ""), calendars: []),
-                CoreKit.NewItemCalendarGroup(
-                    calendars: [
-                        CoreKit.NewItemCalendar(
-                            id: "s1c", name: "Shared", color: "#34C759", isDefault: true, qualifier: .space,
-                            space: CoreKit.NewItemSpace(id: "s1", name: "Family")
-                        )
-                    ]
-                )
+                CoreKit.NewItemCalendarGroup(account: CoreKit.NewItemAccount(id: ""), calendars: [])
             ]
         )
-        XCTAssertEqual(state.calendars.map(\.id), ["c1", "g1", "g2", "g3", "s1c"])
-        XCTAssertEqual(state.spaces, [CoreKit.NewItemSpace(id: "s1", name: "Family")])
-        XCTAssertEqual(state.groups.map(\.space?.id), [nil, nil, nil, "s1"])
+        XCTAssertEqual(state.calendars.map(\.id), ["c1", "g1", "g2", "g3"])
         XCTAssertEqual(state.defaultDay, "2026-10-17")
     }
 
@@ -121,12 +111,11 @@ final class SharedNewItemMappingTests: XCTestCase {
             kind: .event, title: "Trip", day: "2026-10-17", timed: true, startMinutes: 600, hasEnd: true,
             endMinutes: 540, place: "", calendarId: "", endDay: "2026-10-19", notes: "Map", url: "https://x.cz",
             alertMinutes: 25, travelMinutes: 45, repeatRule: .weekly, flagged: true, repeatEnd: "2026-12-31",
-            spaceId: "s1", projectId: "p1", assignees: ["u1", "u2"]
+            projectId: "p1", assignees: ["u1", "u2"]
         )
         let create = try XCTUnwrap(Model.action(.create(draft)) as? SharedSDK.NewItemActionCreate)
         XCTAssertEqual([create.endDay, create.notes, create.url], ["2026-10-19", "Map", "https://x.cz"])
         XCTAssertEqual(create.repeatEnd, "2026-12-31")
-        XCTAssertEqual(create.spaceId, "s1")
         XCTAssertEqual(create.projectId, "p1")
         XCTAssertEqual(create.assignees, ["u1", "u2"])
         XCTAssertEqual(create.alertMinutes?.intValue, 25)

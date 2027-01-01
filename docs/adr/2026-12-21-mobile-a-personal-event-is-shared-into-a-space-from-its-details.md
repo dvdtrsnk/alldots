@@ -1,9 +1,9 @@
 ---
-status: accepted
+status: superseded
 date: 2026-12-21
 area: [mobile]
 supersedes: []
-superseded-by: null
+superseded-by: 2026-12-28-mobile-a-project-is-shared-and-its-space-is-never-shown
 ---
 
 # A personal event is shared into a space from its details

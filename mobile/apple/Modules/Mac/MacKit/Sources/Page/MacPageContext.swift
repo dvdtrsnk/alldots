@@ -96,6 +96,11 @@ public final class MacPageContext: ObservableObject {
         if let icon, self.icon != icon { self.icon = icon }
     }
 
+    /// Drops the title kept of the page, which is then called after its kind until it tells one.
+    public func forgetTitle() {
+        if title != nil { title = nil }
+    }
+
     public func setSubject(_ subject: SempTarget?) {
         if self.subject != subject { self.subject = subject }
     }

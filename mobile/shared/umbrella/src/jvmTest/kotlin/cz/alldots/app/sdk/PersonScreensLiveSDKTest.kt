@@ -28,7 +28,6 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 
 private const val WAIT_MILLIS = 10_000L
 private const val DAY = "2026-12-10"
@@ -119,21 +118,8 @@ class PersonScreensLiveSDKTest {
         approvals.close()
     }
 
-    @Test fun `without the screens of shared projects nothing of them is asked`() = runBlocking<Unit> {
-        val home = HomeSDK(sessionStorage = storage, offersSpaces = false)
-
-        assertEquals(listOf("own-event" to null), diaryEvents(home))
-        assertEquals(setOf("own-recording" to null), recordingRows(home))
-        approvals(home)
-
-        assertTrue(
-            server.asked.none { it.startsWith("/api/spaces") || it.startsWith("/api/shared-projects") },
-            "${server.asked}",
-        )
-    }
-
     @Test fun `the diary's day and the recordings hold those of a shared project`() = runBlocking<Unit> {
-        val home = HomeSDK(sessionStorage = storage, offersSpaces = true)
+        val home = HomeSDK(sessionStorage = storage)
 
         assertEquals(listOf("own-event" to null, "shared-event" to SPACE), diaryEvents(home))
         assertEquals(setOf("own-recording" to null, "shared-recording" to SPACE), recordingRows(home))

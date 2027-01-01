@@ -135,11 +135,11 @@ private fun SpaceOutcome<Unit>.asDeclined(): SpaceOutcome<AcceptedInvitation?> =
     is SpaceOutcome.Refused -> this
 }
 
-/** [offers] as the list shows them, in the server's order; one of no project is one of a space made by hand. */
+/** [offers] as the list shows them, in the server's order. */
 private fun ProjectInvitationsState.showing(offers: List<SpaceInvitationOffer>) = copy(
     phase = ProjectInvitationsPhase.CONTENT,
     failure = null,
-    invitations = offers.mapNotNull { offer ->
-        offer.project?.let { ProjectInvitationRow(offer.id, it.id, it.name, offer.inviterName, offer.role) }
+    invitations = offers.map {
+        ProjectInvitationRow(it.id, it.project.id, it.project.name, it.inviterName, it.role)
     },
 )

@@ -98,6 +98,15 @@ import { THREAD_COMPANY_LINK_RULE_KEY, THREAD_PROJECT_LINK_RULE_KEY } from "./th
 import { THREAD_SIGNALS_PROJECT_LINK_RULE_KEY } from "./projectMailSignals.js";
 import { MAIL_SYNC_THREAD_TASK_PEOPLE_TASK } from "./threadTaskPeople.js";
 import { MAIL_HISTORY_MAX_BODY_BYTES } from "./mailHistoryUpload.js";
+import { moduleAgentTools } from "../agentTools/moduleToolFactories.js";
+import {
+  createMailThreadGetTool,
+  createMailSearchTool,
+  createMailDraftCreateTool,
+  createMailDraftUpdateTool,
+  createMailDraftSendTool,
+  createMailThreadProposeTaskTool,
+} from "./mailAgentTools.js";
 
 export { createMailboxRemovalImpactRouteHandler } from "./mailboxRemovalImpact.js";
 export { createMailboxRemovalRouteHandler } from "./mailboxRemoval.js";
@@ -134,66 +143,76 @@ export const manifest: ModuleManifest = {
     },
   ],
   capabilities: ["mail.read", "mail.draft", "mail.send", "mail.taskProposal"],
-  agentTools: [
+  agentTools: moduleAgentTools(
     {
-      name: "mail.thread.get",
-      handlerExport: "createMailThreadGetTool",
-      argumentSchemaExport: "mailThreadGetArgsSchema",
-      capability: "mail.read",
-      approval: "none",
-      riskClass: "read",
-      mcp: { humanHandlerExport: "createMailThreadGetUserTool" },
+      createMailThreadGetTool,
+      createMailSearchTool,
+      createMailDraftCreateTool,
+      createMailDraftUpdateTool,
+      createMailDraftSendTool,
+      createMailThreadProposeTaskTool,
     },
-    // Read-only like `mail.thread.get`, with its capability and exposure; it may ask the mail providers to search.
-    {
-      name: "mail.search",
-      handlerExport: "createMailSearchTool",
-      argumentSchemaExport: "mailSearchArgsSchema",
-      capability: "mail.read",
-      approval: "none",
-      riskClass: "read",
-      mcp: { humanHandlerExport: "createMailSearchUserTool" },
-    },
-    // A draft stays in Alldots and nothing sends it, so creating and updating one needs no approval.
-    {
-      name: "mail.draft.create",
-      handlerExport: "createMailDraftCreateTool",
-      argumentSchemaExport: "mailDraftCreateArgsSchema",
-      capability: "mail.draft",
-      approval: "none",
-      riskClass: "write",
-      mcp: { humanHandlerExport: "createMailDraftCreateUserTool" },
-    },
-    {
-      name: "mail.draft.update",
-      handlerExport: "createMailDraftUpdateTool",
-      argumentSchemaExport: "mailDraftUpdateArgsSchema",
-      capability: "mail.draft",
-      approval: "none",
-      riskClass: "write",
-      mcp: { humanHandlerExport: "createMailDraftUpdateUserTool" },
-    },
-    // Not `requiresApproval`, not `approval: "always"` and not `outbound`: see the manifest docstring.
-    {
-      name: "mail.draft.send",
-      handlerExport: "createMailDraftSendTool",
-      argumentSchemaExport: "mailDraftSendArgsSchema",
-      capability: "mail.send",
-      approval: "none",
-      // Over MCP a run credential's call files the request like a session's; a human session's call sends as the user.
-      mcp: { humanHandlerExport: "createMailDraftSendUserTool" },
-    },
-    // Writes one Processing proposals card and its source edge and no task, so no approval is needed. The capability
-    // is granted with the mail databases.
-    {
-      name: "mail.thread.proposeTask",
-      handlerExport: "createMailThreadProposeTaskTool",
-      argumentSchemaExport: "mailThreadProposeTaskArgsSchema",
-      capability: "mail.taskProposal",
-      approval: "none",
-      riskClass: "write",
-    },
-  ],
+    [
+      {
+        name: "mail.thread.get",
+        handlerExport: "createMailThreadGetTool",
+        argumentSchemaExport: "mailThreadGetArgsSchema",
+        capability: "mail.read",
+        approval: "none",
+        riskClass: "read",
+        mcp: { humanHandlerExport: "createMailThreadGetUserTool" },
+      },
+      // Read-only like `mail.thread.get`, with its capability and exposure; it may ask the mail providers to search.
+      {
+        name: "mail.search",
+        handlerExport: "createMailSearchTool",
+        argumentSchemaExport: "mailSearchArgsSchema",
+        capability: "mail.read",
+        approval: "none",
+        riskClass: "read",
+        mcp: { humanHandlerExport: "createMailSearchUserTool" },
+      },
+      // A draft stays in Alldots and nothing sends it, so creating and updating one needs no approval.
+      {
+        name: "mail.draft.create",
+        handlerExport: "createMailDraftCreateTool",
+        argumentSchemaExport: "mailDraftCreateArgsSchema",
+        capability: "mail.draft",
+        approval: "none",
+        riskClass: "write",
+        mcp: { humanHandlerExport: "createMailDraftCreateUserTool" },
+      },
+      {
+        name: "mail.draft.update",
+        handlerExport: "createMailDraftUpdateTool",
+        argumentSchemaExport: "mailDraftUpdateArgsSchema",
+        capability: "mail.draft",
+        approval: "none",
+        riskClass: "write",
+        mcp: { humanHandlerExport: "createMailDraftUpdateUserTool" },
+      },
+      // Not `requiresApproval`, not `approval: "always"` and not `outbound`: see the manifest docstring.
+      {
+        name: "mail.draft.send",
+        handlerExport: "createMailDraftSendTool",
+        argumentSchemaExport: "mailDraftSendArgsSchema",
+        capability: "mail.send",
+        approval: "none",
+        // Over MCP a run credential's call files the request like a session's; a human session's call sends as the user.
+        mcp: { humanHandlerExport: "createMailDraftSendUserTool" },
+      },
+      // Writes one Processing proposals card and its source edge and no task, so no approval is needed. The capability
+      // is granted with the mail databases.
+      {
+        name: "mail.thread.proposeTask",
+        handlerExport: "createMailThreadProposeTaskTool",
+        argumentSchemaExport: "mailThreadProposeTaskArgsSchema",
+        capability: "mail.taskProposal",
+        approval: "none",
+        riskClass: "write",
+      },
+    ],
+  ),
   viewTypes: [MAILBOX_CLIENT_VIEW_TYPE],
   heartbeatActions: [MAIL_REINDEX_PERSON_EMAILS_ACTION_ID, MAIL_LINK_EMAIL_TO_PEOPLE_ACTION_ID],
   linkRules: [
@@ -403,7 +422,8 @@ export const manifest: ModuleManifest = {
       path: "/api/mail/threads/:threadId/space-tasks",
       handlerExport: "createMailThreadSpaceTaskRouteHandler",
       // Personal only: reads the thread's link, which must be the target the body names, then enters the linked space
-      // as its owner and writes the task, its project and the answer to the idempotency key there in one transaction.
+      // as the member, an owner or editor, and writes the task, its project and the answer to the idempotency key there
+      // in one transaction.
       justification: "transactional-semantics",
     },
     {
@@ -544,8 +564,8 @@ export const manifest: ModuleManifest = {
       path: "/api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space",
       handlerExport: "createMailAttachmentCopyToSpaceRouteHandler",
       // Personal only: copies the attachment's bytes into the space the thread is linked to, which must be the target
-      // the body names, entered as its owner, and creates or reuses the Files item there with its project in one
-      // transaction.
+      // the body names, entered as the member, an owner or editor, and creates or reuses the Files item there with its
+      // project in one transaction.
       justification: "transactional-semantics",
     },
     {

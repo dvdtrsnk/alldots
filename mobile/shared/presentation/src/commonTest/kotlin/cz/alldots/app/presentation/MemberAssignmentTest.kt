@@ -2,13 +2,10 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.SpaceRole
-import cz.alldots.app.core.TasksTab
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
-import cz.alldots.app.domain.SpaceDirectory
-import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.WorkItem
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -52,12 +49,6 @@ class MemberAssignmentTest : MainDispatcherTest() {
         runCurrent()
         return vm
     }
-
-    private fun TestScope.tasks(
-        access: SpaceAccess?,
-        directory: SpaceDirectory?,
-        start: TasksStart = TasksStart(),
-    ) = work.factory(access, directory).tasksViewModel({ WORK_TODAY }, start).also { runCurrent() }
 
     private fun ItemViewModel.assigneeField() = state.value.fields.first { it.propertyKey == "assignees" }
 
@@ -194,67 +185,5 @@ class MemberAssignmentTest : MainDispatcherTest() {
             event.close()
 
             assertTrue(work.updates.isEmpty(), "${work.updates}")
-        }
-
-    @Test fun `the tasks assigned to me are asked for with the signed-in member and the other lists with none`() =
-        runTest(dispatcher) {
-            work.onTasksOf = { _, assignee ->
-                RepositoryResult.Content(
-                    if (assignee == "u1") listOf(aTask("mine")) else listOf(aTask("mine"), aTask("theirs")),
-                )
-            }
-            val vm = tasks(accessAs(SpaceRole.EDITOR), directoryOf(me = "u1"))
-            val ids = { vm.state.value.groups.flatMap { g -> g.rows.map { it.id } } }
-            assertEquals(listOf("mine", "theirs"), ids())
-
-            vm.onAction(TasksAction.SelectTab(TasksTab.ASSIGNED_TO_ME))
-            runCurrent()
-            assertEquals(TasksTab.ASSIGNED_TO_ME, vm.state.value.tab)
-            assertEquals(listOf("mine"), ids())
-
-            vm.onAction(TasksAction.SelectTab(TasksTab.ALL))
-            runCurrent()
-            vm.onAction(TasksAction.SelectTab(TasksTab.PLANNED))
-            runCurrent()
-
-            assertEquals(
-                listOf<Pair<TaskScope, String?>>(
-                    TaskScope.TODAY to null,
-                    TaskScope.ALL to "u1",
-                    TaskScope.ALL to null,
-                    TaskScope.PLANNED to null,
-                ),
-                work.taskQueries,
-            )
-            vm.close()
-        }
-
-    @Test fun `a list of the tasks assigned to me is not offered outside a space`() = runTest(dispatcher) {
-        val vm = tasks(null, null)
-
-        vm.onAction(TasksAction.SelectTab(TasksTab.ASSIGNED_TO_ME))
-        runCurrent()
-
-        assertEquals(TasksTab.TODAY, vm.state.value.tab)
-        assertEquals(listOf<Pair<TaskScope, String?>>(TaskScope.TODAY to null), work.taskQueries)
-        vm.close()
-    }
-
-    @Test fun `a list of the tasks assigned to me is not the start of a screen without a directory`() =
-        runTest(dispatcher) {
-            val start = TasksStart(tab = TasksTab.ASSIGNED_TO_ME)
-            val withoutAccess = tasks(null, null, start)
-            val withoutDirectory = tasks(accessAs(SpaceRole.EDITOR), null, start)
-
-            assertEquals(TasksTab.ALL, withoutAccess.state.value.tab)
-            assertEquals(TasksTab.ALL, withoutDirectory.state.value.tab)
-            withoutDirectory.onAction(TasksAction.SelectTab(TasksTab.ASSIGNED_TO_ME))
-            runCurrent()
-
-            assertEquals(TasksTab.ALL, withoutDirectory.state.value.tab)
-            assertEquals(TasksPhase.CONTENT, withoutDirectory.state.value.phase)
-            assertEquals(List<Pair<TaskScope, String?>>(2) { TaskScope.ALL to null }, work.taskQueries)
-            withoutAccess.close()
-            withoutDirectory.close()
         }
 }

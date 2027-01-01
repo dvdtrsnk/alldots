@@ -26,6 +26,10 @@ class FakeNotePages : NotePageRepository {
 
     /** The Markdown each replacement said it was edited from, in order. */
     val bases = mutableListOf<String>()
+
+    /** The account signed in, and the author each replacement named. */
+    var signedIn: String? by TestDevice::signedIn
+    val authors = mutableListOf<String?>()
     var failing: String? = null
 
     /** The way to each page that is a subpage. */
@@ -79,7 +83,9 @@ class FakeNotePages : NotePageRepository {
         }
     }
 
-    override suspend fun read(itemId: String): RepositoryResult<PageDocument> {
+    override suspend fun read(itemId: String): RepositoryResult<PageDocument> = heldBack() ?: document(itemId)
+
+    private suspend fun document(itemId: String): RepositoryResult<PageDocument> {
         val page = markdown[itemId].orEmpty()
         val held = kept[itemId]
         if (held != null) return RepositoryResult.Content(PageDocument(held, etag(itemId), onServer = page))
@@ -88,21 +94,26 @@ class FakeNotePages : NotePageRepository {
         return if (itemId in gone) RepositoryResult.Failure(FailureKind.NOT_FOUND) else document
     }
 
+    override fun author(): String? = signedIn
+
     override suspend fun replace(
         itemId: String,
         markdown: String,
         etag: String,
         base: String,
+        author: String?,
     ): RepositoryResult<PageWrite> {
         bases += base
+        authors += author
         replaceHold?.await()
-        if (offline) {
-            kept[itemId] = markdown
-            return RepositoryResult.Content(PageWrite.Kept)
+        return when {
+            author != signedIn -> RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
+            offline -> {
+                kept[itemId] = markdown
+                RepositoryResult.Content(PageWrite.Kept)
+            }
+            else -> replaced(itemId, markdown, etag).also { replaceGate?.await() }
         }
-        val written = replaced(itemId, markdown, etag)
-        replaceGate?.await()
-        return written
     }
 
     private fun replaced(itemId: String, markdown: String, etag: String): RepositoryResult<PageWrite> =
@@ -119,6 +130,7 @@ class FakeNotePages : NotePageRepository {
         }
 
     override suspend fun info(itemId: String): RepositoryResult<NotePageInfo> {
+        heldBack()?.let { return it }
         val summary = answer("info $itemId") {
             val listed = if (markdown[itemId].isNullOrBlank()) emptyList() else blocks(itemId)
             val summary = listed.mapIndexed { at, block -> block.listed(at) }
@@ -129,7 +141,7 @@ class FakeNotePages : NotePageRepository {
     }
 
     override suspend fun subpageFromBlock(itemId: String, blockId: String): RepositoryResult<String?> =
-        answer("subpage $itemId $blockId") {
+        heldBack() ?: answer("subpage $itemId $blockId") {
             val index = blockId.removePrefix("s").toInt()
             val blocks = blocks(itemId).toMutableList()
             val block = blocks[index]
@@ -143,7 +155,7 @@ class FakeNotePages : NotePageRepository {
         }
 
     override suspend fun duplicateSubpage(pageItemId: String): RepositoryResult<Unit> =
-        answer("duplicate $pageItemId") {
+        heldBack() ?: answer("duplicate $pageItemId") {
             val itemId = markdown.keys.first { blocks(it).any { block -> block.pageId == pageItemId } }
             val blocks = blocks(itemId).toMutableList()
             val index = blocks.indexOfFirst { it.pageId == pageItemId }
@@ -157,17 +169,21 @@ class FakeNotePages : NotePageRepository {
 
     /** Puts the blocks of the pages at the end of `p1`, as the server puts them back into the page above. */
     override suspend fun restoreSubpages(pageItemIds: List<String>): RepositoryResult<Unit> =
-        answer("restore ${pageItemIds.joinToString()}") {
+        heldBack() ?: answer("restore ${pageItemIds.joinToString()}") {
             val links = pageItemIds.joinToString("\n\n") { "[Restored](alldots://page/$it)" }
             put("p1", "${markdown["p1"]}\n\n$links")
         }
+
+    /** When set, a rename is made at once but answered only once it completes, as a slow server does. */
+    var renameGate: CompletableDeferred<Unit>? = null
 
     /** The title each rename was said to be made over. */
     val renamedOver = mutableListOf<String?>()
 
     override suspend fun rename(pageItemId: String, title: String, over: String?): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         renamedOver += over
-        return answer("rename $pageItemId $title") { }
+        return answer("rename $pageItemId $title") { }.also { renameGate?.await() }
     }
 
     private fun blocks(itemId: String) = NoteDocument.read(markdown[itemId].orEmpty()) { "x" }

@@ -8,6 +8,7 @@ import io.ktor.http.HttpMethod
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -59,17 +61,19 @@ private const val IDEMPOTENCY_KEY_HEADER = "Idempotency-Key"
 private const val PATH_ITEM_SEGMENT = 3
 
 /**
- * Sends what the device keeps with the session signed in now: [session] is that session and [account] names it, both
- * `null` when there is none; [send] sends a request and [upload] sends [RawBody] as the raw body of a `POST`.
+ * Sends what the device keeps: [session] is the session signed in now and [account] names it, both `null` when there
+ * is none. [send] sends a request and [upload] sends [RawBody] as the raw body of a `POST`, each only with the session
+ * of the account it is called for: once that account is not signed in any more nothing goes out, and the answer is
+ * held back ([isHeldBack]).
  */
 internal interface QueueSender {
     fun account(): String?
 
     fun session(): StoredSession?
 
-    suspend fun send(request: ApiRequest): ApiResponse
+    suspend fun send(account: String, request: ApiRequest): ApiResponse
 
-    suspend fun upload(path: String, body: RawBody): ApiResponse
+    suspend fun upload(account: String, path: String, body: RawBody): ApiResponse
 }
 
 /** How many writes wait for the server and which the server refused, for the account signed in. */
@@ -95,7 +99,9 @@ internal fun nextReplayDelayMillis(attempt: Int, random: () -> Double): Long {
  * The writes of the offline set
  * (docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md). A write of a route the
  * device shows from the queue ([QueuedRoute.shownAtOnce]) is queued in the account's queue ([KeptQueue]) and answered
- * at once, with or without a connection. A write of any other queued route is sent directly while nothing is queued and
+ * at once, with or without a connection, unless its caller asks to wait for the answer ([ApiRequest.awaitsAnswer]): it
+ * then waits as below, and a refusal that reaches it while it waits is not listed among the refused changes. A write of
+ * any other queued route is sent directly while nothing is queued and
  * the process is not offline, and waits in the queue only when it gets no answer, a `5xx` or a `429`; while the process
  * is offline it is queued at once, and while other writes wait it is queued behind them and its caller waits up to
  * [QUEUED_WRITE_WAIT] for its own answer. So does a write of a space that is compared with the server's item, also when
@@ -159,7 +165,9 @@ internal class OfflineWrites(
         val offline = state.locked { state.connectivity.offline }
         return when {
             queued == null -> transmit(prepared)
-            route.shownAtOnce -> enqueue(account, route, prepared, made, wait = false)
+            route.shownAtOnce && !prepared.awaitsAnswer ->
+                enqueue(account, route, prepared, made, wait = false)
+            prepared.awaitsAnswer -> enqueue(account, route, prepared, made, wait = !offline)
             queued.writes.isNotEmpty() || offline || prepared.comparedChange() != null ->
                 enqueue(account, route, prepared, made, wait = !offline)
             else -> sendDirectly(account, route, prepared.resolved(queued.ids), made, transmit)
@@ -241,12 +249,26 @@ internal class OfflineWrites(
 
     /**
      * The person lost the space [space]: what the device keeps of it is removed ([OfflineStore.forgetSpace]), the writes
-     * that wait for it included, and a caller that waits for one of those is answered not found.
+     * that wait for it included, and a caller that waits for one of those is answered not found. Once the session
+     * ended this removes nothing and refuses nobody: a waiting caller takes the answer made up for it.
      */
     suspend fun forgetSpace(account: String, space: String) {
-        val (next, removed) = store.forgetSpace(account, space, FailureKind.NOT_FOUND, clock.now()) ?: return
-        mutableStatus.value = next.status()
-        removed.forEach { waiters.complete(it, ApiResponse.Failure(FailureKind.NOT_FOUND, NOT_FOUND_STATUS)) }
+        val refusal = ApiResponse.Failure(FailureKind.NOT_FOUND, NOT_FOUND_STATUS)
+        val doomed = store.queue.state(account)?.writes.orEmpty().filter { it.shownIn == space }
+        // The callers that still wait get the refusal, so their writes are not listed.
+        val claimed = mutableMapOf<String, CompletableDeferred<ApiResponse?>>()
+        var lost = emptySet<String>()
+        try {
+            doomed.forEach { write -> waiters.claim(write.id)?.let { claimed[write.id] = it } }
+            val (next, removed) =
+                store.forgetSpace(account, space, FailureKind.NOT_FOUND, clock.now(), claimed.keys) ?: return
+            lost = removed.toSet()
+            mutableStatus.value = next.status()
+            removed.forEach { waiters.complete(it, refusal) }
+        } finally {
+            // A write that was not removed is refused to nobody: its caller takes the answer made up for it.
+            claimed.forEach { (id, answer) -> answer.complete(refusal.takeIf { id in lost }) }
+        }
     }
 
     /**
@@ -270,6 +292,16 @@ internal class OfflineWrites(
      */
     suspend fun losePageText(account: String, itemId: String, space: String?) {
         store.losePage(account, itemId, space, clock.now())?.let { mutableStatus.value = it.status() }
+    }
+
+    /**
+     * The item [itemId] is gone from the tenant [space]: it is removed from what the device keeps of it
+     * ([OfflineStore.removeItem]). Answers whether anything was.
+     */
+    suspend fun removeItem(account: String, itemId: String, space: String?): Boolean {
+        val (next, removed) = store.removeItem(account, itemId, space, clock.now()) ?: return false
+        mutableStatus.value = next.status()
+        return removed
     }
 
     /** Shows what waits of the item [itemId] in the tenant [to] it moved to from [from], and tells the windows. */
@@ -313,27 +345,48 @@ internal class OfflineWrites(
         wait: Boolean,
     ): ApiResponse {
         val write = QueuedWrite.of(newId(), request, made, clock.now())
-        val waiter = if (wait) waiters.register(write.id) else null
-        val appended = store.queue.append(account, write, request.shown)
-        if (appended != null) {
-            mutableStatus.value = appended.status()
-            state.signal()
-            replaySoon()
+        val waiter = if (wait) waiters.register(write.id, request.awaitsAnswer) else null
+        var answered: ApiResponse? = null
+        var taken = false
+        val appended = try {
+            store.queue.append(account, write, request.shown).also { appended ->
+                if (appended != null) {
+                    mutableStatus.value = appended.status()
+                    state.signal()
+                    replaySoon()
+                }
+                if (appended != null && waiter != null) {
+                    answered = withTimeoutOrNull(QUEUED_WRITE_WAIT) { waiter.await() }
+                    // Taken off the waiters by an answer under way, the caller takes it.
+                    if (answered == null && !waiters.remove(write.id)) answered = waiter.await()
+                }
+                taken = true
+            }
+        } finally {
+            val untaken = waiter?.takeIf { request.awaitsAnswer && !taken }
+            withContext(NonCancellable) { leave(account, write, untaken) }
         }
-        val answered = if (appended != null && waiter != null) {
-            withTimeoutOrNull(QUEUED_WRITE_WAIT) { waiter.await() }
-        } else {
-            null
-        }
-        waiters.remove(write.id)
         return when {
             appended == null -> ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
-            answered != null -> answered
-            else -> {
+            else -> answered ?: run {
                 val queued = appended.writes.firstOrNull { it.id == write.id } ?: write
                 store.madeUp(account, route, request, queued, appended)
             }
         }
+    }
+
+    /**
+     * Takes the caller of [write] off the waiters. One that leaves before it took the answer claimed for it
+     * ([untaken]) has a refusal, which left the queue unlisted, listed among the refused changes after all.
+     */
+    private suspend fun leave(account: String, write: QueuedWrite, untaken: CompletableDeferred<ApiResponse?>?) {
+        val claimed = !waiters.remove(write.id)
+        val refusal = untaken?.takeIf { claimed }?.await() as? ApiResponse.Failure ?: return
+        val failure = store.failureOf(account, write, refusal.kind, clock.now())
+        // Only a space that was lost answers not found for a write of it: nothing of its values stays then.
+        val lostSpace = write.space != null && refusal.kind == FailureKind.NOT_FOUND
+        store.queue.list(account, failure, lostSpace)?.let { mutableStatus.value = it.status() }
+        state.signal()
     }
 }
 
@@ -361,13 +414,15 @@ private suspend fun OfflineStore.madeUp(
     return QueuedAnswers.answer(route, request, write.newId, write.queuedAt, kept, parseJsonObject(read?.body), earlier)
 }
 
-/** The write being replayed, the account whose queue holds it and the sender that sends it. */
+/** The write being replayed and the account whose queue holds it, with whose session alone [send] sends. */
 private class Replaying(
     val account: String,
     val write: QueuedWrite,
-    val sender: QueueSender,
+    private val sender: QueueSender,
     val ids: Map<String, String>,
 ) {
+    suspend fun send(request: ApiRequest): ApiResponse = sender.send(account, request)
+
     /** The write with the server's ids; one of a relation names the target its person saw, where that is known. */
     fun request(): ApiRequest {
         val request = write.toRequest().resolved(ids)
@@ -378,15 +433,15 @@ private class Replaying(
 }
 
 /**
- * Sends the queue of the account signed in, one write at a time and in order, for the whole process: [run] while a
- * run is under way only asks it to run once more. Before a write is sent, every id the device made that the server
- * has answered is replaced by the server's id in its path, query and body; a write naming an id whose write was
- * dropped is dropped too. A write of a space is also compared with the item of the server ([ValueComparison]): when it
- * names a version or a target the server no longer has, and before it is sent when it names none. It goes out only while
- * the server holds what its person saw, and is refused whole otherwise. Each answer is decided by [replayOutcome];
- * every outcome that changes the queue makes the kept answers stale and tells every window, and a write that could not
- * be acted on is retried after [nextReplayDelayMillis]. When the replay stops before the queue is empty, every caller
- * that waits gets its made-up answer at once.
+ * Sends the queue of the account signed in as a replay begins, one write at a time and in order, for the whole process:
+ * [run] while a run is under way only asks it to run once more. Before a write is sent, every id the device made that
+ * the server has answered is replaced by the server's id in its path, query and body; a write naming an id whose write
+ * was dropped is dropped too. A write of a space is also compared with the item of the server ([ValueComparison]): when
+ * it names a version or a target the server no longer has, and before it is sent when it names none. It goes out only
+ * while the server holds what its person saw, and is refused whole otherwise. Each answer is decided by
+ * [replayOutcome]; every outcome that changes the queue makes the kept answers stale and tells every window, and a
+ * write that could not be acted on is retried after [nextReplayDelayMillis]. When the replay stops before the queue is
+ * empty, every caller that waits gets its made-up answer at once.
  */
 @OptIn(ExperimentalAtomicApi::class)
 internal class QueueReplayer(
@@ -485,7 +540,7 @@ internal class QueueReplayer(
                 val goesOn = if (write.before != null && !request.isConditional()) {
                     readAndSend(replaying, request, answered = false)
                 } else {
-                    settle(replaying, request, sender.send(request), retried = false)
+                    settle(replaying, request, replaying.send(request), retried = false)
                 }
                 if (goesOn) unanswered.store(0) else waiters.releaseAll()
                 goesOn
@@ -499,6 +554,8 @@ internal class QueueReplayer(
         response: ApiResponse,
         retried: Boolean,
         unseen: Set<String> = emptySet(),
+        /** Whether the write went out on a version of its item that held no one else's change. */
+        alone: Boolean = true,
     ): Boolean {
         state.answered(response)
         val write = replaying.write
@@ -508,7 +565,9 @@ internal class QueueReplayer(
                 val movedTo = outcome.answer.movedTo
                 // What the server stored is read as the tenant that answered has it.
                 val answering = if (movedTo == null) request else request.copy(space = movedTo.space)
-                val stored = answering.stored(outcome.answer).copy(movedTo = movedTo)
+                val personal = request.space == null && answering.space == null
+                val left = answering.versionLeft(outcome.answer, personal, alone)
+                val stored = answering.stored(outcome.answer).copy(movedTo = movedTo, left = left)
                 store.queue.complete(replaying.account, write, serverId, stored, unseen)?.let(publish)
                 waiters.complete(write.id, outcome.answer)
                 state.settledOrChanged(write)
@@ -524,17 +583,19 @@ internal class QueueReplayer(
      * Reads the item of a write refused as stale ([answered]), or of one of a space that names nothing it replaces and
      * was not sent yet, and sends the write against what was read. A change of the personal tenant goes out on the
      * current version whatever the item holds; a compared one only when no other member wrote what it replaces, and is
-     * refused otherwise with the server's values. An item that moved is read where it is now, and the write still goes
+     * refused otherwise with the server's values. A change of the personal tenant whose item is in a space now is
+     * compared with what the own acknowledged writes left of it ([ReadBack]). An item that moved is read where it is now, and the write still goes
      * to its own address.
      */
     private suspend fun readAndSend(replaying: Replaying, request: ApiRequest, answered: Boolean): Boolean {
-        val (reading, current) = ReadBack.read(replaying.sender, request)
+        val (reading, current) = ReadBack.read(request, replaying::send)
         val outcome = replayOutcome(reading, current, retried = true)
         // A read without an answer does not make the process offline when the change just answered: flipping the state
         // back and forth would start a replay at once each time the change is answered again.
         if (!answered || outcome != ReplayOutcome.Unanswered) state.answered(current)
         val item = (current as? ApiResponse.Success)?.let { parseJsonObject(it.body) }
-        val back = ReadBack(request, reading, replaying.write, item)
+        val own = store.queue.state(replaying.account).acknowledgedOf(replaying.write.itemId(replaying.ids))
+        val back = ReadBack(request, reading, replaying.write, item, own)
         val comparison = item?.takeIf { back.compared }?.let {
             val day = store.spaceDay(replaying.account, reading.space, clock.now())
             ValueComparison(back.comparing, back.write, replaying.ids, it, day)
@@ -553,8 +614,8 @@ internal class QueueReplayer(
                 }
             }
             resent != null -> {
-                val found = comparison?.foundSet().orEmpty()
-                settle(replaying, resent, replaying.sender.send(resent), retried = true, found)
+                val found = back.found(comparison)
+                settle(replaying, resent, replaying.send(resent), retried = true, found, back.alone())
             }
             back.compared && outcome is ReplayOutcome.Refused -> drop(replaying, outcome.kind, current)
             else -> drop(replaying, FailureKind.REJECTED, null)
@@ -596,8 +657,19 @@ internal class QueueReplayer(
         val reason = if (forbidden && kind == FailureKind.UNAUTHORIZED) FailureKind.REJECTED else kind
         val refusal = (response as? ApiResponse.Failure)?.inboxItemRefusal(HttpMethod.parse(write.method))
         val failure = store.failureOf(replaying.account, write, reason, clock.now()).copy(inboxItem = refusal)
-        store.queue.drop(replaying.account, write, adding(failure))?.let(publish)
-        waiters.complete(write.id, response ?: ApiResponse.Failure(kind, null))
+        // Whether a caller still waits for this refusal is decided here, once.
+        val claimed = waiters.claim(write.id)
+        val answer = ApiResponse.Failure(reason, (response as? ApiResponse.Failure)?.status)
+        var told: ApiResponse? = null
+        try {
+            store.queue.drop(replaying.account, write, adding(failure), record = claimed == null)?.let {
+                publish(it)
+                told = answer
+            }
+        } finally {
+            claimed?.complete(told)
+        }
+        if (claimed == null) waiters.complete(write.id, response ?: ApiResponse.Failure(kind, null))
         state.settledOrChanged(write)
         return true
     }
@@ -672,7 +744,10 @@ internal sealed interface ReplayOutcome {
     /** A server error or a throttle: it stays, counted, until it is dropped after [MAX_QUEUED_WRITE_ATTEMPTS]. */
     data object ServerError : Stays
 
-    /** The session was refused: nothing more is sent; the window forgets the session, and the queue with it. */
+    /**
+     * The session was refused, and the window forgets it and the queue with it, or the account of the queue is not
+     * signed in any more ([isHeldBack]): nothing more of this queue is sent.
+     */
     data object SessionRefused : Stays
 
     /** A `PATCH` against a version the item no longer has, or a write of a space against what it no longer holds. */
@@ -686,6 +761,7 @@ internal sealed interface ReplayOutcome {
 internal fun replayOutcome(request: ApiRequest, response: ApiResponse, retried: Boolean): ReplayOutcome = when {
     response is ApiResponse.Success -> ReplayOutcome.Done(response)
     response !is ApiResponse.Failure -> ReplayOutcome.Refused(FailureKind.INVALID_DATA)
+    response.isHeldBack() -> ReplayOutcome.SessionRefused
     // A read told that its item moved is asked again later; it is no failure of the server.
     response.status == null || response.itemMoved() != null -> ReplayOutcome.Unanswered
     response.kind == FailureKind.UNAVAILABLE -> ReplayOutcome.ServerError
@@ -698,24 +774,33 @@ internal fun replayOutcome(request: ApiRequest, response: ApiResponse, retried: 
 
 /** The callers that wait for the answer to their queued write, by write id. */
 internal class QueueWaiters {
-    private val lock = Mutex()
-    private val waiting = HashMap<String, CompletableDeferred<ApiResponse?>>()
+    private class Waiter(val answer: CompletableDeferred<ApiResponse?>, val takesRefusal: Boolean)
 
-    suspend fun register(id: String): CompletableDeferred<ApiResponse?> =
-        CompletableDeferred<ApiResponse?>().also { lock.withLock { waiting[id] = it } }
+    private val lock = Mutex()
+    private val waiting = HashMap<String, Waiter>()
+
+    /** A caller that [takesRefusal] shows it to the person itself, so the refused write is not listed. */
+    suspend fun register(id: String, takesRefusal: Boolean): CompletableDeferred<ApiResponse?> =
+        CompletableDeferred<ApiResponse?>().also { lock.withLock { waiting[id] = Waiter(it, takesRefusal) } }
+
+    /**
+     * The answer of the caller of [id] that takes its own refusal and still waits, taken off the waiters; the one who
+     * claims it completes it. `null` when there is none.
+     */
+    suspend fun claim(id: String): CompletableDeferred<ApiResponse?>? =
+        lock.withLock { waiting[id]?.takeIf { it.takesRefusal }?.also { waiting.remove(id) }?.answer }
 
     suspend fun complete(id: String, response: ApiResponse) {
-        lock.withLock { waiting.remove(id) }?.complete(response)
+        lock.withLock { waiting.remove(id) }?.answer?.complete(response)
     }
 
-    suspend fun remove(id: String) {
-        lock.withLock { waiting.remove(id) }
-    }
+    /** Whether the caller of [id] still waited. */
+    suspend fun remove(id: String): Boolean = lock.withLock { waiting.remove(id) != null }
 
     /** The replay stopped: every caller gets the answer made up for it at once instead of waiting on. */
     suspend fun releaseAll() {
         val released = lock.withLock { waiting.values.toList().also { waiting.clear() } }
-        released.forEach { it.complete(null) }
+        released.forEach { it.answer.complete(null) }
     }
 }
 
@@ -740,22 +825,47 @@ private fun ApiRequest.withIdempotencyKey(route: QueuedRoute, key: String): ApiR
 
 /**
  * How [request], the write [queued], goes out against the [item] that [reading] answered. A change queued in the
- * personal tenant whose item is in a space now is compared there, with nothing known of what the person saw: it goes
- * out where the server holds nothing or the same.
+ * personal tenant whose item is in a space now is compared there. What is known of what the person saw is what the
+ * [own] acknowledged writes of the item stored: it goes out where the server holds that, nothing or the same, and
+ * whenever the item still has the version the last of them left.
  */
 private class ReadBack(
     private val request: ApiRequest,
     private val reading: ApiRequest,
     queued: QueuedWrite,
     private val item: JsonObject?,
+    private val own: Acknowledged,
 ) {
     val joined = request.space == null && reading.space != null
     val comparing = if (joined) request.copy(space = reading.space) else request
-    val write = if (joined && queued.before == null) queued.copy(before = emptyMap()) else queued
+    val write = if (joined && queued.before == null) {
+        queued.copy(before = own.stored(comparing.comparedChange()?.keys.orEmpty()))
+    } else {
+        queued
+    }
     val compared = write.before != null
+
+    /** Over another version than the person named or their own last one, the item holds what others wrote. */
+    fun alone(): Boolean {
+        val held = item?.text("version") ?: return false
+        return held == own.version || held == request.namedVersion()
+    }
+
+    /**
+     * The status key when the server held it already as the write sets it, so that the write did not store it. A change
+     * that is not compared has no [comparison] to tell, and holds it whenever the item does.
+     */
+    fun found(comparison: ValueComparison?): Set<String> = comparison?.foundSet() ?: setOfNotNull(
+        WorkKeys.STATUS.takeIf { key ->
+            val sent = parseJsonObject(request.body)?.objectAt("properties")?.get(key)
+            sent != null && item?.objectAt("properties")?.get(key)?.sameAs(sent) == true
+        },
+    )
 
     /** The server's values that [comparison] keeps the write from replacing. */
     fun replaced(comparison: ValueComparison?): Map<String, JsonElement> {
+        val untouched = joined && own.version?.let { it == item?.text("version") } == true
+        if (untouched) return emptyMap()
         val left = request.space != null && reading.space == null
         return comparison?.replaced().orEmpty() - (if (left) SPACE_ONLY_KEYS else emptySet())
     }
@@ -769,14 +879,17 @@ private class ReadBack(
 
     companion object {
         /** The item [request] writes, read in the space it is in by the moves the server answers. */
-        suspend fun read(sender: QueueSender, request: ApiRequest): Pair<ApiRequest, ApiResponse> {
+        suspend fun read(
+            request: ApiRequest,
+            send: suspend (ApiRequest) -> ApiResponse,
+        ): Pair<ApiRequest, ApiResponse> {
             var reading = readingWrittenItem(request)
-            var current = sender.send(reading)
+            var current = send(reading)
             var followed = 0
             while (followed < MAX_FOLLOWED_MOVES) {
                 val moved = (current as? ApiResponse.Failure)?.itemMoved() ?: break
                 reading = reading.copy(space = moved.to.space)
-                current = sender.send(reading)
+                current = send(reading)
                 followed += 1
             }
             return reading to current

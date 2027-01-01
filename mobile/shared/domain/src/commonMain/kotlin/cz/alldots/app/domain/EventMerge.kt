@@ -2,6 +2,9 @@ package cz.alldots.app.domain
 
 import cz.alldots.app.core.EventMergeRefusal
 
+/** The event a space holds once a personal event was merged into it: its [eventId] in the space [spaceId]. */
+data class SharedEvent(val spaceId: String, val eventId: String)
+
 /**
  * An open proposal to merge a personal event into the event [spaceEventId] of the space [spaceId], which looks like it.
  */

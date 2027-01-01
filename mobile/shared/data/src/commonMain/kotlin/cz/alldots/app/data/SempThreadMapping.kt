@@ -1,7 +1,6 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.domain.SempChange
-import cz.alldots.app.domain.SempChangeKind
 import cz.alldots.app.domain.SempContextRef
 import cz.alldots.app.domain.SempHandoff
 import cz.alldots.app.domain.SempHandoffOutcome
@@ -116,14 +115,7 @@ private fun SempSystemDto.toHandoff(): SempHandoff? {
 }
 
 private fun SempChangeDto.toDomain(): SempChange? {
-    val changeKind = when (change) {
-        "created" -> SempChangeKind.CREATED
-        "updated" -> SempChangeKind.UPDATED
-        "deleted" -> SempChangeKind.DELETED
-        "restored" -> SempChangeKind.RESTORED
-        "revised" -> SempChangeKind.REVISED
-        else -> return null
-    }
+    val changeKind = changeKind(change) ?: return null
     return SempChange(
         itemId = itemId,
         databaseId = databaseId,
@@ -132,6 +124,9 @@ private fun SempChangeDto.toDomain(): SempChange? {
         databaseKey = resolved?.databaseKey,
         active = resolved?.state == "active",
         tenant = spaceId?.let(Tenant::Space),
+        reviewable = reviewable,
+        revertible = revertible,
+        revertedAt = revertedAt,
     )
 }
 

@@ -307,6 +307,36 @@ export async function countTrashItemRoots(client: Queryable): Promise<number> {
 }
 
 /**
+ * How many things of the trash hang on the items: the trashed cascade roots linked to one of them, pages under one or
+ * in one of the inline databases `databaseIds`, and the archived databases one of the items owns.
+ */
+export async function countTrashHangingOn(
+  client: Queryable,
+  { itemIds, databaseIds }: { itemIds: readonly string[]; databaseIds: readonly string[] },
+): Promise<number> {
+  const all = await readDatabaseIds(client);
+  const { rows: items } = await client.query<{ total: number }>(
+    `SELECT count(*)::int AS total FROM items i JOIN databases d ON d.id = i.database_id
+      WHERE ${rootsWhere()}
+        AND i.tenant_id = app_tenant_default()
+        AND (i.database_id = ANY($5::uuid[])
+          OR ${parentItemIdSql("i.properties")} = ANY($4::uuid[])
+          OR EXISTS (SELECT 1 FROM item_relations edge WHERE edge.tenant_id = i.tenant_id
+                       AND ((edge.item_a = i.id AND edge.item_b = ANY($4::uuid[]))
+                         OR (edge.item_b = i.id AND edge.item_a = ANY($4::uuid[])))))`,
+    [all.listed, all.all, PAGES_MODULE_ID, itemIds, databaseIds],
+  );
+  const { rows: databases } = await client.query<{ total: number }>(
+    `SELECT count(*)::int AS total FROM databases d
+      WHERE ${archivedTrashDatabasesWhere()} AND d.tenant_id = app_tenant_default() AND d.parent_item_id = ANY($1::uuid[])`,
+    [itemIds],
+  );
+  return (
+    requireSingleRow(items, "trashed items count").total + requireSingleRow(databases, "archived databases count").total
+  );
+}
+
+/**
  * The archived user databases the trash lists and counts: those that hang under no item a disabled app module hides.
  * An inline database an item of a closed database owns belongs to that item, as its items do, so it is not listed
  * (`databaseUnderClosedHostSql`).

@@ -1,3 +1,4 @@
+import { CONNECTION_TIMEOUT_MESSAGES } from "../db/connectionTimeout.js";
 import { RestoreLedgerMismatchError } from "./validateRestoreLedger.js";
 
 const PRIVILEGE_MESSAGE = "Restore ledger validation failed: the restore role lacks a privilege";
@@ -10,11 +11,6 @@ const INSUFFICIENT_PRIVILEGE = "42501";
 // SQLSTATE class 08 is a connection exception and class 28 an invalid authorization specification.
 const CONNECTION_OR_LOGIN_SQLSTATE = /^(?:08|28)[0-9A-Z]{3}$/;
 const NODE_CONNECTION_CODES: ReadonlySet<string> = new Set(["ECONNREFUSED", "ETIMEDOUT", "ENOTFOUND"]);
-// node-postgres raises its connection timeouts as codeless errors with these fixed messages.
-const CONNECTION_TIMEOUT_MESSAGES: ReadonlySet<string> = new Set([
-  "timeout exceeded when trying to connect",
-  "Connection terminated due to connection timeout",
-]);
 // Bounds the walk over a failure that came from a dependency: an aggregate or a cause chain may be deep or cyclic.
 const MAX_INSPECTED_FAILURES = 64;
 

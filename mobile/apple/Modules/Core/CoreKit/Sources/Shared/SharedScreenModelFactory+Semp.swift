@@ -21,6 +21,10 @@ extension SharedScreenModelFactory {
         )
     }
 
+    public func makeSempReview() -> any SempReviewScreenModel {
+        SharedSempReviewScreenModel(semp.reviewViewModel())
+    }
+
     public func makeSempChats() -> any SempChatsScreenModel {
         SharedSempChatsScreenModel(semp.chatsViewModel())
     }

@@ -20,7 +20,6 @@ import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.EventAttendanceRepository
 import cz.alldots.app.domain.EventBindingRepository
 import cz.alldots.app.domain.EventMergeRepository
-import cz.alldots.app.domain.EventSharing
 import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemChanges
@@ -29,6 +28,7 @@ import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.ScheduleRules
+import cz.alldots.app.domain.SempChangeMarks
 import cz.alldots.app.domain.SharedEvent
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
@@ -46,6 +46,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -70,7 +71,6 @@ internal class ItemDetailsDependencies(
     val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     val access: SpaceAccess? = null,
     val directory: SpaceDirectory? = null,
-    val sharing: EventSharing? = null,
     val bindings: EventBindingRepository? = null,
     val merges: EventMergeRepository? = null,
     val foreignZone: (suspend () -> RepositoryResult<String?>)? = null,
@@ -78,6 +78,7 @@ internal class ItemDetailsDependencies(
     val choices: ProjectChoices? = null,
     /** Which tenant holds an item the sheet shows from another one. */
     val tenants: ItemTenants = ItemTenants(),
+    val changeMarks: SempChangeMarks? = null,
 ) {
     val changes: ItemChanges get() = work.changes
     val undo: ItemUndo get() = work.undo
@@ -244,31 +245,6 @@ class ItemDetailsViewModel internal constructor(
         null
     }
 
-    /** A read found the event gone while a share was removing it, so the sheet did not close for that read. */
-    private var goneWhileSharing = false
-
-    // Only a personal event moves into a space.
-    private val share: ItemShareFlow? =
-        dependencies.sharing?.takeIf { kind == ItemKind.EVENT && dependencies.access == null }?.let { sharing ->
-            ItemShareFlow(
-                sharing,
-                writes,
-                eventId = { item?.id ?: itemId },
-                changed = { publish() },
-                answered = { event ->
-                    when {
-                        event != null -> leaveFor(event)
-                        // The share did not remove the event after all: the read that was ignored is made again.
-                        goneWhileSharing -> {
-                            goneWhileSharing = false
-                            reread()
-                        }
-                    }
-                },
-                failed = { failure -> update { it.copy(notice = Failed(failure)) } },
-            )
-        }
-
     // Only a personal event can be merged into an event of a space.
     private val merge: ItemMergeFlow? =
         dependencies.merges?.takeIf { kind == ItemKind.EVENT && dependencies.access == null }?.let { merges ->
@@ -315,6 +291,7 @@ class ItemDetailsViewModel internal constructor(
             dependencies.work,
             viewModelScope,
             task = { item },
+            tenantOf = { dependencies.tenants.known(it.id) ?: dependencies.choices?.own ?: it.tenant },
             changed = { publish() },
             failed = { failure -> update { it.copy(notice = Failed(failure)) } },
         )
@@ -348,6 +325,8 @@ class ItemDetailsViewModel internal constructor(
     private val ownsValues = kind == ItemKind.EVENT && dependencies.access != null
 
     init {
+        // Closing the sheet ends the marks of its item, unless an editor still shows the page.
+        viewModelScope.coroutineContext.job.invokeOnCompletion { dependencies.changeMarks?.closed(itemId) }
         followReadOnly(dependencies.access) { only ->
             readOnly = only
             update { it }
@@ -405,9 +384,6 @@ class ItemDetailsViewModel internal constructor(
             ItemDetailsAction.ConfirmBring -> bringing?.confirm()
             ItemDetailsAction.LinkOnlyForMe -> bringing?.onlyForMe()
             ItemDetailsAction.DismissBring -> bringing?.dismiss()
-            is ItemDetailsAction.LoadShareProjects -> share?.loadProjects(action.spaceId)
-            is ItemDetailsAction.ShareToSpace -> share?.share(action.spaceId, action.projectId, action.privateDetails)
-            ItemDetailsAction.DismissShareRefusal -> share?.dismissRefusal()
             is ItemDetailsAction.AcceptMerge -> merge?.accept(action.proposalId)
             is ItemDetailsAction.DismissMerge -> merge?.dismiss(action.proposalId)
             ItemDetailsAction.DismissMergeRefusal -> merge?.dismissRefusal()
@@ -444,8 +420,8 @@ class ItemDetailsViewModel internal constructor(
         !(readOnly || calendarLocked) && if (scoped?.change?.isText == true) keepsTexts() else staying()
 
     /**
-     * Whether the event stays where it is. While a share or an accepted merge takes it out of the personal calendar, or
-     * once one did, a change could only wait for it and then find the event gone, so the person is told that it was not
+     * Whether the event stays where it is. While an accepted merge takes it out of the personal calendar, or
+     * once it did, a change could only wait for it and then find the event gone, so the person is told that it was not
      * made.
      */
     private fun staying(): Boolean = keepsTexts() && !refused(moveFlow?.sent == true || left)
@@ -454,7 +430,7 @@ class ItemDetailsViewModel internal constructor(
      * Whether a typed text can still be written. A move to another tenant does not refuse it, since the server finds
      * the item where it then is.
      */
-    private fun keepsTexts(): Boolean = !refused(share?.leaving == true || merge?.merging == true)
+    private fun keepsTexts(): Boolean = !refused(merge?.merging == true)
 
     /** Tells the person that a change was not made where [leaving] says so. */
     private fun refused(leaving: Boolean): Boolean {
@@ -648,7 +624,6 @@ class ItemDetailsViewModel internal constructor(
         readBeside()
         habit?.refresh()
         subtasks?.refresh()
-        if (found.onWritableAccountCalendar) share?.loadSpaces()
     }
 
     /** Reads what no write of the item brings: the attendance, the calendar bindings and the merge proposals. */
@@ -674,9 +649,8 @@ class ItemDetailsViewModel internal constructor(
                 asOf != revision -> readBeside()
                 result is RepositoryResult.Content -> show(result.value, asOf)
                 result is RepositoryResult.Failure && result.kind == FailureKind.NOT_FOUND ->
-                    // A merge or a share removes the personal event: the sheet then leaves for the space event instead.
+                    // A merge removes the personal event: the sheet then leaves for the space event instead.
                     when {
-                        share?.leaving == true -> goneWhileSharing = true
                         state.value.move.working -> goneWhileMoving = true
                         left -> Unit
                         merge?.merging != true -> emit(ItemDetailsEffect.Deleted)
@@ -864,13 +838,6 @@ class ItemDetailsViewModel internal constructor(
                 ownPersonChoices = ownChoices,
                 attendance = meeting?.shown,
                 sentAnswer = meeting?.sentReply,
-                canShare = share != null && current.onWritableAccountCalendar,
-                shareSpaces = share?.spaces.orEmpty(),
-                shareProjectsSpaceId = share?.projectsSpaceId,
-                shareProjects = share?.projects.orEmpty(),
-                shareProjectsPhase = share?.projectsPhase ?: ChoicesPhase.IDLE,
-                sharing = share?.saving == true,
-                shareRefusal = share?.refusal,
                 mergeProposals = merge?.proposals.orEmpty(),
                 merging = merge?.merging == true,
                 mergeRefusal = merge?.refusal,

@@ -160,8 +160,8 @@ class SharedCalendarLiveSDKTest {
         dataDirectory.deleteRecursively()
     }
 
-    private suspend fun signedIn(offersSpaces: Boolean = true): HomeSDK {
-        val sdk = HomeSDK(sessionStorage = storage, dataDirectory = dataDirectory.path, offersSpaces = offersSpaces)
+    private suspend fun signedIn(): HomeSDK {
+        val sdk = HomeSDK(sessionStorage = storage, dataDirectory = dataDirectory.path)
         val session = sdk.sessionViewModel()
         closers += session::close
         closers += { sdk.sync.stop() }
@@ -236,22 +236,5 @@ class SharedCalendarLiveSDKTest {
             assertEquals(1, server.created.size)
             assertTrue(COTTAGE in server.created.single(), server.created.single())
             assertEquals(listOf("Dentist", "Firewood", "Roof"), month.events { "Firewood" in it }.keys.sorted())
-        }
-
-    @Test fun `an app without the screens of the spaces shows its own month and asks for no space and no batch`() =
-        runBlocking<Unit> {
-            val sdk = signedIn(offersSpaces = false)
-
-            val month = sdk.month().events { "Dentist" in it }
-            val form = sdk.calendar.itemFormViewModel(DAY).also { closers += it::close }
-            withTimeout(CALENDAR_WAIT_MILLIS) { form.state.first { it.phase == NewItemPhase.EDITING } }
-
-            assertEquals(setOf("Dentist"), month.keys)
-            assertTrue(
-                server.asked.none {
-                    it.startsWith("/api/spaces") || it.startsWith("/api/shared-projects") || it == "/api/batch-read"
-                },
-                "${server.asked}",
-            )
         }
 }

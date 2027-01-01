@@ -4,7 +4,6 @@ import { z } from "zod";
 import { runAsSystem, runInSpace, runInTenant, type SpaceMemberRole } from "@alldots/shared";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
-import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { createEventBindingsRouteHandler } from "../calendar/calendarBindingRouteHandlers.js";
 import { acceptMergeProposal } from "../calendar/eventMergeProposalAccept.js";
 import { createEventInCalendar } from "../calendar/defaultCalendarCreateHook.js";
@@ -19,10 +18,8 @@ import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { requireAffectedRows, withTransaction } from "../db/pool.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership, setCalendarWriteThrough } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
-import { updateSpace } from "../tenancy/updateSpace.js";
 import {
   adaptersOf,
   FakeCalendarProvider,
@@ -35,10 +32,13 @@ import {
   runQueuedPairingJobs,
   syncAccountCalendars,
 } from "./accountCalendarFixture.js";
+import { bindSyncedEvent } from "./boundEventAttach.js";
+import { createSeededSpace, setSeededSpaceProfile } from "./spaceFixtures.js";
 import { createTestTenant } from "./testDb.js";
 
 // Members with synced accounts around one space, for tests of space Events that follow a member's calendar. Everything
-// runs through the production attach, sync pass, push job and route handlers; only the provider is a fake.
+// runs through the attach of `boundEventAttach.ts` and the production sync pass, push job and route handlers; only the
+// provider is a fake.
 
 const USER = { writerKind: "user" } as const;
 
@@ -256,7 +256,7 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
     personalId: string,
     options: { privateDetails?: boolean } = {},
   ): Promise<string> {
-    const attached = await attachEventToSpace(pool, {
+    const attached = await bindSyncedEvent(pool, {
       userId: person.userId,
       eventId: personalId,
       spaceId: world.space,
@@ -351,8 +351,8 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
       const owner = await newPerson("owner");
       const a = await newPerson("editor");
       const b = await newPerson(options.bRole ?? "editor");
-      const space = await createSpace(pool, { ownerUserId: owner.userId, name: "Family" });
-      await updateSpace(pool, { actorUserId: owner.userId, spaceId: space, update: { timezone: "Europe/Prague" } });
+      const space = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Family" });
+      await setSeededSpaceProfile(pool, space, { timezone: "Europe/Prague" });
       await runAsSystem("test", () =>
         withTransaction(pool, async (client) => {
           await activateMembership(client, space, a.userId, "editor");

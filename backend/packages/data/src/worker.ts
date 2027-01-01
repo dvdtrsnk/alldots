@@ -338,7 +338,7 @@ export function createCoreTaskList(
       await handleShareMailThreadTask(pool, requireSharedMailRuntime(), payload);
     },
     [CORE_TASK_NAMES.SHARE_MAIL_REPLY]: async (payload) => {
-      await handleShareMailReplyTask(pool, payload);
+      await handleShareMailReplyTask(pool, requireSharedMailRuntime(), payload);
     },
     [CORE_TASK_NAMES.SHARED_MAIL_SETTLE]: async () => {
       await handleSharedMailSettleTask(pool);

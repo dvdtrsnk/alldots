@@ -3,6 +3,7 @@ package cz.alldots.app.data
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemMoveRefusal
 import cz.alldots.app.core.ProjectRef
+import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionQuery
@@ -12,9 +13,15 @@ import cz.alldots.app.domain.ProjectMoveOutcome
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SortSpec
 import cz.alldots.app.domain.Tenant
+import io.ktor.http.HttpMethod
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -36,8 +43,8 @@ class MergedCollectionWritesTest {
     }
 
     /** `mine` and `other` are personal; `root` and its subproject `child` are shared in `s1`, `theirs` in `s2`. */
-    private suspend fun world(role: String = "editor"): World {
-        val server = ScriptedTenants().apply {
+    private suspend fun world(role: String = "editor", offline: OfflineLayer? = null): World {
+        val server = ScriptedTenants(offline).apply {
             projects = listOf(Shared("s1", "root", role = role), Shared("s2", "theirs"))
             fun project(id: String, parent: String? = null, vararg values: Pair<String, Any?>) = Scripted(
                 id,
@@ -63,6 +70,23 @@ class MergedCollectionWritesTest {
         val request: String? = null,
         val body: String? = null,
     )
+
+    @Test
+    fun aPageIsKeptOnlyWhereTheDeviceKeepsTheOfflineSet() = runTest {
+        val store = OfflineStore(newTestDirectory(), StandardTestDispatcher(testScheduler))
+        assertTrue(world(offline = OfflineLayer(store, backgroundScope)).writes.keepsPages)
+        assertFalse(world().writes.keepsPages)
+    }
+
+    @Test fun `a page is written only for its author where the item is`() = runTest {
+        val world = world()
+        suspend fun write(author: String?) = world.writes.replacePage("child", "Mine", "\"v1\"", "Old", author)
+
+        assertEquals(RepositoryResult.Failure(FailureKind.UNAUTHORIZED), write("someone else"))
+        assertEquals(emptyList(), world.sent())
+        write(world.writes.author())
+        assertEquals(listOf("s1 PUT /api/items/child/page.md"), world.sent().map { it.first })
+    }
 
     @Test fun `the answer of a write names its projects as a list does`() = runTest {
         val space = Tenant.Space("s1") as Tenant
@@ -246,6 +270,50 @@ class MergedCollectionWritesTest {
         assertEquals(listOf("s1 DELETE /api/items/child"), world.sent().map { it.first })
     }
 
+    private val account = accountKey(StoredSession("https://s.example", "tok"))
+
+    /** A creation the server answered, whose item the device still calls `made-` and the server's id. */
+    private suspend fun OfflineLayer.learn(server: String) {
+        val request = ApiRequest(HttpMethod.Post, "/api/databases/d/items")
+        val write = QueuedWrite.of("w-$server", request, "made-$server", "2026-12-30T10:00:00Z")
+        store.queue.append(account, write)
+        store.queue.complete(account, write, server)
+    }
+
+    /** What [write] answers and queues while the server is away, with every made id read as the server's. */
+    private suspend fun TestScope.offline(
+        ids: (String) -> String,
+        write: suspend CollectionWrites.((String) -> String) -> RepositoryResult<*>,
+    ): Pair<String, List<String>> {
+        val layer = OfflineLayer(
+            OfflineStore(newTestDirectory(), StandardTestDispatcher(testScheduler)),
+            backgroundScope,
+        )
+        val world = copiedPerson(ownLink = true, offline = layer)
+        listOf("root", "child", "boris").forEach { layer.learn(it) }
+        world.server.unreachable = true
+        val result = world.writes.write(ids)
+        val queued = layer.store.queue.state(account)?.writes.orEmpty()
+            .map { "${it.space} ${it.method} ${it.path}" }
+        return "$result $queued".replace("made-", "") to queued
+    }
+
+    @Test fun `a write of an item opened with the id of the device goes as one with the server's`() = runTest {
+        val rows = listOf<Pair<String, suspend CollectionWrites.((String) -> String) -> RepositoryResult<*>>>(
+            "delete a shared root" to { id -> delete(id("root")) },
+            "delete a subproject" to { id -> delete(id("child")) },
+            "move a shared root" to { id -> moveProject(id("root"), "mine", null) },
+            "move a subproject" to { id -> moveProject(id("child"), null, null) },
+            "take off a shared project" to { id -> unlinkEdge(id("boris"), "projects", id("root")) },
+        )
+        for ((name, write) in rows) {
+            val expected = offline({ it }, write)
+            assertEquals(expected.first, offline({ "made-$it" }, write).first, name)
+        }
+        val root = offline({ "made-$it" }) { id -> delete(id("root")) }
+        assertEquals(emptyList(), root.second)
+    }
+
     @Test fun `a write after the project moved goes to its new tenant`() = runTest {
         val world = world()
         world.writes.update(world.projects, "child", "1", mapOf("name" to FieldValue.Text("a")), null)
@@ -288,5 +356,99 @@ class MergedCollectionWritesTest {
 
         assertEquals(RepositoryResult.Content(ProjectMoveOutcome.Moved), outcome)
         assertTrue(server.requests.last().startsWith("hand "), server.requests.toString())
+    }
+
+    /** The person `boris` of the person's own, whose copy in `s1` is linked to the shared project `root`. */
+    private suspend fun copiedPerson(ownLink: Boolean, offline: OfflineLayer? = null): World {
+        val world = world(offline = offline)
+        val shared = Ref("root", "projects", space = "s1").takeIf { ownLink }
+        val relations = mapOf("projects" to listOfNotNull(Ref("mine", "projects"), shared))
+        world.server.add(MINE, Scripted("boris", "people", mapOf("name" to "boris"), relations))
+        world.server.copies = listOf(Triple("s1", "boris", "boris-copy"))
+        world.server.copyProjects["boris-copy"] = listOf("root")
+        val people = world.server.database(world.reads, "people")
+        world.reads.query(people, people.openingQuery())
+        world.server.bodies.clear()
+        return world
+    }
+
+    private fun World.removals(): List<String> = sent().map { it.first }.filter { " DELETE " in it }
+
+    @Test fun `removing a shared project on the original removes the copy's link, and an own one with it`() = runTest {
+        val copy = "s1 DELETE /api/items/boris-copy/relations/projects/root"
+        val own = "$MINE DELETE /api/items/boris/relations/projects/root"
+        listOf(false to listOf(copy), true to listOf(copy, own)).forEach { (ownLink, expected) ->
+            val world = copiedPerson(ownLink)
+
+            val removed = world.writes.unlinkEdge("boris", "projects", "root")
+            val read = world.reads.item("boris", listOf("projects"))
+
+            assertIs<RepositoryResult.Content<Unit>>(removed, "$ownLink")
+            assertEquals(expected, world.removals(), "$ownLink")
+            val item = assertIs<RepositoryResult.Content<CollectionItem>>(read).value
+            val targets = assertIs<FieldValue.Targets>(item.values["projects"]).targets.map { it.id }
+            // The fake server keeps the own link it answers, which the real one removes.
+            assertEquals(if (ownLink) listOf("mine", "root") else listOf("mine"), targets, "$ownLink")
+        }
+    }
+
+    @Test fun `a removal the space refuses keeps the own link too`() = runTest {
+        val world = copiedPerson(ownLink = true)
+        world.server.failingRequests += "s1 DELETE"
+
+        val removed = world.writes.unlinkEdge("boris", "projects", "root")
+
+        assertIs<RepositoryResult.Failure>(removed)
+        assertEquals(listOf("s1 DELETE /api/items/boris-copy/relations/projects/root"), world.removals())
+    }
+
+    @Test fun `removing one of the person's own projects goes to the personal tenant`() = runTest {
+        val world = copiedPerson(ownLink = false)
+
+        world.writes.unlinkEdge("boris", "projects", "mine")
+
+        assertEquals(listOf("$MINE DELETE /api/items/boris/relations/projects/mine"), world.removals())
+    }
+
+    @Test fun `the answer of a write on an original names the projects of its copies, each once`() = runTest {
+        listOf(false, true).forEach { ownLink ->
+            val world = copiedPerson(ownLink)
+            val people = world.server.database(world.reads, "people")
+
+            val written = world.writes.update(people, "boris", "1", mapOf("name" to FieldValue.Text("new")))
+
+            val item = assertIs<RepositoryResult.Content<CollectionItem>>(written).value
+            val targets = assertIs<FieldValue.Targets>(item.values["projects"]).targets
+            val shown = listOf(
+                Triple("mine", Tenant.Personal as Tenant, false),
+                Triple("root", Tenant.Space("s1"), true),
+            )
+            assertEquals(shown, targets.map { Triple(it.id, it.tenant, it.shared) }, "$ownLink")
+            assertEquals("root", targets.last().title, "$ownLink")
+        }
+    }
+
+    @Test fun `a read of the copies asked before a removal does not bring the removed link back`() = runTest {
+        val world = copiedPerson(ownLink = false)
+        val people = world.server.database(world.reads, "people")
+        val asked = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        world.server.beforeAnswer = {
+            if (it == "$MINE GET /api/shared-projects/copies") {
+                asked.complete(Unit)
+                answer.await()
+            }
+        }
+        val listed = async { world.reads.query(people, people.openingQuery()) }
+        asked.await()
+
+        world.writes.unlinkEdge("boris", "projects", "root")
+        answer.complete(Unit)
+        listed.await()
+        val read = world.reads.item("boris", listOf("projects"))
+
+        val item = assertIs<RepositoryResult.Content<CollectionItem>>(read).value
+        val targets = assertIs<FieldValue.Targets>(item.values["projects"]).targets
+        assertEquals(listOf("mine"), targets.map { it.id })
     }
 }

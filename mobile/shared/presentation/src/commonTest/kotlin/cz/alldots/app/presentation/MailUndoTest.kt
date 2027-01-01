@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
 /** What the mail writes of a thread leave in the undo center. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class MailUndoTest : MainDispatcherTest() {
-    private val undo = UndoCenter()
+    private val undo = UndoCenter { TestDevice.signedIn }
 
     private fun factory(mail: ScriptedMailRepository) = MailViewModelFactory(
         mail,
@@ -56,6 +56,31 @@ class MailUndoTest : MainDispatcherTest() {
         undo.undo()
         runCurrent()
         assertEquals(listOf("t1" to true, "t1" to false), mail.flag.asked)
+    }
+
+    @Test fun `a flag answered after another account signed in leaves no step`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val mail = ScriptedMailRepository(
+            flag = MailCall(
+                {
+                    gate.await()
+                    mailDone(true)()
+                },
+            ),
+        )
+        val vm = factory(mail).threadViewModel("t1")
+        val kinds = kinds()
+        runCurrent()
+        vm.onAction(MailThreadAction.ToggleFlag)
+        runCurrent()
+        TestDevice.signedIn = "other"
+        gate.complete(Unit)
+        runCurrent()
+        undo.undo()
+        runCurrent()
+        assertEquals(emptyList(), kinds)
+        assertEquals(1, mail.flag.count)
+        vm.close()
     }
 
     @Test fun `marking a thread read is taken back and repeated`() = runTest(dispatcher) {

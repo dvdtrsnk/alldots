@@ -34,7 +34,7 @@ private val ALARM_NOW = Instant.parse("2026-10-16T06:00:00Z")
 private const val T1_AT_TWO = "t1:2026-10-16T12:00:00Z"
 
 private class AlarmPrefs(var reminders: Boolean = true) : AccountNotificationRepository {
-    override suspend fun load() = RepositoryResult.Content(
+    override suspend fun load() = heldBack() ?: RepositoryResult.Content(
         AccountNotificationPrefs(
             approvals = true,
             invites = true,

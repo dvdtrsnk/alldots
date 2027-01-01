@@ -11,12 +11,12 @@ import { withTransaction } from "../db/pool.js";
 import { getDocByItemId, getOrCreateDoc } from "../docs/docsStore.js";
 import { mutateDocWithClient } from "../docs/docPersistence.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { leaveSpace, removeSpaceMember } from "../tenancy/spaceMembers.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 import type { ItemRow } from "../types.js";
+import { createSeededSpace } from "../testSupport/spaceFixtures.js";
 
 // A write is attributed to the acting user of its scope; the `member` property holds only active members of the
 // item's tenant. Everything runs on the runtime role pool.
@@ -61,7 +61,7 @@ async function newSpace(): Promise<Space> {
   const owner = await newPerson();
   const editor = await newPerson();
   const otherEditor = await newPerson();
-  const id = await createSpace(pool, { ownerUserId: owner.userId, name: "Shared" });
+  const id = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Shared" });
   await runAsSystem("test", () =>
     withTransaction(pool, async (client) => {
       await activateMembership(client, id, editor.userId, "editor");

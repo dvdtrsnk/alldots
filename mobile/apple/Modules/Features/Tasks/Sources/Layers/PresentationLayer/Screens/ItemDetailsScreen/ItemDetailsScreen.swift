@@ -27,6 +27,8 @@ struct ItemDetailsScreen<Principal: View>: View {
     let makeInvitees: @MainActor (Bool) -> any InviteePickerScreenModel
     /// Makes the model of the member picker of a task of a space; the argument is the user ids assigned now.
     let makeMembers: @MainActor ([String]) -> any MemberPickerScreenModel
+    /// Asked before the ✕, the check or an attendee's person closes the sheet.
+    let askingBeforeClosing: TasksScreenFactory.ClosingCheck
 
     // MARK: - State
     @Environment(\.dismiss)
@@ -38,7 +40,6 @@ struct ItemDetailsScreen<Principal: View>: View {
     @State var showingHistory = false
     @State var showingInvitees = false
     @State var showingMembers = false
-    @State var showingShare = false
     /// The invitees the picker confirmed, asked for once it closed.
     @State var confirmedInvite: InviteeChange?
     /// The change of the invitees waiting for the choice between this event and all events.
@@ -58,13 +59,15 @@ struct ItemDetailsScreen<Principal: View>: View {
         makeNote: @escaping @MainActor (NoteEditorSource) -> any NoteEditorScreenModel,
         makeInvitees: @escaping @MainActor (Bool) -> any InviteePickerScreenModel,
         makeMembers: @escaping @MainActor ([String]) -> any MemberPickerScreenModel,
-        principal: Principal
+        principal: Principal,
+        askingBeforeClosing: @escaping TasksScreenFactory.ClosingCheck
     ) {
         _viewModel = StateObject(wrappedValue: viewModel())
         self.makeNote = makeNote
         self.makeInvitees = makeInvitees
         self.makeMembers = makeMembers
         self.principal = principal
+        self.askingBeforeClosing = askingBeforeClosing
     }
 
     // MARK: - Body
@@ -102,6 +105,7 @@ struct ItemDetailsScreen<Principal: View>: View {
             dismiss: { viewModel.send(.dismissMove) }
         )
         .holdsScreen(holds)
+        .tellsScreenWrites { [viewModel] in viewModel.isWriting }
         .alert(
             Text("tasks.notice.title", bundle: .module),
             isPresented: noticeShown,
@@ -167,7 +171,6 @@ private extension ItemDetailsScreen {
             if controls.showsAssignees && !isEvent { assigneesSection }
             if !state.hostEvents.isEmpty && controls.offersRecurrence { hostSection }
             if !state.files.isEmpty { filesSection }
-            if state.offersShare { shareSection }
             if controls.canEdit && !isCalendarLocked { deleteSection }
             if !isEvent && !state.history.isEmpty { historySection }
             if controls.showsAttribution, let attribution = state.attribution { attributionSection(attribution) }
@@ -178,7 +181,6 @@ private extension ItemDetailsScreen {
         .safeAreaInset(edge: .bottom) { attendanceBar }
         .sheet(isPresented: $showingHistory) { ItemHistorySheet(entries: state.history) }
         .sheet(isPresented: $showingMembers) { memberPicker }
-        .sheet(isPresented: $showingShare) { ShareToSpaceSheet(state: state, send: viewModel.send) }
         .sheet(isPresented: $showingInvitees, onDismiss: inviteePickerClosed) {
             inviteePicker(invitesByMail: state.attendance?.invitesByMail ?? false)
         }
@@ -342,6 +344,7 @@ extension ItemDetailsScreen where Principal == EmptyView {
         self.makeInvitees = makeInvitees
         self.makeMembers = makeMembers
         principal = nil
+        askingBeforeClosing = { close in close() }
     }
 }
 
@@ -384,8 +387,10 @@ private extension ItemDetailsScreen {
     /// Closes the sheet with the text still being typed sent first, as leaving its field would. A change of a
     /// repeating event asks first whom it is for and the sheet closes once that is answered.
     func close() {
-        focus = nil
-        if viewModel.finish() { dismiss() }
+        askingBeforeClosing {
+            focus = nil
+            if viewModel.finish() { dismiss() }
+        }
     }
 
     func answerScope(_ scope: CalendarChangeScope?) {
@@ -401,7 +406,7 @@ private extension ItemDetailsScreen {
         case .customRepeat:
             RepeatRuleEditorPage(state: state, send: viewModel.send, done: { path.removeLast(min(2, path.count)) })
         case .invited:
-            InvitedPage(attendance: state.attendance, opensPeople: viewModel.opensPeople, send: viewModel.send)
+            InvitedPage(attendance: state.attendance, opensPeople: viewModel.opensPeople, send: sendFromInvited)
         }
     }
 }

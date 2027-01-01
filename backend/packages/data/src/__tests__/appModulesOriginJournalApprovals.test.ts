@@ -11,6 +11,7 @@ import { getAgentRunDetail } from "../agentRuns/agentRunDetail.js";
 import { createListAgentRunsRouteHandler } from "../agentRuns/agentRunsListRouteHandler.js";
 import { getAgentRun } from "../agentRuns/agentRunsStore.js";
 import type { AppModuleKey } from "../appModules/appModuleCatalog.js";
+import { listItemIdsInClosedScope } from "../appModules/closedItemPaths.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { withTransaction } from "../db/pool.js";
@@ -135,6 +136,33 @@ afterAll(async () => {
   await dataPool?.end();
   await adminPool?.end();
 });
+
+interface ItemsScan {
+  /** The rows the scan read over all its loops, those it filtered out too. */
+  rowsRead: number;
+  /** What it looks the rows up by and filters them with. */
+  conditions: string;
+}
+
+/** Every scan of `items` in an `EXPLAIN (ANALYZE, FORMAT JSON)` plan. */
+function itemsScans(node: unknown): ItemsScan[] {
+  if (Array.isArray(node)) return node.flatMap(itemsScans);
+  if (typeof node !== "object" || node === null) return [];
+  const record: Record<string, unknown> = Object.fromEntries(Object.entries(node));
+  const perLoop = Number(record["Actual Rows"]) + Number(record["Rows Removed by Filter"] ?? 0);
+  const scan: ItemsScan = {
+    rowsRead: perLoop * Number(record["Actual Loops"]),
+    conditions: ["Index Cond", "Recheck Cond", "Filter"]
+      .map((key) => record[key])
+      .filter((condition) => typeof condition === "string")
+      .join(" "),
+  };
+  return [
+    ...(record["Relation Name"] === "items" ? [scan] : []),
+    ...itemsScans(record.Plan),
+    ...itemsScans(record.Plans),
+  ];
+}
 
 const sorted = (ids: readonly string[]): string[] => [...ids].sort();
 const approvalIds = (...keys: ApprovalRequestKey[]): string[] => sorted(keys.map((key) => channels.approvals[key].id));
@@ -407,6 +435,62 @@ describe("the Inbox entries of a Journal day", () => {
       const text = `${document?.body ?? ""} ${document?.vector ?? ""}`.toLowerCase();
       for (const secret of [recipes.item.id, recipes.title]) expect(text).not.toContain(secret.toLowerCase());
     }
+  });
+});
+
+describe("the test of whether an app module hides an item", () => {
+  const OTHER_ITEMS = 5_000;
+
+  // No app module hides anything here, so each test has to finish every walk.
+  it.each<{ name: string; send: (client: PoolClient) => Promise<unknown>; answer: unknown }>([
+    {
+      name: "a subpage and the items above it",
+      send: (client) => listItemIdsInClosedScope(client, [recipes.subpage.id], new Set([randomUUID()])),
+      answer: new Set(),
+    },
+    {
+      name: "the items the pending approval requests name",
+      send: (client) => countPendingApprovalRequests(client, { ownerUserId: world.userId, sourceKinds: null }),
+      answer: 1 + HIDDEN_APPROVALS.length,
+    },
+  ])("looks up $name by id, not by reading the tenant's other items", async ({ send, answer }) => {
+    const [text, values] = await inTransaction(async (client) => {
+      const spy = vi.spyOn(client, "query");
+      try {
+        expect(await send(client)).toEqual(answer);
+        return z.tuple([z.string(), z.array(z.unknown())]).parse(spy.mock.calls[0]);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    const client = await adminPool.connect();
+    let plan: unknown;
+    try {
+      await client.query("BEGIN");
+      // Raw rows: the planner only has to see a tenant of many items, and the transaction is rolled back.
+      await client.query(
+        "INSERT INTO items (tenant_id, database_id, properties) SELECT $1, $2, '{}'::jsonb FROM generate_series(1, $3::int)",
+        [world.tenantId, world.people.id, OTHER_ITEMS],
+      );
+      await client.query("ANALYZE items");
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [world.tenantId]);
+      await client.query("SET LOCAL ROLE alldots_data");
+      // `text` is the captured production statement with its values bound as parameters; nothing is interpolated.
+      const { rows } = await client.query<{ "QUERY PLAN": unknown }>(`EXPLAIN (ANALYZE, FORMAT JSON) ${text}`, values);
+      plan = rows[0]?.["QUERY PLAN"];
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+
+    const scans = itemsScans(plan);
+    const rowsRead = scans.reduce((sum, scan) => sum + scan.rowsRead, 0);
+    expect(rowsRead).toBeGreaterThan(0);
+    expect(rowsRead).toBeLessThan(OTHER_ITEMS);
+    // Postgres 18 looks items up by ids that the condition itself reads from a request's payload. Postgres 16, which
+    // production runs, does not under row-level security and reads the whole tenant.
+    expect(scans.filter((scan) => scan.conditions.includes("payload"))).toEqual([]);
   });
 });
 

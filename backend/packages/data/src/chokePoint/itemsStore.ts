@@ -1,4 +1,5 @@
 import { assertCreateKeyNotMoved } from "../projectTransfer/movedCreateKeysStore.js";
+import { noteBroughtItem } from "./broughtItems.js";
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -230,7 +231,9 @@ export async function insertItemWithReplay(
      RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by`,
     [itemId, input.databaseId, JSON.stringify(properties), currentActingUserId()],
   );
-  return { item: mapItemRow(requireSingleRow(rows, "items row")), created: true };
+  const item = mapItemRow(requireSingleRow(rows, "items row"));
+  noteBroughtItem(item.id);
+  return { item, created: true };
 }
 
 /**
@@ -318,19 +321,6 @@ export async function findIdempotentReplay(
   if (!item) return null;
   if (options.requireLive && item.deletedAt !== null) return null;
   return item;
-}
-
-/** The idempotency key the item was created under; `null` when it has none, or when the key names another item by now. */
-export async function getItemIdempotencyKey(
-  client: Queryable,
-  databaseId: string,
-  itemId: string,
-): Promise<string | null> {
-  const { rows } = await client.query<{ key: string }>(
-    "SELECT key FROM idempotency_keys WHERE database_id = $1 AND item_id = $2 ORDER BY key LIMIT 1",
-    [databaseId, itemId],
-  );
-  return rows[0]?.key ?? null;
 }
 
 export interface UpdateItemInput {
@@ -439,7 +429,9 @@ export async function restoreItem(client: Queryable, databaseId: string, itemId:
      RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by`,
     [databaseId, itemId],
   );
-  return rows[0] ? mapItemRow(rows[0]) : null;
+  if (!rows[0]) return null;
+  noteBroughtItem(itemId);
+  return mapItemRow(rows[0]);
 }
 
 /**

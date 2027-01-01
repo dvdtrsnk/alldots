@@ -17,16 +17,6 @@ public final class SharedSpaceScreenModelFactory {
 // MARK: - Protocol conformance
 extension SharedSpaceScreenModelFactory: SpaceScreenModelFactory {
 
-    public func makeOverview() -> any OverviewScreenModel {
-        SharedOverviewScreenModel(space.overviewViewModel())
-    }
-
-    public func makeTasks(start: TasksStart) -> any TasksScreenModel {
-        SharedTasksScreenModel(
-            space.tasksViewModel(today: { IsoDay.today() }, start: SharedTasksScreenModel.start(start))
-        )
-    }
-
     public func makeItemDetails(kind: ItemKind, itemId: String) -> any ItemDetailsScreenModel {
         SharedItemDetailsScreenModel(space.itemDetailsViewModel(kind: kind.shared, itemId: itemId))
     }
@@ -77,6 +67,12 @@ extension SharedSpaceScreenModelFactory: SpaceScreenModelFactory {
         SharedProjectMailThreadScreenModel(space.projectMailThreadViewModel(
             threadId: threadId, showsHtml: SharedScreenModelFactory.isMac
         ))
+    }
+
+    public func pagePath(itemId: String) async -> [NoteEditorPathStep]? {
+        // Only a cancelled read throws.
+        let path = try? await space.noteEditor.pagePath(itemId: itemId)
+        return path?.map(NoteEditorPathStep.init)
     }
 
     public func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel {

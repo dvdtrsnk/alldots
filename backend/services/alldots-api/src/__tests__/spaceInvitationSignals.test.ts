@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { RawData, WebSocket } from "ws";
 import { MEMBERSHIP_CHANNEL } from "@alldots/data";
 import { endShare, shareWithEditor } from "@alldots/data/testSupport/projectReturnFixtures";
+import { createSeededSpace, endSpace } from "@alldots/data/testSupport/spaceFixtures";
 import { movedItemsHarness, type Person } from "./movedItemsHarness.js";
 
 const frameType = z.object({ type: z.string() });
@@ -102,14 +103,17 @@ describe("the frame of a changed invitation", () => {
     await toldNothing(w.ownerDevice);
   });
 
-  it("tells the invited account when a space with an open invitation is deleted", async () => {
+  it("tells the invited account when a space with an open invitation is ended", async () => {
     const [owner, guest] = [await newPerson(), await newPerson()];
-    const made = await call(owner, "POST", "/api/spaces", { name: "Allotment" });
-    const { id } = z.object({ space: z.object({ id: z.string() }) }).parse(made.body).space;
+    const { spaceId: id } = await createSeededSpace(runtimePool(), {
+      ownerUserId: owner.userId,
+      name: "Allotment",
+      project: true,
+    });
     await call(owner, "POST", `/api/spaces/${id}/invitations`, { email: await emailOf(guest), role: "editor" });
     const guestDevice = await connect(guest);
 
-    expect((await call(owner, "DELETE", `/api/spaces/${id}`, { name: "Allotment" })).status).toBeLessThan(300);
+    await endSpace(runtimePool(), id);
 
     await told(guestDevice);
     expect(await offered(guest)).toEqual([]);

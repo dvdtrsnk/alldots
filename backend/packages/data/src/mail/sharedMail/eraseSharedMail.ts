@@ -1,6 +1,7 @@
 // Taking conversations out of a space. In one transaction every message no other member's live source holds is erased
 // with its thread, past the trash: items, metadata, bodies, search rows, edges and blobs; the files of the freed blobs
-// are deleted by the job the commit queues. A Files item a member saved from an attachment is a file of the project.
+// are deleted by the job the commit queues. What a member added from one of several threads of theirs is taken out by
+// the settle job, which can read which messages the thread holds. A Files item a member saved from an attachment is a file of the project.
 import type { PoolClient } from "pg";
 import { deleteBlobIfUnreferenced } from "../../blobs/blobsStore.js";
 import { EMAILS_MODULE_ID, THREADS_MODULE_ID } from "../../seed/emailModuleKeys.js";
@@ -10,6 +11,7 @@ import { enqueueSharedMailBytes, enqueueSharedMailSettle } from "./sharedMailQue
 import {
   deleteRemovedSharedMailSource,
   deleteSharedMailContributions,
+  deleteSharedMailContributionsOfSources,
   listSharedMailContributions,
   listSharedMailSources,
   markSharedMailSourceRemoved,
@@ -72,6 +74,65 @@ export async function eraseSharedMailSources(client: PoolClient, sources: readon
       await eraseItem(client, await requireSpaceDatabaseId(client, THREADS_MODULE_ID), threadItemId);
     }
     await enqueueSharedMailSettle(client);
+  });
+}
+
+/** A removed source with what its thread holds in the member's own tenant. */
+export interface SettledSource {
+  source: SharedMailSource;
+  /** The source thread's id and every id merged into it. */
+  sourceThreadIds: readonly string[];
+  sourceEmailIds: readonly string[];
+}
+
+/**
+ * Takes out what the member added from the thread of a removed source and from no other of theirs, and deletes the
+ * source. Nothing changes once the source is not the removal `settled` names. Throws, with nothing written, while that
+ * cannot be done yet: the source was moved, or a thread with a live source would be left without a message.
+ */
+export async function settleRemovedSharedMailSource(client: PoolClient, settled: SettledSource): Promise<void> {
+  const { source } = settled;
+  await lockKeptMail(client);
+  const theirs = await listSharedMailSources(client, { userId: source.userId, includeRemoved: true, lock: true });
+  const removals = theirs.filter((other) => other.removedAt === source.removedAt);
+  const current = removals.find(
+    (other) =>
+      other.threadId === source.threadId &&
+      other.sourceThreadId === source.sourceThreadId &&
+      other.projectId === source.projectId,
+  );
+  if (current === undefined) {
+    // A merge or a move of a project took the row elsewhere, where the next run reads it.
+    if (removals.length > 0) throw new Error("A removed shared mail source moved while it was settled");
+    return;
+  }
+  const addedStill = theirs.some(
+    (other) =>
+      other.removedAt === null &&
+      other.threadId === source.threadId &&
+      settled.sourceThreadIds.includes(other.sourceThreadId),
+  );
+  if (!addedStill) await eraseContributionsOfThread(client, settled);
+  await deleteRemovedSharedMailSource(client, source);
+}
+
+async function eraseContributionsOfThread(client: PoolClient, settled: SettledSource): Promise<void> {
+  const { threadId, userId } = settled.source;
+  await client.query("SELECT 1 FROM mail_threads WHERE tenant_id = app_tenant_default() AND id = $1 FOR UPDATE", [
+    threadId,
+  ]);
+  const emailIds = await listThreadEmailIds(client, threadId);
+  await asSharedMailWriter(async () => {
+    const unheldBy = await deleteSharedMailContributionsOfSources(client, userId, emailIds, settled.sourceEmailIds);
+    if (unheldBy.length === 0) return;
+    const held = new Set((await listSharedMailContributions(client, unheldBy)).map((row) => row.emailId));
+    const doomed = unheldBy.filter((emailId) => !held.has(emailId));
+    // A live source whose conversation is not copied yet keeps the thread, which has to hold a message.
+    if (doomed.length === emailIds.length && (await listSharedMailSources(client, { threadId })).length > 0) {
+      throw new Error("The rest of a kept conversation is not copied yet");
+    }
+    touchMailThreads(client, [threadId]);
+    await eraseMessages(client, doomed);
   });
 }
 

@@ -3,12 +3,12 @@ import DesignSystem
 import MacKit
 import SwiftUI
 
-/// The colours of the calendar grid. The grid stands on the plain page colour, and what marks the present is the red of
-/// the system Calendar.
+/// The colours of the calendar grid. The grid stands on the plain page colour, and what marks the present is the gold
+/// that marks today wherever the app shows dates.
 enum CalendarPalette {
 
     // MARK: - Grid
-    static let today = NSColor.systemRed
+    static let today = NSColor(Theme.Colors.today)
     static let line = NSColor.separatorColor
     static let page = NSColor(MacColors.page)
     static let weekend = NSColor(name: nil) { appearance in

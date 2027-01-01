@@ -5,9 +5,9 @@ import MacShell
 // MARK: - Keys by place
 extension MacMainMenu {
 
-    /// The shortcuts whose characters a Czech or another national keyboard has elsewhere or only with Shift, by the
-    /// place of the key: the digits, the brackets, the backslash, plus and minus. ⌃Tab is read here because a menu
-    /// item shows only one of the two ways to the next tab.
+    /// The keys a menu item alone would not catch: those a Czech or another national keyboard has elsewhere or only
+    /// with Shift, which are read by the place of the key, and those of the numbered commands, which have no items.
+    /// ⌃Tab is read here because a menu item shows only one of the two ways to the next tab.
     func followKeysByPlace() {
         keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             MainActor.assumeIsolated { self?.takes(event) ?? false } ? nil : event
@@ -18,46 +18,77 @@ extension MacMainMenu {
 
     /// Whether `event`, pressed in the window of `model`, was one of the keys and did what it stands for.
     func takes(_ event: NSEvent, in model: MacWindowModel) -> Bool {
-        guard !model.isCovered else { return false }
-        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
-        if event.keyCode == 48, flags == .control || flags == [.control, .shift] {
-            model.selectTab(steps: flags.contains(.shift) ? -1 : 1)
+        guard !model.isCovered, let pressed = MacShortcut(event: event), !taken.contains(pressed) else { return false }
+        if let action = store.action(for: pressed) {
+            guard MacShortcut.isReadByPlace(event) || action.isNumbered else { return false }
+            perform(action, on: model)
             return true
         }
-        guard flags == .command || flags == [.command, .shift], let key = Self.places[event.keyCode],
-              !taken.contains(MacShortcut(key, flags))
-        else { return false }
-        return flags == .command ? press(key, model) : pressShifted(key, model)
-    }
-
-    private static var places: [UInt16: String] {
-        [
-            18: "1", 19: "2", 20: "3", 21: "4", 23: "5", 22: "6", 26: "7", 28: "8", 25: "9", 29: "0", 33: "[",
-            30: "]", 42: "\\", 24: "+", 27: "-"
+        // The ways to a command that stay beside the chosen keys, as browsers have them.
+        let steps: [MacShortcut: MacAppAction] = [
+            MacShortcut(MacShortcut.tab, .control): .nextTab,
+            MacShortcut(MacShortcut.tab, [.control, .shift]): .previousTab,
+            MacShortcut("]", [.command, .shift]): .nextTab,
+            MacShortcut("[", [.command, .shift]): .previousTab,
+            MacShortcut("+", [.command, .shift]): .zoomIn
         ]
-    }
-
-    private func press(_ key: String, _ model: MacWindowModel) -> Bool {
-        let preferences = composition.preferences
-        switch key {
-        case "[": model.goBack()
-        case "]": model.goForward()
-        case "\\": preferences.isSidebarHidden.toggle()
-        case "+": preferences.zoomIn()
-        case "-": preferences.zoomOut()
-        case "0": preferences.zoomReset()
-        default: Int(key).map(model.selectTab(number:))
-        }
+        guard let action = steps[pressed] else { return false }
+        perform(action, on: model)
         return true
     }
 
-    private func pressShifted(_ key: String, _ model: MacWindowModel) -> Bool {
-        switch key {
-        case "[": model.selectTab(steps: -1)
-        case "]": model.selectTab(steps: 1)
-        case "+": composition.preferences.zoomIn()
-        default: return false
+    // One case for each command is long but no tangle.
+    // swiftlint:disable cyclomatic_complexity
+    /// Does what `action` stands for in the window of `model`. A new command does not compile until it has a case.
+    func perform(_ action: MacAppAction, on model: MacWindowModel) {
+        switch action {
+        case .tab(let number): model.selectTab(number: number)
+        case .workspace(let number): model.selectWorkspace(number: number)
+        case .split(let number): model.focusPane(number: number)
+        case .area(let number):
+            let areas = MacShellPlaces.areas(composition.shell)
+            if areas.indices.contains(number - 1) { model.open(areas[number - 1].destination) }
+        case .newTab: model.newTab()
+        case .reopenTab: model.reopenTab()
+        case .closeTab: model.closeFront()
+        case .newWorkspace: model.newWorkspace()
+        case .closeWorkspace: model.closeActiveWorkspace()
+        case .newWindow: windows.open()
+        case .closeWindow: model.nativeWindow()?.performClose(nil)
+        case .newTask: model.create(MacCreation.task.what)
+        case .newEvent: model.create(MacCreation.event.what)
+        case .newProject: model.create(MacCreation.project.what)
+        case .newCapture: model.create(MacCreation.capture.what)
+        case .newMessage: model.create(MacCreation.mail.what)
+        case .find: model.find()
+        case .findNext: model.findNext()
+        case .findPrevious: model.findPrevious()
+        case .toggleSidebar: composition.preferences.isSidebarHidden.toggle()
+        case .toggleSemp: model.toggleSemp()
+        case .zoomIn: composition.preferences.zoomIn()
+        case .zoomOut: composition.preferences.zoomOut()
+        case .zoomReset: composition.preferences.zoomReset()
+        case .nextTab: model.selectTab(steps: 1)
+        case .previousTab: model.selectTab(steps: -1)
+        case .pinTab: model.togglePinOfActiveTab()
+        case .nextWorkspace: model.selectWorkspace(steps: 1)
+        case .previousWorkspace: model.selectWorkspace(steps: -1)
+        case .addSplit: model.addSplit()
+        case .closeSplit: model.closeSplit()
+        case .nextSplit: model.focusPane(steps: 1)
+        case .previousSplit: model.focusPane(steps: -1)
+        case .moveTabLeft: model.moveActiveTab(panes: -1)
+        case .moveTabRight: model.moveActiveTab(panes: 1)
+        case .growSplit: model.resizeFocusedPane(by: 0.05)
+        case .shrinkSplit: model.resizeFocusedPane(by: -0.05)
+        case .equalizeSplits: model.equalizeSplits()
+        case .back: model.goBack()
+        case .forward: model.goForward()
+        case .previousInPeek: model.stepPeek(-1)
+        case .nextInPeek: model.stepPeek(1)
+        case .search: model.toggleSearch()
+        case .today: model.open(.journal())
         }
-        return true
     }
+    // swiftlint:enable cyclomatic_complexity
 }

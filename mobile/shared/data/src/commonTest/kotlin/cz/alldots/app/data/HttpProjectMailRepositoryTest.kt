@@ -98,7 +98,15 @@ class HttpProjectMailRepositoryTest {
         return AuthenticatedApi(ApiClient(MockEngine(config)), storage, offline = layer) {}.inSpace(SPACE_A)
     }
 
-    private fun answerOf(method: HttpMethod, path: String): String = when {
+    /** The member who added the conversation gave no name. */
+    private var nameless = false
+
+    private fun answerOf(method: HttpMethod, path: String): String {
+        val answer = namedAnswerOf(method, path)
+        return if (nameless) answer.replace(""""displayName":"Eva"""", """"displayName":null""") else answer
+    }
+
+    private fun namedAnswerOf(method: HttpMethod, path: String): String = when {
         path == "/api/mail/threads" -> """{"threads":[$ROW,$BARE_ROW],"nextCursor":"next"}"""
         path == "/api/databases" -> DATABASES
         path.endsWith("/content") -> contentOf(path.removePrefix("/api/mail/messages/").removeSuffix("/content"))
@@ -117,6 +125,14 @@ class HttpProjectMailRepositoryTest {
     }
 
     private fun <T> RepositoryResult<T>.value(): T = assertIs<RepositoryResult.Content<T>>(this).value
+
+    @Test fun `a member without a name is read in the list and in a conversation`() = runTest {
+        nameless = true
+        val mail = HttpProjectMailRepository(api())
+
+        assertEquals(listOf(MailAdder("u1", "")), mail.threads("p1", null).value().threads.first().addedBy)
+        assertEquals(listOf(MailAdder("u1", "")), mail.thread("th1").value().addedBy)
+    }
 
     @Test fun `the list is asked of the project in its space and every field is read`() = runTest {
         val mail = HttpProjectMailRepository(api())

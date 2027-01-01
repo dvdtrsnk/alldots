@@ -2,8 +2,8 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// The item's own page: its Markdown drawn without syntax, and an editor for it. A page saves against the version it
-/// was read at, so a page changed elsewhere meanwhile is refused instead of overwritten.
+/// The item's own page: its Markdown drawn without syntax, and an editor for it. A draft is saved against the page the
+/// editor was opened with, so what was written elsewhere meanwhile is merged with it or refuses it, not overwritten.
 struct PagePanel: View {
 
     // MARK: - Dependencies
@@ -15,12 +15,39 @@ struct PagePanel: View {
     // MARK: - State
     @Environment(\.spaceControls)
     private var controls
+    @Environment(\.markedPage)
+    private var markedPage
 
     // MARK: - Body
     var body: some View {
+        if let markedPage {
+            markedPage.editor()
+        } else {
+            preview
+        }
+    }
+}
+
+// MARK: - Marked page
+/// The editor of a page that shows what a reply changed in it; the preview draws no marks.
+struct MarkedPage {
+
+    let editor: @MainActor () -> AnyView
+}
+
+// MARK: - Environment
+extension EnvironmentValues {
+
+    @Entry var markedPage: MarkedPage?
+}
+
+// MARK: - Subviews
+private extension PagePanel {
+
+    var preview: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
             content
-            if (page.status == .ready || page.status == .saving) && controls.canEdit {
+            if page.status == .ready && controls.canEdit {
                 Button { isEditing = true } label: {
                     Label { Text("page.edit", bundle: .module) } icon: { Image(systemName: "square.and.pencil") }
                 }
@@ -29,13 +56,9 @@ struct PagePanel: View {
             }
         }
         .sheet(isPresented: $isEditing) {
-            PageEditorSheet(markdown: page.markdown) { send(.page(.save($0))) }
+            PageEditorSheet(page: page) { send(.page($0)) }
         }
     }
-}
-
-// MARK: - Subviews
-private extension PagePanel {
 
     @ViewBuilder var content: some View {
         switch page.status {

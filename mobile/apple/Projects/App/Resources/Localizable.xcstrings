@@ -1998,13 +1998,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Backend náhledu tohoto vlákna neodpovídá, proto aplikace přešla na normální prostředí. Data na obrazovce nejsou data náhledu."
+            "value" : "Backend náhledu tohoto vlákna neodpovídá, proto aplikace přešla na vývojové prostředí. Data na obrazovce nejsou data náhledu."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The preview backend of this thread does not answer, so the app went back to the normal deployment. What is on screen is not the preview's data."
+            "value" : "The preview backend of this thread does not answer, so the app went back to the development deployment. What is on screen is not the preview's data."
           }
         }
       }

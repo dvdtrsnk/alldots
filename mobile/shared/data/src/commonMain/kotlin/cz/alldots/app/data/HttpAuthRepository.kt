@@ -18,6 +18,7 @@ import cz.alldots.app.domain.PasswordResetRefusal
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Session
 import cz.alldots.app.domain.SessionStatus
+import cz.alldots.app.domain.WrittenFor
 import io.ktor.http.HttpMethod
 import io.ktor.http.parseUrl
 import kotlinx.coroutines.NonCancellable
@@ -243,7 +244,8 @@ class HttpAuthRepository(
         val stored = storage.load()
         forget()
         if (stored == null) return
-        withContext(NonCancellable) {
+        // The work that asked may belong to another account: these requests belong to the session that ends.
+        withContext(NonCancellable + WrittenFor(accountKey(stored))) {
             val ending = InMemorySessionStorage().apply { save(stored) }
             endingSession(AuthenticatedApi(client, ending, onSessionRejected = {}))
             client.send(stored.serverUrl, HttpMethod.Post, LOGOUT_PATH, stored.token)

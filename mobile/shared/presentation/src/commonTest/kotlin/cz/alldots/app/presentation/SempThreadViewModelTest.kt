@@ -587,16 +587,10 @@ class SempThreadViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `an opened item names the space of its change else the one the window knows`() = runTest(dispatcher) {
-        listOf(
-            Triple(Tenant.Space("s1"), Tenant.Space("s2"), "s1"),
-            Triple(null, Tenant.Space("s2"), "s2"),
-            Triple(null, null, null),
-        ).forEach { (named, known, expected) ->
-            val tenants = ItemTenants()
-            known?.let { tenants.learn(listOf("i1"), it) }
+    @Test fun `an opened item names the space of its change`() = runTest(dispatcher) {
+        listOf(Tenant.Space("s1") to "s1", null to null).forEach { (named, expected) ->
             val reply = sempReply("a1", "u1", T2, runId = "r1", changes = listOf(sempChange(tenant = named)))
-            val vm = sempFactory(chatWith(reply), tenants = tenants)
+            val vm = sempFactory(chatWith(reply))
                 .threadViewModel(SempThreadStart.EXISTING, "t1", null, null, null)
             val effects = effectsOf(vm)
             runCurrent()
@@ -607,6 +601,27 @@ class SempThreadViewModelTest : MainDispatcherTest() {
             assertEquals(listOf<SempThreadEffect>(SempThreadEffect.OpenItem("i1", "tasks", expected)), effects)
             vm.close()
         }
+    }
+
+    @Test fun `an item a text links to opens in the space the window knows it in`() = runTest(dispatcher) {
+        val tenants = ItemTenants().apply { learn(listOf("i9"), Tenant.Space("s2")) }
+        val vm = sempFactory(chatWith(sempUser("u1", "Hi", T1)), tenants = tenants)
+            .threadViewModel(SempThreadStart.EXISTING, "t1", null, null, null)
+        val effects = effectsOf(vm)
+        runCurrent()
+
+        vm.onAction(SempThreadAction.Open.Change("i9", null))
+        vm.onAction(SempThreadAction.Open.Change("unknown", null))
+        runCurrent()
+
+        assertEquals(
+            listOf<SempThreadEffect>(
+                SempThreadEffect.OpenItem("i9", null, "s2"),
+                SempThreadEffect.OpenItem("unknown", null, null),
+            ),
+            effects,
+        )
+        vm.close()
     }
 
     @Test fun `what the person opens is reported as an effect for the app to carry out`() = runTest(dispatcher) {

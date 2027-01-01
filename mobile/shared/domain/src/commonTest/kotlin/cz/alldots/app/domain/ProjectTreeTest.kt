@@ -262,4 +262,12 @@ class ProjectTreeTenantTest {
         val personal = ProjectTree.of(listOf(ProjectNode("p", "P", null, color = "#222222")))
         assertNull(personal.refOf("p")?.eventColor)
     }
+
+    @Test fun `a tenant never read is one that did not answer unless told otherwise`() {
+        val space = Tenant.Space("s1")
+
+        assertEquals(setOf<Tenant>(space), ProjectTree.of(emptyList(), setOf(space)).unanswered)
+        assertEquals(setOf<Tenant>(space), ProjectTree.of(emptyList(), emptySet(), setOf(space)).unanswered)
+        assertEquals(emptySet(), ProjectTree.of(emptyList(), emptySet(), setOf(space)).unread)
+    }
 }

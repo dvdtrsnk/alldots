@@ -48,26 +48,19 @@ final class SpaceControlsTests: XCTestCase {
         XCTAssertTrue(SpaceControls(inSpace: true, readOnly: false, bindingReadOnly: false).canEdit)
     }
 
-    func testTheControlsFollowTheFlagsOfTheListAndOfThePodrobnosti() {
+    func testTheControlsFollowTheFlagsOfThePodrobnosti() {
         var locked = ItemDetailsState(inSpace: true, readOnly: false)
         locked.bindingReadOnly = true
         XCTAssertEqual(SpaceControls(locked), SpaceControls(inSpace: true, readOnly: false, bindingReadOnly: true))
-        XCTAssertEqual(SpaceControls(TasksState()), SpaceControls())
         XCTAssertEqual(SpaceControls(ItemDetailsState()), SpaceControls())
-        XCTAssertEqual(
-            SpaceControls(TasksState(inSpace: true, readOnly: true)),
-            SpaceControls(inSpace: true, readOnly: true)
-        )
         XCTAssertEqual(
             SpaceControls(ItemDetailsState(inSpace: true, readOnly: false)),
             SpaceControls(inSpace: true, readOnly: false)
         )
     }
 
-    /// The merged list holds rows of three projects; each offers what its own project lets the person do, and the list
-    /// itself stays editable and has no notice.
+    /// The merged list holds rows of three projects; each offers what its own project lets the person do.
     func testEachRowOfAMergedListHasTheControlsOfItsOwnProject() {
-        let list = TasksState(phase: .content)
         let cases: [(name: String, row: TaskRow, controls: SpaceControls)] = [
             ("personal", TaskRow(id: "a", title: "A"), SpaceControls()),
             ("editor", TaskRow(id: "b", title: "B", spaceId: "s1"), SpaceControls(inSpace: true)),
@@ -77,11 +70,10 @@ final class SpaceControlsTests: XCTestCase {
             )
         ]
         for item in cases {
-            XCTAssertEqual(SpaceControls(item.row, in: list), item.controls, item.name)
+            XCTAssertEqual(SpaceControls(item.row), item.controls, item.name)
         }
-        XCTAssertTrue(SpaceControls(cases[1].row, in: list).canEdit)
-        XCTAssertFalse(SpaceControls(cases[2].row, in: list).canEdit)
-        XCTAssertTrue(SpaceControls(cases[2].row, in: list).tapOpensDetails)
-        XCTAssertFalse(SpaceControls(list).readOnly)
+        XCTAssertTrue(SpaceControls(cases[1].row).canEdit)
+        XCTAssertFalse(SpaceControls(cases[2].row).canEdit)
+        XCTAssertTrue(SpaceControls(cases[2].row).tapOpensDetails)
     }
 }

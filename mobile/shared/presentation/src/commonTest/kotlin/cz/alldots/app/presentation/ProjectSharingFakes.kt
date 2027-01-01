@@ -75,22 +75,19 @@ internal class FakeSharing(var current: ProjectSharing = sharingOf(ProjectSharin
         projectId: String,
         afterChanges: Boolean,
     ): RepositoryResult<ProjectSharingOutcome<ProjectSharing>> {
+        heldBack()?.let { return it }
         readAfterChanges += afterChanges
         reads += 1
-        readStep?.let { return it() }
-        val failed = readFailure
-        val refused = readRefusal
-        return when {
-            failed != null -> RepositoryResult.Failure(failed)
-            refused != null -> RepositoryResult.Content(ProjectSharingOutcome.Refused(refused))
-            else -> answered(current)
-        }
+        return readStep?.invoke()
+            ?: readFailure?.let { RepositoryResult.Failure(it) }
+            ?: readRefusal?.let { RepositoryResult.Content(ProjectSharingOutcome.Refused(it)) }
+            ?: answered(current)
     }
 
     override suspend fun preview(projectId: String): RepositoryResult<ProjectSharingOutcome<ProjectSharingPreview>> {
+        heldBack()?.let { return it }
         sent += "preview $projectId"
-        previewStep?.let { return it() }
-        return RepositoryResult.Content(ProjectSharingOutcome.Done(preview))
+        return previewStep?.invoke() ?: RepositoryResult.Content(ProjectSharingOutcome.Done(preview))
     }
 
     override suspend fun start(
@@ -98,21 +95,22 @@ internal class FakeSharing(var current: ProjectSharing = sharingOf(ProjectSharin
         invitations: List<ProjectInvitee>,
         calendarWriteThrough: Boolean,
     ): RepositoryResult<ProjectSharingOutcome<ProjectSharing>> {
+        heldBack()?.let { return it }
         val people = invitations.joinToString { "${it.email} ${it.role.name}" }
         sent += "start $projectId [$people] $calendarWriteThrough"
-        startStep?.let { return it() }
-        current = sharingOf(ProjectSharingStatus.PREPARING)
-        return answered(current)
+        return startStep?.invoke() ?: answered(sharingOf(ProjectSharingStatus.PREPARING).also { current = it })
     }
 
     override suspend fun end(
         projectId: String,
         trash: Boolean,
     ): RepositoryResult<ProjectSharingOutcome<ProjectSharing>> {
+        heldBack()?.let { return it }
         sent += "end $projectId $trash"
-        endStep?.let { return it() }
-        current = sharingOf(ProjectSharingStatus.ENDING, rootProjectId = current.rootProjectId)
-        return answered(current)
+        return endStep?.invoke() ?: run {
+            current = sharingOf(ProjectSharingStatus.ENDING, rootProjectId = current.rootProjectId)
+            answered(current)
+        }
     }
 
     private fun <T> answered(value: T): RepositoryResult<ProjectSharingOutcome<T>> =

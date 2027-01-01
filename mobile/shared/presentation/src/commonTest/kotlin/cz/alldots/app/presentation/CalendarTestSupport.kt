@@ -160,6 +160,7 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
     var writeGate: CompletableDeferred<Unit>? = null
 
     override suspend fun window(from: CalendarDay, to: CalendarDay): RepositoryResult<CalendarWindow> {
+        heldBack()?.let { return it }
         calls += "window"
         ranges += from to to
         return onWindow(from, to)
@@ -173,6 +174,7 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
         schedule: CalendarSchedule,
         over: CalendarSchedule?,
     ): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "reschedule ${entry.id}"
         lastSchedule = schedule
         lastRescheduled = entry
@@ -181,6 +183,7 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
     }
 
     override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean, over: String?): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "done ${entry.id} $done"
         taskWrites += "done $done" to entry
         statusWrites += "done ${entry.id} $done" to over
@@ -188,6 +191,7 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
     }
 
     override suspend fun skipTask(entry: CalendarEntry, over: String?): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "skip ${entry.id}"
         taskWrites += "skip" to entry
         statusWrites += "skip ${entry.id}" to over
@@ -199,6 +203,7 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
         event: CalendarEntry,
         over: String?,
     ): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "skip ${task.id} in ${event.id}"
         taskWrites += "skip" to task
         statusWrites += "skip ${task.id} in ${event.id}" to over
@@ -206,12 +211,14 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
     }
 
     override suspend fun pullTaskOutOfEvents(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "pull ${task.id} to ${schedule.date}"
         taskWrites += "pull" to task
         return write()
     }
 
     override suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "host ${task.id} ${event.id}"
         taskWrites += "host" to task
         return write()
@@ -222,6 +229,7 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
         event: CalendarEntry,
         over: String?,
     ): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "complete ${task.id} in ${event.id}"
         taskWrites += "complete" to task
         statusWrites += "complete ${task.id} in ${event.id}" to over
@@ -229,6 +237,7 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
     }
 
     override suspend fun duplicate(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<String> {
+        heldBack()?.let { return it }
         calls += "duplicate ${entry.id}"
         lastSchedule = schedule
         return when (val result = write()) {
@@ -238,11 +247,13 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
     }
 
     override suspend fun delete(entry: CalendarEntry): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "delete ${entry.id}"
         return write()
     }
 
     override suspend fun deleteFollowing(entry: CalendarEntry): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "delete following ${entry.id}"
         return write()
     }
@@ -252,6 +263,7 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
         schedule: CalendarSchedule,
         over: CalendarSchedule?,
     ): RepositoryResult<String> {
+        heldBack()?.let { return it }
         calls += "reschedule following ${entry.id}"
         lastSchedule = schedule
         lastRescheduled = entry
@@ -263,6 +275,7 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
     }
 
     override suspend fun create(draft: NewCalendarItem): RepositoryResult<String> {
+        heldBack()?.let { return it }
         lastDraft = draft
         calls += "create ${draft.kind} ${draft.title} ${draft.schedule.date} ${draft.schedule.timeFrom} " +
             "${draft.schedule.timeTo} ${draft.place} ${draft.calendarId}"
@@ -304,6 +317,7 @@ class FakeCatalogRepository(val changes: CalendarChanges = CalendarChanges()) : 
     var afterChange: (suspend () -> Unit)? = null
 
     override suspend fun calendars(): RepositoryResult<List<CalendarInfo>> {
+        heldBack()?.let { return it }
         calls += "list"
         val answer = listResult ?: RepositoryResult.Content(calendars)
         readGate?.await()
@@ -311,12 +325,14 @@ class FakeCatalogRepository(val changes: CalendarChanges = CalendarChanges()) : 
     }
 
     override suspend fun edit(calendar: CalendarInfo, change: CalendarEdit): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "edit ${calendar.id} ${change.name} ${change.color} ${change.notify} ${change.hidden}" +
             if (change.useRemoteColor) " remoteColor" else ""
         return write()
     }
 
     override suspend fun create(name: String, color: String): RepositoryResult<String> {
+        heldBack()?.let { return it }
         calls += "create $name $color"
         return when (val result = write()) {
             is RepositoryResult.Content -> {
@@ -328,6 +344,7 @@ class FakeCatalogRepository(val changes: CalendarChanges = CalendarChanges()) : 
     }
 
     override suspend fun cancellationImpact(calendarId: String): RepositoryResult<CalendarCancellationImpact> {
+        heldBack()?.let { return it }
         calls += "impact $calendarId"
         impactGate?.await()
         return impact
@@ -336,6 +353,7 @@ class FakeCatalogRepository(val changes: CalendarChanges = CalendarChanges()) : 
     override suspend fun lastingId(id: String): String = lasting[id] ?: id
 
     override suspend fun delete(calendarId: String): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "delete $calendarId"
         return write()
     }
@@ -361,11 +379,13 @@ class FakeInvitationRepository(val changes: CalendarChanges = CalendarChanges())
     var respondGate: CompletableDeferred<Unit>? = null
 
     override suspend fun invitations(): RepositoryResult<List<CalendarInvitation>> {
+        heldBack()?.let { return it }
         calls += "list"
         return listResult ?: RepositoryResult.Content(items)
     }
 
     override suspend fun respond(invitationId: String, answer: InvitationAnswer): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "respond $invitationId $answer"
         respondGate?.await()
         val answered = respondResult

@@ -64,7 +64,6 @@ struct TasksScreen: View {
         content
             .navigationTitle(Text("tasks.title", bundle: .module))
             .navigationSubtitle(subtitle)
-            .environment(\.spaceControls, controls)
             .trailingBarItems(barItems)
             .background { moveQuestion }
             .sheet(item: $memberPick) { pick in memberPicker(pick) }
@@ -110,7 +109,6 @@ extension TasksScreen {
                 endingAboveKeyboard(proxy, rows)
             )
             .scrollDismissesKeyboard(.interactively)
-            .readOnlyNotice(controls)
             .animation(.default, value: viewModel.state.groups)
             .animation(.default, value: session?.target)
             .refreshesInBackground {
@@ -156,7 +154,7 @@ extension TasksScreen {
                 Section { ForEach(pinnedRows, id: \.row.id) { rowView($0.row, in: $0.kind) } }
             }
             if showsNothingMatches { nothingMatches }
-            if !searching && !isSearching && controls.canEdit { addRows }
+            if !searching && !isSearching { addRows }
             spaceSections
         }
         .listStyle(.plain)
@@ -166,7 +164,7 @@ extension TasksScreen {
     var tabRow: some View {
         Section {
             Picker(selection: tab) {
-                ForEach(TasksTab.offered(inSpace: viewModel.state.inSpace), id: \.self) { tab in
+                ForEach(TasksTab.allCases, id: \.self) { tab in
                     Text(tab.title).tag(tab).accessibilityIdentifier(TasksIdentifiers.tabPrefix + tab.identifier)
                 }
             } label: {
@@ -181,7 +179,7 @@ extension TasksScreen {
     /// A row with the controls of its own project, which the merged list gives each one.
     func rowView(_ row: TaskRow, in kind: TaskSectionKind) -> some View {
         rowContent(row, in: kind)
-            .environment(\.spaceControls, SpaceControls(row, in: viewModel.state))
+            .environment(\.spaceControls, SpaceControls(row))
     }
 
     @ViewBuilder
@@ -350,8 +348,6 @@ extension TasksScreen {
             set: { session?.draft = $0 }
         )
     }
-
-    var controls: SpaceControls { SpaceControls(viewModel.state) }
 
     var searching: Bool { !viewModel.state.search.isEmpty }
 

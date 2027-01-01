@@ -16,7 +16,7 @@ extension MacWindowModel {
 
     /// The place of `page`; nil once it is closed or was replaced in the history.
     private func place(of page: MacPageEntry) -> Place? {
-        for tab in tabs {
+        for tab in allTabs {
             if tab.pages.contains(page) { return .tab(tab) }
             if let host = tab.pages.entries.first(where: { $0.peek?.contains(page) == true }) {
                 return .peek(tab, host: host)
@@ -35,6 +35,22 @@ extension MacWindowModel {
         case nil: MacPageEntry?.none
         }
         return shown === page ? place : nil
+    }
+
+    /// A page of this window on `destination`.
+    func entry(_ destination: MacDestination, _ placement: MacPagePlacement) -> MacPageEntry {
+        MacPageEntry(destination, placement: placement, hint: shell?.hint(for: destination))
+    }
+
+    /// `showPage(_:)` asked by `page`.
+    func showPage(_ destination: MacDestination, from page: MacPageEntry) {
+        switch placeShowing(page) {
+        case .tab(let tab), .peek(let tab, _):
+            select(tab.id)
+            showPage(destination)
+        case .panel: showPage(destination)
+        case nil: break
+        }
     }
 
     /// The shell of `page` in this window; a page that came from another window gets one of its own here.
@@ -165,9 +181,15 @@ extension MacWindowModel {
     /// Opens `destination` from a page in the peek of `host`, a page of the tab `tabId`, over that page.
     private func openInPeek(_ destination: MacDestination, of host: MacPageEntry, in tabId: UUID) {
         if case .settings(let page) = destination { return openSettings(page) }
-        guard let peek = host.peek, peek.current.destination != destination else { return }
-        let entry = entry(destination, .peek)
-        change(tabId) { _ in host.peek?.push(entry) }
+        dropPendingLink(in: tabId)
+        let asked = host.peek?.current.id
+        let push: @MainActor (MacDestination) -> Void = { [weak self, weak host] destination in
+            guard let self, let host, let peek = host.peek, peek.current.id == asked,
+                  peek.current.destination != destination else { return }
+            let entry = entry(destination, .peek)
+            change(tabId) { _ in host.peek?.push(entry) }
+        }
+        if !resolvesLink(destination, in: tabId, replaces: true, open: push) { push(destination) }
     }
 
     public func canStepPeek(_ steps: Int) -> Bool { shownPeek?.current.context.steps.contains(steps) == true }
@@ -196,6 +218,7 @@ extension MacWindowModel {
 
     /// What Escape does when nothing on the page used it: it closes what is on top. False when nothing is.
     public func escape() -> Bool {
+        if finding != nil { endFind(); return true }
         if sharing != nil { sharing = nil; return true }
         if isSearching { endSearch(); return true }
         if creating != nil { endCreate(); return true }

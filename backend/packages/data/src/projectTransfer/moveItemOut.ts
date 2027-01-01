@@ -25,12 +25,19 @@ import { moveBetweenOwnTenants, type TransferHalf } from "./moveBetweenOwnTenant
 import { movedParkedRows } from "./parkedRowsStore.js";
 import { insertPersonalSpaceLinks, type PersonalSpaceLinkInput } from "./personalSpaceLinksStore.js";
 import { prepareContentBack } from "./returnContent.js";
+import { keepTrashInSpace } from "./parts/inlineDatabases.js";
 import { skipMovedDays, skipStayingDays } from "./parts/series.js";
 import { propagateFromRemainingSources, readFollowersOfMoved } from "./parts/valueLinks.js";
 import { askForKeptBodies, endMemberMailLinks, listMailItemsOfProjects } from "./returnMail.js";
 import { bringContent } from "./returnMove.js";
 import { readWaitingOriginals, type WaitingOriginal } from "./returnPages.js";
-import { takeSpaceContent, type LeavingSet, type SpaceContent, type TakeOverrides } from "./returnTake.js";
+import {
+  takeSpaceContent,
+  type LeavingSet,
+  type SpaceContent,
+  type TakeDocuments,
+  type TakeOverrides,
+} from "./returnTake.js";
 import {
   handBackLeftHealthRecords,
   takeHealthRecordsOfProjects,
@@ -57,12 +64,13 @@ interface LeavingItemSet {
 
 /**
  * What leaves the space in scope with the item: its set, and the kept mail of the projects among it; `null` when the item
- * is not there to move.
+ * is not there to move. With `trashStays` the rows in the trash of its databases are not of it.
  */
 export async function readLeavingSet(
   client: PoolClient,
   itemId: string,
   spaceTenantId: string,
+  { trashStays = false }: { trashStays?: boolean } = {},
 ): Promise<LeavingItemSet | null> {
   // Nothing of the space is copied on the way out.
   const facts: SpaceFacts = { copyProjectId: itemId, knownCopyIds: new Set(), presentCopyIds: new Set() };
@@ -76,11 +84,11 @@ export async function readLeavingSet(
   const projectIds = projects.rows.map((row) => row.id);
   const threads = set.schema.properties.get(`${THREADS_MODULE_ID}.project`)?.definition;
   const mail = threads ? await listMailItemsOfProjects(client, threads.id, projectIds) : { taken: [], copied: [] };
-  // A database leaves whole, with the rows in its trash.
+  // To the person a database leaves whole, with the rows in its trash.
   const trashed = await client.query<{ id: string }>(
     `SELECT id FROM items
       WHERE tenant_id = app_tenant_default() AND database_id = ANY($1::uuid[]) AND deleted_at IS NOT NULL`,
-    [set.databaseIds],
+    [trashStays ? [] : set.databaseIds],
   );
   // A series leaves with the days cancelled in it, or they would come back.
   const cancelled = await client.query<{ id: string }>(
@@ -197,19 +205,22 @@ export interface Taken {
   releasedKeys: readonly string[];
   /** The members of the item that go into the target project. */
   attached: ItemSet["members"];
+  /** `ProjectSet.withheldEdgeIds` of what leaves. */
+  withheldEdgeIds: ReadonlySet<string>;
 }
 
 /** Takes what leaves the space of the transfer with the item, in the scope of that space. */
 export async function takeItem(
   half: TransferHalf,
   waiting: ReadonlyMap<string, WaitingOriginal>,
-  overrides?: TakeOverrides,
+  { trashStays, ...taking }: { trashStays?: boolean; overrides?: TakeOverrides; takeDocuments?: TakeDocuments } = {},
 ): Promise<Taken> {
   const { client, transfer } = half;
   await lockTrashPurge(client);
-  const leaving = await readLeavingSet(client, transfer.projectItemId, transfer.spaceTenantId);
+  const leaving = await readLeavingSet(client, transfer.projectItemId, transfer.spaceTenantId, { trashStays });
   if (!leaving) throw new TransferFailedError("project_unavailable");
   const { item, set, projectIds } = leaving;
+  if (trashStays) await keepTrashInSpace(client, set.databaseIds, set.itemIds);
   const relations = await readRelations(client);
   // The item is put into another project, so no pointer is left of the old one.
   // A day whose series stays is not to be shown again by it.
@@ -222,12 +233,12 @@ export async function takeItem(
     projectIds,
   });
   const followers = await readFollowersOfMoved(client, set.itemIds);
-  const content = await takeSpaceContent(half, waiting, set, overrides);
+  const content = await takeSpaceContent(half, waiting, set, taking);
   await settleFollowers(client, followers);
   const releasedKeys = await releaseBlobs(client, content);
   await publishSyncReset(client);
   await enqueueRemindersResync(client, transfer.spaceTenantId);
-  return { content, relations, health, releasedKeys, attached };
+  return { content, relations, health, releasedKeys, attached, withheldEdgeIds: item.set.withheldEdgeIds };
 }
 
 /** Deletes the space's rows of the files that left and that nothing staying there names, and answers their keys. */

@@ -54,6 +54,48 @@ final class MacPagesViewTests: XCTestCase {
         XCTAssertEqual(made[second.id]?.frame.width, 300)
     }
 
+    // MARK: - Places
+    func testAPageMovedToAnotherPlaceIsTheSameViewThere() throws {
+        let views = MacPageViews()
+        let left = place(views)
+        let right = place(views)
+        left.show(first, keep: [first.id, second.id], make: make)
+        let field = try XCTUnwrap(made[first.id])
+        field.stringValue = "draft"
+        right.show(first, keep: [first.id, second.id], make: make)
+        left.show(second, keep: [first.id, second.id], make: make)
+        XCTAssertIdentical(field.superview, right)
+        XCTAssertFalse(field.isHidden)
+        XCTAssertEqual(made.count, 2)
+        XCTAssertEqual(field.stringValue, "draft")
+        // Back again, after which the place it leaves is told its old page once more.
+        left.show(first, keep: [first.id, second.id], make: make)
+        right.show(first, keep: [first.id, second.id], make: make)
+        XCTAssertIdentical(field.superview, left)
+        XCTAssertFalse(field.isHidden)
+    }
+
+    func testAPaneThatTakesTheKeyboardBackGivesItOnlyToThePageInFront() throws {
+        show(first)
+        let field = try XCTUnwrap(made[first.id])
+        window.makeFirstResponder(field)
+        pages.holdsKeyboard = false
+        XCTAssertNil(editedField)
+        pages.holdsKeyboard = true
+        XCTAssertIdentical(editedField, field)
+        pages.holdsKeyboard = false
+        show(second)
+        pages.holdsKeyboard = true
+        XCTAssertNil(editedField)
+    }
+
+    private func place(_ views: MacPageViews) -> MacPagesView {
+        let place = MacPagesView(views: views)
+        place.frame = NSRect(x: 0, y: 0, width: 300, height: 400)
+        pages.addSubview(place)
+        return place
+    }
+
     // MARK: - Bars
     func testThePageIsToldOfTheStripAloneInAWindowAndInFullScreen() {
         // A window has a title bar over its content, one in full screen has none.

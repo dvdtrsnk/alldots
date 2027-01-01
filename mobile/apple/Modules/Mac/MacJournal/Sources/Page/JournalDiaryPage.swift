@@ -133,7 +133,8 @@ private extension JournalDiaryPage {
                 onSelect: pick,
                 onMove: { diary.send(.showAxisAround(day: $0)) },
                 onPageScroll: pager.scroll,
-                menu: menu
+                menu: menu,
+                onVimMove: vimMove
             )
         }
     }
@@ -198,6 +199,21 @@ private extension JournalDiaryPage {
         case .character("t"): goToday()
         case .return, .escape, .space, .tab, .delete, .home, .end, .pageUp, .pageDown, .character: return false
         }
+        return true
+    }
+
+    func vimMove(_ direction: MacVimDirection) -> Bool {
+        let period: JournalSelection?
+        switch direction {
+        case .left, .right:
+            diary.sendNow(.turn(steps: direction == .left ? -1 : 1))
+            return true
+        case .up: period = longer
+        case .down: period = shorter
+        }
+        guard let period else { return false }
+        // A count or a repeating key moves again before the page is drawn, from the period this move chose.
+        diary.sendNow(.select(kind: period.kind, start: period.start))
         return true
     }
 

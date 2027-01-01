@@ -3,6 +3,7 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { requireAffectedRows, requireSingleRow } from "../../db/pool.js";
+import { FILES_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 
 export interface SharedRecord {
   /** The copy. */
@@ -180,6 +181,33 @@ export async function deletePart(client: PoolClient, itemId: string, recordItemI
     ),
     "shared_health_record_items delete",
   );
+}
+
+const fileCopyRow = z.object({ original_id: z.uuid(), copy_id: z.uuid() });
+
+/**
+ * The file copies the records `recordItemIds` of one person brought into the space in scope, each once, with the
+ * original each was made from. Subpages stand in the same table and are left out.
+ */
+export async function listRecordFileCopies(
+  client: PoolClient,
+  userId: string,
+  recordItemIds: readonly string[],
+): Promise<{ originalId: string; copyId: string }[]> {
+  const { rows } = await client.query(
+    `SELECT DISTINCT part.source_item_id AS original_id, part.item_id AS copy_id
+       FROM shared_health_record_items part
+       JOIN shared_health_records r ON r.tenant_id = part.tenant_id AND r.item_id = part.record_item_id
+       JOIN items i ON i.tenant_id = part.tenant_id AND i.id = part.item_id AND i.deleted_at IS NULL
+       JOIN databases d ON d.tenant_id = i.tenant_id AND d.id = i.database_id AND d.system AND d.owner_module_id = $3
+      WHERE part.tenant_id = app_tenant_default() AND r.user_id = $1 AND r.item_id = ANY($2::uuid[])
+      ORDER BY original_id, copy_id`,
+    [userId, recordItemIds, FILES_MODULE_ID],
+  );
+  return rows.map((raw) => {
+    const row = fileCopyRow.parse(raw);
+    return { originalId: row.original_id, copyId: row.copy_id };
+  });
 }
 
 /** The row by which a person shows one of their records in a space. */

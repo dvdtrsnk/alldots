@@ -147,9 +147,12 @@ private extension RecorderPanel {
             }
             .font(.subheadline)
             HStack {
-                Button { recorder.send(.discard) } label: { Text("recorder.discard", bundle: .module) }
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier(RecordingsIdentifiers.discard)
+                // Beside another recording that runs, "Discard" would read as throwing that one away.
+                Button { recorder.send(.discard) } label: {
+                    Text(state.problem == .anotherRecording ? "common.ok" : "recorder.discard", bundle: .module)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier(RecordingsIdentifiers.discard)
                 if state.canRetry {
                     Button { recorder.send(.retry) } label: { Text("recorder.retry", bundle: .module) }
                         .buttonStyle(.borderedProminent)
@@ -168,6 +171,7 @@ private extension RecorderPanel {
         switch state.problem {
         case .permissionDenied: String(localized: "recorder.problem.permissionDenied", bundle: .module)
         case .startFailed: String(localized: "recorder.problem.startFailed", bundle: .module)
+        case .anotherRecording: String(localized: "recorder.problem.anotherRecording", bundle: .module)
         case .captureFailed: String(localized: "recorder.problem.captureFailed", bundle: .module)
         case .importFailed: String(localized: "recorder.problem.importFailed", bundle: .module)
         case .uploadFailed: FailureKind.message(for: state.failure)

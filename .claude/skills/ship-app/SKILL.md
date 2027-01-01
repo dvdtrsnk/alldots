@@ -12,14 +12,14 @@ the production build reaches TestFlight, and `ship-app mac` does the same for th
 
 The iPhone app and the Mac app are each built in two variants from the same sources. The variant is chosen when the project is generated
 (`TUIST_ALLDOTS_VARIANT=dev tuist generate` in `mobile/apple/`; anything else is production). The decision is
-`docs/adr/2026-12-28-mobile-the-iphone-and-mac-apps-have-a-production-and-a-dev-variant.md`:
+`docs/adr/2026-12-30-mobile-the-dev-variant-wears-the-production-icon-with-a-dev-badge.md`:
 
 | | prod | dev |
 |---|---|---|
 | bundle id | `app.alldots` | `app.alldots.dev` |
-| name, icon | Alldots, `AppIcon.icon` (Icon Composer) | Alldots Dev, `AppIconDev` (light mark; a set of `Assets.xcassets`, on the Mac an `.icon`) |
+| name, icon | Alldots, `AppIcon.icon` (Icon Composer) | Alldots Dev, `AppIconDev.icon` (the production icon under a DEV badge) |
 | backend a fresh install signs in to | `api.alldots.app` | `api-dev.alldots.app` |
-| debug menu | hidden until the version label at the bottom of the profile sheet is tapped 7 times (on the Mac: the version in Settings, About), then kept shown (a preview build shows it too) | always shown |
+| debug menu | hidden until the version label at the bottom of the profile sheet is tapped 7 times (on the Mac: the version in Settings, About), then kept shown | always shown |
 | distribution | TestFlight (App Store Connect) | iPhone: RoamRun OTA, Ad Hoc profile; Mac: a signed zip |
 
 Both live side by side on one phone and on one Mac, each with its own data and sign-in. The backend can still be switched in either build with the sign-in form's debug
@@ -27,8 +27,11 @@ code (`0000` as the e-mail, then five sign-ins in a row; `DebugMenuGesture` coun
 `AlldotsDefaultServerEnvironment` of its Info.plist (`BuildVariant`, `DebugMenuAccess`,
 `DefaultsServerEnvironmentStorage`); the manifests are
 `mobile/apple/Tuist/ProjectDescriptionHelpers/ProjectConfiguration.swift` (`AppVariant`) and
-`mobile/apple/Projects/App/Project.swift` and `mobile/apple/Projects/MacApp/Project.swift`, and the icons are in their
-`Resources/` (the production icon of both is in `mobile/apple/Projects/App/Resources/`).
+`mobile/apple/Projects/App/Project.swift` and `mobile/apple/Projects/MacApp/Project.swift`, and both apps' icons,
+`AppIcon.icon` and `AppIconDev.icon`, are in `mobile/apple/Projects/App/Resources/`.
+
+RoamRun carries only the dev variant: never publish a production build with `roamrun ota`
+(`docs/adr/2026-12-30-mobile-roamrun-carries-only-the-dev-variant.md`).
 
 ## Run it
 
@@ -37,6 +40,9 @@ the Mac, so that no build is uploaded that nobody asked for.
 
 Commit first: the script builds `--ref` (default `HEAD`) in a temporary detached worktree, so uncommitted changes
 are not in the build and nothing in your worktree changes.
+
+An upload to TestFlight is a production release: run it only on the owner's explicit instruction. Trials belong in the
+`dev` build or a preview.
 
 ```
 .claude/skills/ship-app/scripts/ship-app.sh prod   # archive, verify, upload to TestFlight
@@ -80,8 +86,8 @@ A mismatch stops the run. The iOS archive's `aps-environment` is development; th
   rejects; the script puts `/usr/bin` first for the export, so keep that.
 - Validation errors about the icon: the production icon is the Icon Composer file
   `mobile/apple/Projects/App/Resources/AppIcon.icon`;
-  the dev icon is `AppIconDev` in `mobile/apple/Projects/App/Resources/Assets.xcassets` (1024 px, opaque, no alpha), on the Mac
-  `mobile/apple/Projects/MacApp/Resources/AppIconDev.icon` with the same picture.
+  the dev icon is `AppIconDev.icon` beside it: a copy of the production icon with the layer `Assets/dev-badge.svg` on
+  top, so a change of the production icon is made in both.
 - `publish to RoamRun` with "OTA page answers ...": the script does not restart RoamRun, because that app is shared
   with the other threads' previews. Tell the user the OTA page is down and ask before you restart it.
 - An anchor not found in `version and signing`: the project files changed shape; update the regex in the script,

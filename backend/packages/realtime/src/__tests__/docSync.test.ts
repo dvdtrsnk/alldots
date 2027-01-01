@@ -8,7 +8,6 @@ import type { Pool, PoolClient } from "pg";
 import {
   createChokePoint,
   createDocStore,
-  createSpace,
   loadYDoc,
   withTransaction,
   type ChokePoint,
@@ -25,6 +24,7 @@ import {
 import { runInTenant, type SpaceMember } from "@alldots/shared";
 import { createDocSyncRegistry, type DocSyncRegistry } from "../docSync.js";
 import { appendClientUpdateId, decodeDocId, parseBinaryFrame } from "../protocolV1.js";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 let pool: Pool;
 
@@ -892,7 +892,7 @@ describe("createDocSyncRegistry in a space", () => {
     runtimePool = await createRuntimeRolePool(pool, "alldots_data");
     registry = createDocSyncRegistry(runtimePool);
     const owner = await createTenantZeroUser(pool);
-    spaceId = await createSpace(runtimePool, { ownerUserId: owner.id, name: "Docs space" });
+    spaceId = await createSeededSpace(runtimePool, { ownerUserId: owner.id, name: "Docs space" });
     member = { userId: owner.id, role: "owner" };
     docId = await runInTenant(spaceId, async () => {
       const db = await createChokePoint(runtimePool).createDatabase({ name: "Pages" });

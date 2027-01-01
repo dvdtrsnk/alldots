@@ -27,7 +27,9 @@ private const val PROJECT_ID = "p1"
 private const val LINK = "/api/mail/threads/t1/space-project"
 private const val TASK = "/api/mail/threads/t1/space-tasks"
 private const val COPY = "/api/mail/messages/e1/attachments/a1/copy-to-space"
-private const val OWNED = """{"spaces":[{"id":"$SPACE_A","role":"owner","timezone":"UTC","name":"S","locale":"en"}]}"""
+private const val OWNED =
+    """{"spaces":[{"id":"$SPACE_A","role":"owner","timezone":"UTC","name":"S","locale":"en",""" +
+        """"project":{"id":"p-$SPACE_A","name":"S"}}]}"""
 private const val NONE = """{"spaces":[]}"""
 
 private fun refused(code: String, details: String = "{}") =

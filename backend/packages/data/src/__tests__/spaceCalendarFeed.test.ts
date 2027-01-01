@@ -26,12 +26,12 @@ import {
 import { readCalendarTimeline } from "../calendar/timelineRead.js";
 import { EVENTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getSystemTimezone } from "../systemSettings.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { leaveSpace, removeSpaceMember } from "../tenancy/spaceMembers.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { createSeededSpace } from "../testSupport/spaceFixtures.js";
 
 // A member's calendar feed link of a space: making, replacing and revoking it, what the feed holds as that member's own
 // day, and that no answer tells an ended link from an unknown one.
@@ -83,7 +83,7 @@ async function newSpace(): Promise<Space> {
   const owner = await newUser();
   const editor = await newUser();
   const viewer = await newUser();
-  const id = await createSpace(pool, { ownerUserId: owner.userId, name: "Family; home, base" });
+  const id = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Family; home, base" });
   await runAsSystem("test", () =>
     withTransaction(pool, async (client) => {
       await activateMembership(client, id, editor.userId, "editor");

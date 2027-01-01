@@ -26,6 +26,25 @@ import { logger } from "./logger.js";
 const MAX_FILENAME_BYTES = 200;
 
 /**
+ * A header carries only Latin-1, so a client with another name percent-encodes it as UTF-8 and says so with
+ * `X-Filename-Encoding: percent`.
+ */
+function readFilename(req: IncomingMessage): string {
+  const header = requireHeader(req, "X-Filename");
+  if (optionalHeader(req, "X-Filename-Encoding") !== "percent") return header;
+  try {
+    const name = decodeURIComponent(header);
+    if (/\p{Cc}/u.test(name)) {
+      throw new ValidationError("'X-Filename' holds a control character", { field: "X-Filename" });
+    }
+    return name;
+  } catch (error) {
+    if (!(error instanceof URIError)) throw error;
+    throw new ValidationError("'X-Filename' is not valid percent-encoded UTF-8", { field: "X-Filename" });
+  }
+}
+
+/**
  * Both or neither. One without the other names the missing header; a non-UUID target names
  * `X-Attach-To-Item`. Read before the body.
  */
@@ -83,7 +102,7 @@ export function createFilesRequestListener(pool: Pool, options: FilesRequestList
         }
 
         const contentType = requireHeader(req, "Content-Type");
-        const filename = requireHeader(req, "X-Filename");
+        const filename = readFilename(req);
         if (Buffer.byteLength(filename, "utf8") > MAX_FILENAME_BYTES) {
           throw new ValidationError(`'X-Filename' must be at most ${MAX_FILENAME_BYTES} bytes`, {
             field: "X-Filename",

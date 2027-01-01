@@ -20,7 +20,6 @@ import { withTransaction } from "../../db/pool.js";
 import { loadFullModuleRegistry } from "../../manifest/fullModuleRegistry.js";
 import { createHeartbeat } from "../../scheduler/schedulerStore.js";
 import { createSempChatThread } from "../../sempThreads/sempThreadsStore.js";
-import { createSpace } from "../../tenancy/createSpace.js";
 import { setMembershipRole } from "../../tenancy/membershipsStore.js";
 import { provisionTenant } from "../../tenancy/provisionTenant.js";
 import { transferSpaceOwnership } from "../../tenancy/spaceMembers.js";
@@ -36,6 +35,7 @@ import {
 } from "../sempSpaceHandoffTools.js";
 import { handleSempSpaceHandoffReportTask } from "../sempSpaceHandoffReport.js";
 import { getOrCreateTickThread } from "../sempTickThreadStore.js";
+import { createSeededSpace } from "../../testSupport/spaceFixtures.js";
 
 const SETUP_TIMEOUT_MS = 180_000;
 const HANDOFF_TOOLS = ["project.agentRun.start", "project.agentRun.get"];
@@ -66,7 +66,7 @@ async function newUser(): Promise<{ userId: string; tenantId: string }> {
 }
 
 async function newSpace(ownerUserId: string, editorUserId: string, name: string): Promise<string> {
-  const id = await createSpace(pool, { ownerUserId, name });
+  const id = await createSeededSpace(pool, { ownerUserId, name });
   // Raw SQL: an accepted invitation without its mail round trip.
   await admin.query(
     "INSERT INTO tenant_memberships (tenant_id, user_id, role, state) VALUES ($1, $2, 'editor', 'active')",

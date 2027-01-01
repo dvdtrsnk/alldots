@@ -193,6 +193,54 @@
         }
       }
     },
+    "menu.edit.find" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Najít na stránce"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Find on Page"
+          }
+        }
+      }
+    },
+    "menu.edit.findNext" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Najít další"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Find Next"
+          }
+        }
+      }
+    },
+    "menu.edit.findPrevious" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Najít předchozí"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Find Previous"
+          }
+        }
+      }
+    },
     "menu.edit.paste" : {
       "localizations" : {
         "cs" : {
@@ -579,6 +627,230 @@
         }
       }
     },
+    "menu.layout" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rozložení"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Layout"
+          }
+        }
+      }
+    },
+    "menu.layout.addSplit" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rozdělit okno"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add Split"
+          }
+        }
+      }
+    },
+    "menu.layout.closeSplit" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zavřít panel"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close Split"
+          }
+        }
+      }
+    },
+    "menu.layout.closeWorkspace" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zavřít prostor"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close Workspace"
+          }
+        }
+      }
+    },
+    "menu.layout.equalizeSplits" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Srovnat šířky panelů"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Make Splits Equal"
+          }
+        }
+      }
+    },
+    "menu.layout.growSplit" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rozšířit panel"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Widen Split"
+          }
+        }
+      }
+    },
+    "menu.layout.moveTabLeft" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přesunout tab do panelu vlevo"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move Tab to the Left Split"
+          }
+        }
+      }
+    },
+    "menu.layout.moveTabRight" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přesunout tab do panelu vpravo"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move Tab to the Right Split"
+          }
+        }
+      }
+    },
+    "menu.layout.newWorkspace" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nový prostor"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Workspace"
+          }
+        }
+      }
+    },
+    "menu.layout.nextSplit" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Další panel"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next Split"
+          }
+        }
+      }
+    },
+    "menu.layout.nextWorkspace" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Další prostor"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next Workspace"
+          }
+        }
+      }
+    },
+    "menu.layout.previousSplit" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Předchozí panel"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Previous Split"
+          }
+        }
+      }
+    },
+    "menu.layout.previousWorkspace" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Předchozí prostor"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Previous Workspace"
+          }
+        }
+      }
+    },
+    "menu.layout.shrinkSplit" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zúžit panel"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Narrow Split"
+          }
+        }
+      }
+    },
     "menu.view" : {
       "localizations" : {
         "cs" : {
@@ -787,6 +1059,22 @@
         }
       }
     },
+    "menu.window.pinTab" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Připnout / odepnout tab"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pin or Unpin Tab"
+          }
+        }
+      }
+    },
     "menu.window.previousTab" : {
       "localizations" : {
         "cs" : {
@@ -856,13 +1144,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Backend náhledu tohoto vlákna neodpovídá, proto aplikace přešla na normální prostředí. Data na obrazovce nejsou data náhledu."
+            "value" : "Backend náhledu tohoto vlákna neodpovídá, proto aplikace přešla na vývojové prostředí. Data na obrazovce nejsou data náhledu."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The preview backend of this thread does not answer, so the app went back to the normal deployment. What is on screen is not the preview's data."
+            "value" : "The preview backend of this thread does not answer, so the app went back to the development deployment. What is on screen is not the preview's data."
           }
         }
       }

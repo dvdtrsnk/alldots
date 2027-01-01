@@ -122,6 +122,7 @@ async function notifyInvitee({ pool, transfer }: TransferRun, invitation: HeldIn
       invitationId: invitation.id,
       spaceId: transfer.spaceTenantId,
       inviteeUserId: invitee.userId,
+      inviterUserId: invitation.inviterUserId,
       inviterName: invitation.inviterName,
       role: invitation.role,
       transitionInstance: invitation.term,

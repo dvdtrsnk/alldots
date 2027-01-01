@@ -9,7 +9,6 @@ import { runInTenant } from "@alldots/shared";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "@alldots/data/testSupport";
 import {
   acrossUserTenants,
-  createSpace,
   createUser,
   hashPassword,
   loadFullModuleRegistry,
@@ -21,6 +20,7 @@ import {
 } from "@alldots/data";
 import { wireRealtimeHooks } from "@alldots/realtime";
 import { createDispatcher } from "../app.js";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 // `GET /api/sync/connect` and `POST /api/batch-read` answer for many tenants in one request, each in its own scope.
 
@@ -197,7 +197,7 @@ describe("reading many tenants at once", () => {
   }
 
   async function sharedProject(ownerOfIt: Caller, name: string): Promise<string> {
-    const spaceId = await createSpace(runtimePool, { ownerUserId: ownerOfIt.userId, name });
+    const spaceId = await createSeededSpace(runtimePool, { ownerUserId: ownerOfIt.userId, name });
     const projectId = await createItem(ownerOfIt, spaceId, "projects", name);
     await adminPool.query("UPDATE space_profiles SET project_item_id = $2 WHERE tenant_id = $1", [spaceId, projectId]);
     return spaceId;

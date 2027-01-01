@@ -8,7 +8,7 @@ import {
   toolCallIdsNamed,
   toolCallTargetsOf,
 } from "./sensitiveMessageRedaction.js";
-import { carriesSensitiveMark, redactSensitiveToolResult } from "./sensitiveToolResult.js";
+import { carriesSensitiveMark, redactSensitiveToolResult, withoutRecordedContent } from "./sensitiveToolResult.js";
 import type { AgentMessage } from "./types.js";
 
 /** The operations whose call arguments carry the values to write. */
@@ -79,7 +79,7 @@ async function sensitiveWriteCallIds(
 /**
  * The persisted form of one `runAgentTurn` call's messages, in arrival order. After a stored `tool_result` carried the
  * sensitive mark, every later `tool_use` stores the marker as its arguments and every later assistant `message` is
- * redacted (`redactAssistantMessage`). A sensitive content write's `tool_use` is redacted from the start, as is its
+ * redacted (`redactAssistantMessage`) and every later result loses the recorded content of its writes. A sensitive content write's `tool_use` is redacted from the start, as is its
  * `toolCall` block in the preceding assistant message (decided from `toolCallTargets`, which are never stored); so is
  * every call of a sensitive module write such as `sleepNightSet`, which has no database target to look up. Other
  * messages are returned as they are. Inputs are not modified: the running turn keeps the real messages.
@@ -99,7 +99,8 @@ export function createSensitiveTurnRedactor(client: Pool | PoolClient, agentRunI
     async redact(message) {
       if (message.kind === "tool_result") {
         if (carriesSensitiveMark(message)) sensitiveResultSeen = true;
-        return redactSensitiveToolResult(message);
+        // What a later write recorded may quote what the marked result showed.
+        return sensitiveResultSeen ? withoutRecordedContent(redactSensitiveToolResult(message)) : message;
       }
       if (message.kind === "tool_use") {
         const sensitive =

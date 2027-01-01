@@ -30,7 +30,7 @@ private fun message(id: String, state: String, body: String, preview: String?, a
 
 private fun detail(vararg messages: String) =
     """{"threadId":"t1","subject":"S","lastSender":{"name":"Petr","address":"petr@novak.cz"},"messageCount":3,
-    "unread":false,"flagged":false,"mailboxes":[],"links":{},"tasks":[],"somethingNew":true,
+    "unread":false,"flagged":false,"mailboxes":[],"links":{},"tasks":[],"spaceProjects":[],"suggestedProject":null,"somethingNew":true,
     "messages":[${messages.joinToString(",")}]}"""
 
 private const val UNSTORED = """{"attachmentId":"$ATTACHMENT","stored":false,"blobId":null,"fileItemId":null,

@@ -17,4 +17,15 @@ interface SempRepository {
 
     /** Asks for the answer [messageId] to be written again. */
     suspend fun regenerate(threadId: String, messageId: String): RepositoryResult<Unit>
+
+    /** Uploads a file into the person's Files. */
+    suspend fun uploadFile(name: String, mimeType: String, bytes: ByteArray): RepositoryResult<SempUpload>
+
+    suspend fun mentions(query: String): RepositoryResult<List<SempMentionHit>>
+
+    /** What the reply [messageId] did to the item [itemId]. */
+    suspend fun review(messageId: String, itemId: String): RepositoryResult<SempReview>
+
+    /** Takes back the changes of the reply [messageId]. */
+    suspend fun revert(messageId: String): RepositoryResult<SempRevertResult>
 }

@@ -57,13 +57,6 @@ class SpaceScreensTest : MainDispatcherTest() {
         return vm
     }
 
-    private fun TestScope.tasks(access: SpaceAccess?): TasksViewModel {
-        work.onTasks = { RepositoryResult.Content(listOf(aTask("a"))) }
-        val vm = work.factory(access).tasksViewModel({ WORK_TODAY }, TasksStart())
-        runCurrent()
-        return vm
-    }
-
     private fun TestScope.details(access: SpaceAccess?): ItemDetailsViewModel {
         work.onLoad = { _, _ -> RepositoryResult.Content(aTask("t1")) }
         val vm = work.factory(access).itemDetailsViewModel(ItemKind.TASK, "t1")
@@ -227,22 +220,6 @@ class SpaceScreensTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a viewer changes no task and an editor does`() = runTest(dispatcher) {
-        val viewer = tasks(accessOf(SpaceRole.VIEWER))
-        assertTrue(viewer.state.value.readOnly)
-        assertTrue(viewer.state.value.inSpace)
-        viewer.onAction(TasksAction.ToggleDone("a"))
-        runCurrent()
-        assertTrue(work.updates.isEmpty())
-        viewer.close()
-
-        val editor = tasks(accessOf(SpaceRole.EDITOR))
-        editor.onAction(TasksAction.ToggleDone("a"))
-        runCurrent()
-        assertEquals(1, work.updates.size)
-        editor.close()
-    }
-
     @Test fun `a viewer changes nothing of a sheet but its reminder as a personal value`() = runTest(dispatcher) {
         val viewer = details(accessOf(SpaceRole.VIEWER))
         assertTrue(viewer.state.value.readOnly)
@@ -349,44 +326,16 @@ class SpaceScreensTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `the overview of the own data lists the spaces and drops one that was lost`() = runTest(dispatcher) {
+    @Test fun `the overview of the own data is read again when a space is lost`() = runTest(dispatcher) {
         val lost = MutableSharedFlow<String>(extraBufferCapacity = 1)
         val overview = ScriptedOverviewRepository({ RepositoryResult.Content(overviewData) })
-        val spaces = FakeSpaces()
-        val vm = overviewFactory(overview = overview, spaces = spaces, lostSpaces = lost).overviewViewModel()
+        val vm = overviewFactory(overview = overview, lostSpaces = lost).overviewViewModel()
         runCurrent()
-        assertEquals(listOf("Rodina" to "s1", "Tým" to "s2"), vm.state.value.spaces.map { it.name to it.id })
-        assertFalse(vm.state.value.inSpace)
 
-        spaces.spaces = listOf(FAMILY)
         lost.tryEmit("s2")
         runCurrent()
-        assertEquals(listOf("s1"), vm.state.value.spaces.map { it.id })
+
         assertEquals(2, overview.calls)
-        vm.close()
-    }
-
-    @Test fun `a list of spaces that cannot be read keeps the rows shown and never fails the overview`() =
-        runTest(dispatcher) {
-            val spaces = FakeSpaces()
-            val vm = overviewFactory(spaces = spaces).overviewViewModel()
-            runCurrent()
-            assertEquals(2, vm.state.value.spaces.size)
-
-            spaces.spacesStep = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
-            vm.onAction(OverviewAction.Refresh)
-            runCurrent()
-            assertEquals(2, vm.state.value.spaces.size)
-            assertEquals(OverviewPhase.CONTENT, vm.state.value.phase)
-            vm.close()
-        }
-
-    @Test fun `the overview of a space is marked and lists no spaces`() = runTest(dispatcher) {
-        val vm = overviewFactory(inSpace = true).overviewViewModel()
-        assertTrue(vm.state.value.inSpace)
-        runCurrent()
-        assertTrue(vm.state.value.inSpace)
-        assertTrue(vm.state.value.spaces.isEmpty())
         vm.close()
     }
 

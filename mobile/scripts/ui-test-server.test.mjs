@@ -18,6 +18,7 @@ import {
   parseArguments,
   readyLine,
   redact,
+  shareProject,
   startUiTestServer,
   testRunnerEnvironment,
   withTemporaryDirectory,
@@ -57,39 +58,104 @@ describe("the seeded day", () => {
   });
 });
 
-describe("the seeded space content", () => {
-  it("holds a project, its task and an all-day event, each dated today in the space's time zone", async () => {
+describe("the shared project", () => {
+  /** The three requests of sharing; each read of the state answers the next of `states`, the last one ever after. */
+  const fakeServer = (states) => {
+    const sent = [];
+    let read = 0;
+    const send = async (_serverUrl, method, path, { body } = {}) => {
+      sent.push({ method, path, body });
+      if (path === "/api/databases") return { databases: [{ key: "projects", id: "db-projects" }] };
+      if (path === "/api/databases/db-projects/items") return { id: "p1" };
+      if (method === "POST") return { sharing: { state: "preparing", spaceId: null, failure: null } };
+      return { sharing: states[Math.min(read++, states.length - 1)] };
+    };
+    return { sent, send };
+  };
+  const preparing = { state: "preparing", spaceId: null, failure: null };
+
+  it("is made in the owner's own projects, shared with a guest and waited for", async () => {
+    const { sent, send } = fakeServer([preparing, preparing, { state: "shared", spaceId: "s1", failure: null }]);
+
+    const shared = await shareProject("http://server", "token", send, { pollMs: 1 });
+
+    assert.deepEqual(shared, { spaceId: "s1", projectId: "p1" });
+    assert.deepEqual(sent.slice(1, 3), [
+      {
+        method: "POST",
+        path: "/api/databases/db-projects/items",
+        body: { properties: { name: "UI test shared project", status: "inProgress" } },
+      },
+      {
+        method: "POST",
+        path: "/api/projects/p1/sharing",
+        body: { invitations: [{ email: "guest@alldots.test", role: "editor" }], calendarWriteThrough: true },
+      },
+    ]);
+    assert.equal(sent.filter((request) => request.method === "GET" && request.path === "/api/projects/p1/sharing").length, 3);
+  });
+
+  it("ends the start with the state and the error code when the share fails", async () => {
+    const { send } = fakeServer([preparing, { state: "failed", spaceId: null, failure: { errorCode: "storage_full" } }]);
+
+    await assert.rejects(
+      shareProject("http://server", "token", send, { pollMs: 1 }),
+      /could not be shared: state failed, error storage_full/,
+    );
+  });
+
+  it("ends the start with the state and the error code when the share does not finish in time", async () => {
+    const cases = [
+      [preparing, /not shared within 0\.02 s: state preparing, error none/],
+      [{ ...preparing, failure: { errorCode: "unavailable" } }, /state preparing, error unavailable/],
+    ];
+    for (const [state, message] of cases) {
+      const { send } = fakeServer([state]);
+      await assert.rejects(shareProject("http://server", "token", send, { timeoutMs: 20, pollMs: 1 }), message);
+    }
+  });
+});
+
+describe("the seeded content of the shared project", () => {
+  const fakeServer = (keys, spaces = [{ id: "s0", timezone: "UTC" }, { id: "s1", timezone: "Europe/Prague" }]) => {
     const sent = [];
     const send = async (_serverUrl, method, path, { body } = {}) => {
       sent.push({ method, path, body });
-      if (method === "GET") {
-        return { databases: ["projects", "tasks", "events"].map((key) => ({ key, id: `db-${key}` })) };
-      }
+      if (path === "/api/spaces") return { spaces };
+      if (method === "GET") return { databases: keys.map((key) => ({ key, id: `db-${key}` })) };
       return { id: `item-${sent.length}` };
     };
-    const space = { id: "s1", timezone: "Europe/Prague" };
+    return { sent, send };
+  };
+  const shared = { spaceId: "s1", projectId: "p1" };
 
-    await createSpaceContent("http://server", "token", space, "owner-1", send);
+  it("is a task and an all-day event of that project, each dated today in the time zone of its space", async () => {
+    const { sent, send } = fakeServer(["projects", "tasks", "events"]);
+
+    await createSpaceContent("http://server", "token", shared, "owner-1", send);
 
     const created = sent.filter((request) => request.method === "POST");
     assert.deepEqual(
       created.map((request) => request.path),
-      [
-        "/api/spaces/s1/api/databases/db-projects/items",
-        "/api/spaces/s1/api/databases/db-tasks/items",
-        "/api/spaces/s1/api/databases/db-events/items",
-      ],
+      ["/api/spaces/s1/api/databases/db-tasks/items", "/api/spaces/s1/api/databases/db-events/items"],
     );
     const today = dayInTimeZone("Europe/Prague");
-    assert.equal(created[1].body.properties.date, today);
-    assert.deepEqual(created[2].body, { properties: { name: "UI test event", date: today } });
+    const relations = [{ propertyKey: "project", targetItemIds: ["p1"] }];
+    assert.deepEqual(created[0].body, {
+      properties: { name: "UI test task", status: "notDone", date: today, assignees: ["owner-1"] },
+      relations,
+    });
+    assert.deepEqual(created[1].body, { properties: { name: "UI test event", date: today }, relations });
   });
 
-  it("fails when the space has no events database", async () => {
-    const send = async () => ({ databases: [{ key: "projects", id: "p" }, { key: "tasks", id: "t" }], id: "x" });
+  it("fails when the space has no events database or no time zone", async () => {
     await assert.rejects(
-      createSpaceContent("http://server", "token", { id: "s1", timezone: "UTC" }, "owner-1", send),
+      createSpaceContent("http://server", "token", shared, "owner-1", fakeServer(["tasks"]).send),
       /the space has no events database/,
+    );
+    await assert.rejects(
+      createSpaceContent("http://server", "token", shared, "owner-1", fakeServer(["tasks", "events"], []).send),
+      /the space of the shared project has no time zone/,
     );
   });
 });
@@ -222,20 +288,20 @@ describe("the backend build", () => {
 });
 
 describe("the output", () => {
-  it("is one JSON line with the server, the sign-in and the space", () => {
+  it("is one JSON line with the server, the sign-in and the shared project", () => {
     const line = readyLine({ serverUrl: "http://127.0.0.1:4100", email: "a@b.test", password: "p", extra: "left out" });
 
     assert.equal(line.endsWith("\n"), true);
     assert.equal(line.trimEnd().includes("\n"), false);
-    assert.deepEqual(JSON.parse(line), { serverUrl: "http://127.0.0.1:4100", email: "a@b.test", password: "p", spaceName: "UI test space" });
+    assert.deepEqual(JSON.parse(line), { serverUrl: "http://127.0.0.1:4100", email: "a@b.test", password: "p", sharedProjectName: "UI test shared project" });
   });
 
   it("reaches the UI tests as the TEST_RUNNER_ variables xcodebuild strips the prefix of", () => {
-    assert.deepEqual(testRunnerEnvironment({ serverUrl: "u", email: "e", password: "p", spaceName: "s" }), {
+    assert.deepEqual(testRunnerEnvironment({ serverUrl: "u", email: "e", password: "p", sharedProjectName: "s" }), {
       TEST_RUNNER_ALLDOTS_UI_TEST_SERVER_URL: "u",
       TEST_RUNNER_ALLDOTS_UI_TEST_EMAIL: "e",
       TEST_RUNNER_ALLDOTS_UI_TEST_PASSWORD: "p",
-      TEST_RUNNER_ALLDOTS_UI_TEST_SPACE_NAME: "s",
+      TEST_RUNNER_ALLDOTS_UI_TEST_SHARED_PROJECT_NAME: "s",
     });
   });
 });
@@ -311,12 +377,12 @@ describe("starting the server as a child", () => {
     const script = stub(`
       import { writeFileSync } from "node:fs";
       process.on("SIGTERM", () => { writeFileSync(${JSON.stringify(marker)}, "done"); process.exit(0); });
-      process.stdout.write(JSON.stringify({ serverUrl: "http://127.0.0.1:1", email: "e", password: "p", spaceName: "s" }) + "\\n");
+      process.stdout.write(JSON.stringify({ serverUrl: "http://127.0.0.1:1", email: "e", password: "p", sharedProjectName: "s" }) + "\\n");
       setInterval(() => {}, 1000);
     `);
 
     const server = await startUiTestServer({ script, timeoutMs: 20_000 });
-    assert.deepEqual(server.values, { serverUrl: "http://127.0.0.1:1", email: "e", password: "p", spaceName: "s" });
+    assert.deepEqual(server.values, { serverUrl: "http://127.0.0.1:1", email: "e", password: "p", sharedProjectName: "s" });
     assert.equal(existsSync(marker), false);
     await server.stop();
 

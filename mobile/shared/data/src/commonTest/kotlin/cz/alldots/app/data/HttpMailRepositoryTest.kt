@@ -56,7 +56,7 @@ private const val DETAIL = """{"threadId":"$THREAD","subject":"Re: Nabídka","la
     "flagged":true,"mailboxes":[{"id":"m1","name":"Gmail","provider":"gmail"}],
     "senderPerson":{"id":"p1","name":"Petr","relationship":"Klient"},
     "project":{"id":"pr1","name":"Web"},"company":{"id":"c1","name":"Novák Web"},
-    "spaceProject":{"spaceId":"s1","projectId":"sp1"},
+    "spaceProjects":[{"spaceId":"s1","projectId":"sp1"}],"suggestedProject":null,
     "links":{"company":{"valueKind":"inherited","sources":[{"kind":"item","itemId":"p1","title":"Petr Novák"}]},
       "project":{"valueKind":"inheritedBroken","sources":[],"brokenBy":"agent"}},
     "messages":[
@@ -371,18 +371,17 @@ class HttpMailRepositoryTest {
     fun aThreadMapsItsLinkedProjectsAndTheSuggestedOne() = runTest {
         val first = MailSpaceProject("s1", "sp1")
         val second = MailSpaceProject("s2", "sp2")
-        val old = """"spaceProject":{"spaceId":"s1","projectId":"sp1"}"""
+        val linked = """"spaceProjects":[{"spaceId":"s1","projectId":"sp1"}]"""
         val both = """"spaceProjects":[{"spaceId":"s1","projectId":"sp1"},{"spaceId":"s2","projectId":"sp2"}]"""
         val suggested = """"suggestedProject":{"spaceId":"s2","projectId":"sp2"}"""
+        val none = """"suggestedProject":null"""
         val cases = listOf(
-            "$old,$both" to (listOf(first, second) to null),
-            old to (listOf(first) to null),
-            """"spaceProject":null""" to (emptyList<MailSpaceProject>() to null),
+            "$linked,$none" to (listOf(first) to null),
+            "$both,$none" to (listOf(first, second) to null),
             """"spaceProjects":[],$suggested""" to (emptyList<MailSpaceProject>() to second),
-            """$old,"suggestedProject":null""" to (listOf(first) to null),
         )
         for ((fields, expected) in cases) {
-            val server = server { HttpStatusCode.OK to DETAIL.replace(old, fields) }
+            val server = server { HttpStatusCode.OK to DETAIL.replace("$linked,$none", fields) }
 
             val detail = assertIs<RepositoryResult.Content<MailThreadDetail>>(server.mail().thread(THREAD)).value
 

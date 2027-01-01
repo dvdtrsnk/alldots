@@ -14,19 +14,27 @@ struct MeetingScreen: View {
     // MARK: - Dependencies
     @StateObject var viewModel: MeetingViewModel
     @StateObject var recorder: RecorderViewModel
+    /// The question of the sheet the page is in, which follows the page's recorder.
+    let leaving: RecordingLeaveQuestion
 
     // MARK: - State
-    @State var draft = ""
+    @State var draft = MeetingTaskDraft()
+    /// How many new tasks were sent; a change of it waits for the answer to the last one.
+    @State var sentTasks = 0
+    /// The [sentTasks] whose answer was taken, so that a page that appears again takes none twice.
+    @State private var settledTasks = 0
     @State var importing = false
 
     // MARK: - Init
     /// Both view models run once per screen, when SwiftUI creates the state objects.
     init(
         viewModel: @autoclosure @escaping () -> MeetingViewModel,
-        recorder: @autoclosure @escaping () -> RecorderViewModel
+        recorder: @autoclosure @escaping () -> RecorderViewModel,
+        leaving: RecordingLeaveQuestion
     ) {
         _viewModel = StateObject(wrappedValue: viewModel())
         _recorder = StateObject(wrappedValue: recorder())
+        self.leaving = leaving
     }
 
     // MARK: - Body
@@ -59,9 +67,20 @@ struct MeetingScreen: View {
             } message: {
                 Text(FailureKind.message(for: viewModel.state.writeFailure?.kind))
             }
+            .tellsOwnPlace(recorder)
+            // Also on each change, as a sheet may have forgotten the page before this one made anew told it of itself.
+            .onChange(of: recorder.state.holdsATake, initial: true) { leaving.follow(recorder) }
+            .task(id: sentTasks) {
+                guard sentTasks > settledTasks else { return }
+                let refused = await viewModel.refusedTask()
+                guard !Task.isCancelled else { return }
+                draft.takeBack(refused)
+                settledTasks = sentTasks
+            }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(RecordingsIdentifiers.meetingScreen)
-            .holdsScreen(recorder.state.phase != .idle || importing || !draft.isEmpty)
+            .holdsScreen(recorder.state.phase != .idle || importing || !draft.text.isEmpty)
+            .tellsScreenWrites { [viewModel] in viewModel.isWriting }
             .task { await viewModel.observe() }
             .task { await recorder.observe { viewModel.send(.refresh) } }
     }
@@ -156,7 +175,8 @@ extension MeetingScreen {
                 router: PreviewRecordingsRouter(),
                 pageRefused: {}
             ),
-            recorder: RecorderViewModel(model: ScriptedRecorderScreenModel(state: RecorderState()))
+            recorder: RecorderViewModel(model: ScriptedRecorderScreenModel(state: RecorderState())),
+            leaving: RecordingLeaveQuestion()
         )
     }
 }

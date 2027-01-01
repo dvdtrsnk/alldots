@@ -22,7 +22,8 @@ class TenantReadsTest {
         when {
             path == "/api/spaces" -> json(
                 """{"spaces":[${listed.joinToString(",") {
-                    """{"id":"$it","role":"editor","timezone":"UTC","name":"S","locale":"en"}"""
+                    """{"id":"$it","role":"editor","timezone":"UTC","name":"S","locale":"en",""" +
+                        """"project":{"id":"p-$it","name":"S"}}"""
                 }}]}""",
             )
             path.endsWith("/api/databases") -> json("""{"databases":[{"id":"db-${path.length}","key":"projects"}]}""")

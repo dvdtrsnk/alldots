@@ -85,24 +85,6 @@ private extension MeetingTasks {
     }
 }
 
-/// The title of a new task while it is typed.
-struct MeetingTaskDraft {
-
-    var text = ""
-
-    /// Empties the field and hands over what to add; nil for an empty title.
-    mutating func send() -> String? {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        defer { text = "" }
-        return text
-    }
-
-    /// Puts a title that was refused back, unless another one is typed by now; nil when the task was added.
-    mutating func takeBack(_ refused: String?) {
-        if text.isEmpty, let refused { text = refused }
-    }
-}
-
 /// One task of the event. The circle finishes it, the line opens its details.
 private struct MeetingTaskLine: View {
 

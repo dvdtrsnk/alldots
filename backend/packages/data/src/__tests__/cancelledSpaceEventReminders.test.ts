@@ -7,7 +7,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
-import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { createRemindersFeedRouteHandler } from "../calendar/remindersFeedRouteHandler.js";
 import { remindersResyncJobKey } from "../calendar/remindersResync.js";
 import { readSpaceCalendarFeed } from "../calendar/spaceCalendarFeed.js";
@@ -15,7 +14,6 @@ import { readCalendarTimeline } from "../calendar/timelineRead.js";
 import type { CalendarTimelineItem } from "../calendar/timelineSources.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { withTransaction } from "../db/pool.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import {
@@ -26,6 +24,8 @@ import {
   syncAccountCalendars,
 } from "../testSupport/accountCalendarFixture.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { createSeededSpace } from "../testSupport/spaceFixtures.js";
+import { bindSyncedEvent } from "../testSupport/boundEventAttach.js";
 
 // The reminders of a space Event whose provider cancelled it: the reminders feed, the timeline the phones plan from,
 // the resync that wakes them, and the members' own values, which stay.
@@ -86,7 +86,7 @@ async function bind(remoteId: string, fields: Partial<Parameters<typeof remoteEv
     "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2",
     [source.tenantId, remoteId],
   );
-  const attached = await attachEventToSpace(pool, {
+  const attached = await bindSyncedEvent(pool, {
     userId: source.userId,
     eventId: idRow.parse(rows[0]).id,
     spaceId: space,
@@ -195,7 +195,7 @@ describe("a space Event its provider cancelled", () => {
     const owner = await newUser();
     source = { ...(await newUser()), role: "editor" };
     other = { userId: owner.userId, role: "owner" };
-    space = await createSpace(pool, { ownerUserId: owner.userId, name: "Family" });
+    space = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Family" });
     await runAsSystem("test", () =>
       withTransaction(pool, (client) => activateMembership(client, space, source.userId, "editor")),
     );

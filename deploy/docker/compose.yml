@@ -83,9 +83,16 @@ services:
         ALTER ROLE alldots_side PASSWORD :'side_password';
         SQL
 
-  # The api container owns the environment's network namespace. ai-gateway, agents and
-  # transcribe join it, so the gateway stays on 127.0.0.1:3002 exactly as the services expect,
-  # and only the api port is published - on the host's loopback, for Caddy.
+  # Owns the environment's network namespace and runs nothing else, so a service that crashes and
+  # restarts rejoins the same network as the others. api, ai-gateway, agents and transcribe join it,
+  # so the gateway stays on 127.0.0.1:3002, and only the api port is published - on the host's
+  # loopback, for Caddy.
+  netns:
+    <<: *backend
+    command: ["sleep", "infinity"]
+    networks: [db, edge]
+    ports: ["127.0.0.1:${ALLDOTS_API_HOST_PORT:?}:8080"]
+
   api:
     <<: *backend
     command: ["node", "services/alldots-api/dist/serve.js"]
@@ -105,9 +112,9 @@ services:
     volumes:
       - /srv/alldots/${ALLDOTS_ENV}/data/files:/data/files
       - /srv/alldots/${ALLDOTS_ENV}/data/mail-attachments:/data/mail-attachments
-    networks: [db, edge]
-    ports: ["127.0.0.1:${ALLDOTS_API_HOST_PORT:?}:8080"]
+    network_mode: service:netns
     depends_on:
+      netns: { condition: service_started }
       postgres: { condition: service_healthy }
     healthcheck:
       test:
@@ -132,8 +139,8 @@ services:
       - /srv/alldots/${ALLDOTS_ENV}/env/ai-gateway.env
     environment:
       APP_VERSION: ${APP_VERSION:?}
-    network_mode: service:api
-    depends_on: [api]
+    network_mode: service:netns
+    depends_on: [netns, api]
     # An in-flight transcription or synthesis stream is let finish.
     stop_grace_period: 660s
 
@@ -152,8 +159,8 @@ services:
     volumes:
       - /srv/alldots/${ALLDOTS_ENV}/data/files:/data/files
       - /srv/alldots/${ALLDOTS_ENV}/data/mail-attachments:/data/mail-attachments
-    network_mode: service:api
-    depends_on: [api]
+    network_mode: service:netns
+    depends_on: [netns, api]
 
   transcribe:
     <<: *backend
@@ -167,8 +174,8 @@ services:
     environment: *backendEnvironment
     volumes:
       - /srv/alldots/${ALLDOTS_ENV}/data/files:/data/files
-    network_mode: service:api
-    depends_on: [api]
+    network_mode: service:netns
+    depends_on: [netns, api]
 
 networks:
   # Postgres has no route out of the host.

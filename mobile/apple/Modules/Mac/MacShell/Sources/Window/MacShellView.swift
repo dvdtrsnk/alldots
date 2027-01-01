@@ -22,6 +22,10 @@ public struct MacShellView: View {
     /// Whether the hidden sidebar slid in over the page.
     @State private var isSidebarOver = false
     @State private var isFullScreen = false
+    /// Whether the Semp panel is still in sight: it keeps its page while it slides out.
+    @State private var isPanelOnScreen = false
+    /// The hosting views of the pages of the panes, so that a tab moved between panes keeps its page.
+    @State private var pageViews = MacPageViews()
 
     // MARK: - Init
     public init(window: MacWindowModel, shell: MacShellModel) {
@@ -44,6 +48,9 @@ public struct MacShellView: View {
                     standingSidebar.zIndex(2).transition(.move(edge: .leading))
                 }
             }
+        }
+        .overlay(alignment: .bottom) {
+            window.changesBar { pages.models.makeSempReview() }
         }
         .overlay { floating }
         // The sheet belongs to the window: the row and the page it was asked from go away when the project moves.
@@ -71,29 +78,25 @@ public struct MacShellView: View {
 // MARK: - Layout
 private extension MacShellView {
 
-    /// How the space beside the sidebar is shared.
+    /// How the space beside the sidebar is shared with the Semp panel.
     struct Layout {
 
-        /// Whether the peek stands beside the page rather than over it, and the same for the panel.
-        let peekIsInline: Bool
+        /// Whether the panel stands beside the pages rather than over them.
         let panelIsInline: Bool
-        /// The widths they get, which leave a strip of the page visible.
-        let peek: CGFloat
+        /// The width it gets, which leaves a strip of the page visible.
         let panel: CGFloat
+        /// The width of the whole window.
+        let width: CGFloat
     }
 
-    /// The narrowest a page gets before what is beside it floats over it.
+    /// The narrowest the pages get before the panel floats over them.
     static var pageMinimum: CGFloat { 440 }
 
     func layout(width: CGFloat) -> Layout {
         let content = width - sidebarCover
         let panel = min(preferences.panelWidth, content - 60)
-        let panelIsInline = content - panel >= Self.pageMinimum
-        let left = window.isSempOpen && panelIsInline ? content - panel : content
-        let peek = min(preferences.peekWidth, left - 60)
-        return Layout(
-            peekIsInline: left - peek >= Self.pageMinimum, panelIsInline: panelIsInline, peek: peek, panel: panel
-        )
+        let pages = max(Self.pageMinimum, CGFloat(window.panes.count) * MacWorkspace.paneMinimum)
+        return Layout(panelIsInline: content - panel >= pages, panel: panel, width: width)
     }
 
     /// How far the sidebar reaches over the pages.
@@ -164,48 +167,52 @@ private extension MacShellView {
 // MARK: - Pages
 private extension MacShellView {
 
-    /// The page with the peek and the Semp panel at its trailing side. Each of the three keeps its place in the view
-    /// whether it is open, closed, beside the page or over it: a place made anew would lose the drafts and the scroll
-    /// of its pages.
+    /// The panes with the Semp panel at their trailing side. Each pane keeps its place in the view whether its
+    /// workspace is in front or not, and the panel whether it is open or closed: a place made anew would lose the
+    /// drafts and the scroll of its pages.
     func content(_ layout: Layout) -> some View {
-        let showsPeek = window.activeTab.peek != nil && (layout.panelIsInline || !window.isSempOpen)
         let panelSqueezes = window.isSempOpen && layout.panelIsInline
-        let peekSqueezes = showsPeek && layout.peekIsInline
-        let beside = panelSqueezes ? layout.panel : 0
-        let covered = beside + (peekSqueezes ? layout.peek : 0)
         return ZStack(alignment: .trailing) {
-            MacPagesHost(
-                entry: window.current, keep: window.mounted,
-                bars: MacBarInsets(top: MacMetrics.tabStripHeight, leading: sidebarCover),
-                swipe: swipe(window.current)
-            ) {
-                place($0)
-            }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.trailing, covered)
-            peek(showsPeek ? window.activeTab.peek?.current : nil, layout).padding(.trailing, beside)
+            panes(layout, width: layout.width - (panelSqueezes ? layout.panel : 0))
+                .frame(maxWidth: .infinity, alignment: .leading)
             panel(layout)
         }
         .clipped()
+        .animation(MacMetrics.panelAnimation, value: window.isSempOpen)
+        .task(id: window.isSempOpen) { await followPanel(isOpen: window.isSempOpen) }
         .onChange(of: layout.panelIsInline, initial: true) { _, isInline in window.showsOnePanel = !isInline }
     }
 
-    func peek(_ entry: MacPageEntry?, _ layout: Layout) -> some View {
-        HStack(spacing: 0) {
-            MacResizeHandle(
-                title: "resize.peek", width: $preferences.peekWidth, range: MacShellPreferences.peekWidths,
-                standard: MacShellPreferences.peekDefault, sizesTrailing: true,
-                identifier: MacShellIdentifiers.peekEdge
-            )
-            .zIndex(1)
-            MacPagesHost(
-                entry: entry, keep: window.mounted, bars: MacBarInsets(top: MacMetrics.tabStripHeight),
-                swipe: { [window] direction in entry.flatMap { window.swipeAction(direction, on: $0) } },
-                page: { place($0) }
-            )
-            .frame(width: max(layout.peek, 0))
+    /// The panes of the workspace in front side by side, the first one reaching under the sidebar, and behind them
+    /// those of the other workspaces.
+    func panes(_ layout: Layout, width: CGFloat) -> some View {
+        let shown = window.panes
+        let shared = max(width - sidebarCover, 0)
+        let widths = window.activeWorkspace.fractions.map { $0 * shared }
+        let edges = widths.indices.map { sidebarCover + widths[...$0].reduce(0, +) }
+        return ZStack(alignment: .topLeading) {
+            ForEach(window.allPanes) { pane in
+                let index = shown.firstIndex { $0.id == pane.id }
+                let leading = index.map { $0 == 0 ? sidebarCover : 0 } ?? sidebarCover
+                MacPaneView(
+                    window: window, preferences: preferences, pane: pane, pageViews: pageViews,
+                    width: index.map { widths[$0] + leading } ?? width, leading: leading, isShown: index != nil,
+                    hidesPeek: window.isSempOpen && !layout.panelIsInline
+                ) { place($0) }
+                .offset(x: index.map { $0 == 0 ? 0 : edges[$0 - 1] } ?? 0)
+                .opacity(index == nil ? 0 : 1)
+                .allowsHitTesting(index != nil)
+                .accessibilityHidden(index == nil)
+            }
+            ForEach(Array(shown.indices.dropLast()), id: \.self) { index in
+                MacPaneDivider(window: window, index: index, width: shared)
+                    .padding(.top, MacMetrics.tabStripHeight)
+                    .offset(x: edges[index])
+            }
         }
-        .modifier(MacSidePlace(isShown: entry != nil, floats: !layout.peekIsInline))
+        .frame(width: max(width, 0), alignment: .leading)
+        .frame(maxHeight: .infinity)
+        .onChange(of: shared, initial: true) { _, shared in window.paneAreaWidth = shared }
     }
 
     /// The Semp panel stays mounted while it is closed, so an answer goes on arriving and a draft is kept. Its page
@@ -222,7 +229,7 @@ private extension MacShellView {
                 )
                 .zIndex(1)
                 MacPagesHost(
-                    entry: window.isSempOpen ? panel.current : nil,
+                    entry: isPanelInSight ? panel.current : nil,
                     keep: Set(panel.entries.suffix(4).map(\.id)).union([panel.current.id]),
                     bars: MacBarInsets(top: MacMetrics.tabStripHeight),
                     swipe: swipe(panel.current)
@@ -232,8 +239,21 @@ private extension MacShellView {
                 .frame(width: max(layout.panel, 0))
                 .modifier(MacSempDrop(objects: window.sempObjects))
             }
-            .modifier(MacSidePlace(isShown: window.isSempOpen, floats: !layout.panelIsInline))
+            .modifier(MacSlidingPlace(
+                isShown: window.isSempOpen, isOnScreen: isPanelInSight,
+                floats: !layout.panelIsInline, distance: max(layout.panel, 0) + MacSlidingPlace.clearance
+            ))
         }
+    }
+
+    var isPanelInSight: Bool { window.isSempOpen || isPanelOnScreen }
+
+    /// The panel goes out of sight only after it has slid past the edge of the window.
+    func followPanel(isOpen: Bool) async {
+        if !isOpen {
+            guard (try? await Task.sleep(for: MacMetrics.panelAnimationDuration)) != nil else { return }
+        }
+        isPanelOnScreen = isOpen
     }
 
     func swipe(_ entry: MacPageEntry) -> (MacSwipe.Direction) -> (() -> Void)? {
@@ -304,24 +324,6 @@ private extension MacShellView {
     func closeMovePicker(of projectId: String?) {
         guard let projectId, projects.currentState.tree?.picker?.projectId == projectId else { return }
         projects.send(.tree(.closeMovePicker))
-    }
-}
-
-/// A place at the trailing side of the page, which hides without going away. Over the page it throws a shadow on it.
-private struct MacSidePlace: ViewModifier {
-
-    let isShown: Bool
-    let floats: Bool
-
-    func body(content: Content) -> some View {
-        content
-            .background {
-                if floats { MacColors.page.macShadow(.place) } else { MacColors.page }
-            }
-            .frame(width: isShown ? nil : 0, alignment: .leading)
-            .opacity(isShown ? 1 : 0)
-            .allowsHitTesting(isShown)
-            .accessibilityHidden(!isShown)
     }
 }
 

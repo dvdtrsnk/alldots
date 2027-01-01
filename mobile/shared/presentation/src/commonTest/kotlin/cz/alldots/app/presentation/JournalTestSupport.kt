@@ -40,23 +40,29 @@ class FakeJournalRepository : JournalRepository {
         { _, _, _ -> content(PageWrite.Saved("\"v2\"")) }
 
     override suspend fun period(period: JournalPeriod): RepositoryResult<JournalPeriodPage> {
+        heldBack()?.let { return it }
         periodCalls += period
         return onPeriod(period)
     }
 
     override suspend fun ensurePage(period: JournalPeriod): RepositoryResult<String> {
+        heldBack()?.let { return it }
         ensureCalls += period
         return onEnsure(period)
     }
 
-    override suspend fun page(itemId: String): RepositoryResult<PageDocument> = onPage(itemId)
+    override suspend fun page(itemId: String): RepositoryResult<PageDocument> = heldBack() ?: onPage(itemId)
+
+    override fun author(): String? = TestDevice.signedIn
 
     override suspend fun replacePage(
         itemId: String,
         markdown: String,
         etag: String,
         base: String,
+        author: String?,
     ): RepositoryResult<PageWrite> {
+        heldBack()?.let { return it }
         replaced += Triple(itemId, markdown, etag)
         return onReplace(itemId, markdown, etag)
     }

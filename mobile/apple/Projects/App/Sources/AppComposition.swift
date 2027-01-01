@@ -26,7 +26,9 @@ final class AppComposition: ObservableObject {
     /// Whether the bubble is docked in Semp's button of the tab bar or floats.
     let sempDock = SempDock()
     /// The tab the person is on, which the pages the chat opens appear in.
-    var currentTab = AppTab.overview
+    var currentTab = AppTab.overview {
+        didSet { navigation.shownTab = currentTab }
+    }
     /// The models of the tabs not opened yet, made ahead so that they open on their content.
     let preparedTabs: PreparedTabModels
     /// The pause before opening another app, which the process shares: one scene shows its strip.
@@ -57,6 +59,9 @@ final class AppComposition: ObservableObject {
         overviewRouter = AppOverviewRouter(context: navigation)
         calendarRouter = AppCalendarRouter(context: navigation)
         journalRouter = AppJournalRouter(context: navigation)
+        navigation.pagePath = { [weak self] itemId, space in
+            await self?.models(in: space).pagePath(itemId: itemId)
+        }
     }
 
     // MARK: - Spaces
@@ -81,11 +86,6 @@ final class AppComposition: ObservableObject {
         return models.makeInviteePicker(invitesByMail: invitesByMail)
     }
 
-    /// The router of the overview of the shared space `space`, shown on the stack of `tab`.
-    func overviewRouter(inSpace space: String, tab: AppTab) -> AppOverviewRouter {
-        AppOverviewRouter(context: navigation, tab: tab, space: space)
-    }
-
     /// Closes the screens of each project the person loses, and has the screens of each item that moved follow it,
     /// until the surrounding task ends with the scene, which also ends the waits for abandoned deletions.
     func watchLostSpaces() async {
@@ -101,6 +101,7 @@ final class AppComposition: ObservableObject {
         for await id in lost.ids() {
             sempChat.closeSpace(id)
             navigation.closeSpace(id, name: lost.projectName(of: id))
+            await notifications?.removeDelivered(ofSpace: id)
         }
     }
 

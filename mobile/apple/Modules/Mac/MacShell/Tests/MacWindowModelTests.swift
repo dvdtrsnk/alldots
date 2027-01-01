@@ -268,7 +268,7 @@ final class MacWindowModelTests: XCTestCase {
         let window = window(.inbox)
         XCTAssertEqual(offered(window), [.close, .duplicate, .pin])
         window.newTab(.trash)
-        XCTAssertEqual(offered(window), [.close, .closeOthers, .duplicate, .pin, .toNewWindow])
+        XCTAssertEqual(offered(window), [.close, .closeOthers, .duplicate, .pin, .toSplit, .toNewWindow])
         window.selectTab(number: 1)
         XCTAssertEqual(offered(window), MacTabCommand.Kind.allCases)
         window.activeTabCommands.first { $0.id == .closeRight }?.run()
@@ -329,5 +329,21 @@ extension MacWindowModelTests {
         navigation.leave()
         XCTAssertEqual(other.current.destination, .recordings)
         XCTAssertEqual(window.current.destination, .inbox)
+    }
+}
+
+// MARK: - Showing a page
+extension MacWindowModelTests {
+
+    func testShowingAPageClosesThePeekAndKeepsThePageOfTheSameItem() {
+        let window = window(.inbox)
+        window.open(.collectionItem(id: "n", databaseKey: nil))
+        window.open(.item(kind: .task, id: "t"), .peek)
+        window.showPage(.collectionItem(id: "n", databaseKey: "notes", spaceId: "s"))
+        XCTAssertNil(window.activeTab.peek)
+        XCTAssertEqual(history(window), [.inbox, .collectionItem(id: "n", databaseKey: nil)])
+        window.showPage(.item(kind: .task, id: "t"))
+        let kept = MacDestination.collectionItem(id: "n", databaseKey: nil)
+        XCTAssertEqual(history(window), [.inbox, kept, .item(kind: .task, id: "t")])
     }
 }

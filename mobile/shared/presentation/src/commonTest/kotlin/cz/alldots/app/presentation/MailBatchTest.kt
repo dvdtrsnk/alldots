@@ -20,7 +20,7 @@ import kotlin.test.assertTrue
 /** Changes of several threads of the list at once. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class MailBatchTest : MainDispatcherTest() {
-    private val undo = UndoCenter()
+    private val undo = UndoCenter { TestDevice.signedIn }
     private val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 10)
 
     private fun viewModel(mail: ScriptedMailRepository, start: MailListStart = MailListStart()) = MailViewModelFactory(
@@ -85,6 +85,32 @@ class MailBatchTest : MainDispatcherTest() {
         assertEquals(listOf(UndoKind.MARK_MAIL, UndoKind.FLAG_MAIL), kinds)
         assertEquals(listOf("a" to true, "c" to true, "a" to false, "c" to false), mail.read.asked)
         assertEquals(listOf("a" to true, "b" to true, "a" to false, "b" to false), mail.flag.asked)
+        vm.close()
+    }
+
+    @Test fun `a batch answered after another account signed in leaves no step`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val mail = repository(
+            read = MailCall(
+                {
+                    gate.await()
+                    mailDone(false)()
+                },
+            ),
+        )
+        val vm = viewModel(mail)
+        val kinds = kinds()
+        runCurrent()
+        vm.onAction(MailThreadsAction.SetRead(listOf("a", "c"), read = true))
+        runCurrent()
+        TestDevice.signedIn = "other"
+        gate.complete(Unit)
+        runCurrent()
+        undo.undo()
+        runCurrent()
+        // The server saw the first thread alone, and nothing of an undo.
+        assertEquals(1, mail.read.count)
+        assertEquals(emptyList(), kinds)
         vm.close()
     }
 

@@ -1,6 +1,7 @@
 import type { RiskClass } from "@alldots/shared";
 import type { PoolClient } from "pg";
 import * as databasesStore from "../chokePoint/databasesStore.js";
+import { requireSingleRow } from "../db/pool.js";
 import { ValidationError } from "../errors.js";
 import { MCP_SERVERS_MODULE_ID } from "../seed/mcpModuleKeys.js";
 import {
@@ -76,6 +77,33 @@ export function countEffectiveMcpGrants(rows: ReadonlyArray<Pick<McpToolGrantFor
   return { effective: rows.filter((row) => row.effective).length, total: rows.length };
 }
 
+/**
+ * The tools the page of a project lists: the active registrations of a server that is not in the trash, each joined
+ * with its server and its grant. `$1` is the database of MCP servers; `grantOfProject` is the condition on
+ * `g.project_item_id`, written by this module.
+ */
+function listedToolsSql(grantOfProject: string): string {
+  return `FROM mcp_tool_registrations r
+       JOIN items s ON s.database_id = $1 AND s.id = r.mcp_server_item_id AND s.deleted_at IS NULL
+       LEFT JOIN project_mcp_grants g ON g.mcp_tool_registration_id = r.id AND g.project_item_id ${grantOfProject}
+       LEFT JOIN mcp_server_connection_state c ON c.mcp_server_item_id = r.mcp_server_item_id
+      WHERE r.active = true`;
+}
+
+/** The tools the pages of the projects show as switched on, one for each project and tool. */
+export async function countGrantedMcpToolsOfProjects(
+  client: PoolClient,
+  projectItemIds: readonly string[],
+): Promise<number> {
+  const mcpServersDatabase = await databasesStore.getDatabaseByModuleId(client, MCP_SERVERS_MODULE_ID);
+  if (!mcpServersDatabase) return 0;
+  const { rows } = await client.query<{ total: number }>(
+    `SELECT count(*) FILTER (WHERE g.granted)::int AS total ${listedToolsSql("= ANY($2::uuid[])")}`,
+    [mcpServersDatabase.id, projectItemIds],
+  );
+  return requireSingleRow(rows, "granted tools count").total;
+}
+
 export async function listMcpToolGrantsForProject(
   client: PoolClient,
   projectItemId: string,
@@ -93,11 +121,7 @@ export async function listMcpToolGrantsForProject(
             COALESCE(g.granted, false) AS granted,
             to_char(c.last_connected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS last_connected_at,
             c.last_error_reason
-       FROM mcp_tool_registrations r
-       JOIN items s ON s.database_id = $1 AND s.id = r.mcp_server_item_id AND s.deleted_at IS NULL
-       LEFT JOIN project_mcp_grants g ON g.mcp_tool_registration_id = r.id AND g.project_item_id = $2
-       LEFT JOIN mcp_server_connection_state c ON c.mcp_server_item_id = r.mcp_server_item_id
-      WHERE r.active = true
+       ${listedToolsSql("= $2")}
       ORDER BY s.properties ->> 'name', r.tool_name, r.id`,
     [mcpServersDatabase.id, projectItemId],
   );

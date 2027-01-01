@@ -2,6 +2,12 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.JournalPeriodType
+import cz.alldots.app.domain.SempChangeKind
+import cz.alldots.app.domain.SempChangeMarks
+import cz.alldots.app.domain.SempReview
+import cz.alldots.app.domain.SempReviewMark
+import cz.alldots.app.domain.SempReviewSegment
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.note.NOTE_MAX_INDENT
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -239,6 +245,65 @@ class NoteEditorViewModelTest : NoteEditorTest() {
         vm.close()
     }
 
+    @Test fun `a change that waited is written for the account it was typed for`() = runTest(dispatcher) {
+        val vm = loaded()
+        val first = CompletableDeferred<Unit>().also { pages.replaceHold = it }
+        typed(vm, 1, "First")
+        vm.onAction(NoteEditorAction.SetRuns(vm.block(1).id, listOf(NoteEditorRun("Second"))))
+        vm.close()
+        pages.signedIn = "other"
+        first.complete(Unit)
+        settle()
+        assertEquals(listOf<String?>("me", "me"), pages.authors)
+    }
+
+    @Test fun `a Journal period gets no page once another account is signed in`() = runTest(dispatcher) {
+        journal.onPeriod = { content(periodPage(it, markdown = null, itemId = null)) }
+        val vm = loaded(NoteEditorSource.Journal(JournalPeriodKind.DAY, "2026-11-19"))
+        vm.onAction(NoteEditorAction.SetRuns(vm.block(0).id, listOf(NoteEditorRun("Mine"))))
+        pages.signedIn = "other"
+        settle()
+        assertEquals(emptyList(), journal.ensureCalls)
+        assertEquals(emptyList(), pages.authors)
+        assertEquals(FailureKind.UNAUTHORIZED, vm.state.value.problemFailure)
+        assertFalse(vm.state.value.saving)
+        vm.close()
+    }
+
+    @Test fun `an editor still open after a new sign-in writes nothing`() = runTest(dispatcher) {
+        val vm = loaded()
+        typed(vm, 1, "First")
+        pages.signedIn = "me again"
+        typed(vm, 1, "Second")
+        assertEquals(listOf<String?>("me", "me"), pages.authors)
+        assertEquals(NOTE_PAGE.replace("First idea", "First"), pages.markdown["p1"])
+        assertEquals(FailureKind.UNAUTHORIZED, vm.state.value.problemFailure)
+        vm.close()
+    }
+
+    @Test fun `a text that was not written stays its author's whoever types on`() = runTest(dispatcher) {
+        val vm = loaded()
+        pages.failing = "replace"
+        typed(vm, 1, "First")
+        pages.signedIn = "other"
+        typed(vm, 1, "First and more")
+        assertEquals(listOf<String?>("me", "me"), pages.authors)
+        vm.close()
+    }
+
+    @Test fun `a title that waited is not given for another account`() = runTest(dispatcher) {
+        val vm = loaded()
+        val first = CompletableDeferred<Unit>().also { pages.renameGate = it }
+        vm.onAction(NoteEditorAction.SetTitle("First"))
+        vm.onAction(NoteEditorAction.SetTitle("Second"))
+        runCurrent()
+        vm.close()
+        pages.signedIn = "other"
+        first.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("rename p1 First"), pages.calls.filter { it.startsWith("rename") })
+    }
+
     @Test fun `a Journal period without a page is created only by its first change`() = runTest(dispatcher) {
         journal.onPeriod = { content(periodPage(it, markdown = null, itemId = null)) }
         journal.onEnsure = {
@@ -281,5 +346,155 @@ class NoteEditorViewModelTest : NoteEditorTest() {
         assertEquals(2, vm.state.value.blocks.size)
         assertTrue(pages.calls.isEmpty())
         vm.close()
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class NoteEditorReviewTest : NoteEditorTest() {
+    private val marks = SempChangeMarks()
+
+    private fun review(added: String) = SempReview(
+        "p1",
+        "d1",
+        "pages",
+        Tenant.Personal,
+        "Plan",
+        SempChangeKind.UPDATED,
+        revertible = true,
+        revertedAt = null,
+        properties = emptyList(),
+        segments = listOf(SempReviewSegment(SempReviewMark.ADDED, added)),
+    )
+
+    private fun TestScope.editor() = NoteEditorViewModel(
+        NoteEditorSource.Page("p1", titleEditable = true),
+        pages,
+        journal,
+        NoteEditorSettings(saveDelayMillis = 700, now = { "NOW" }),
+        changeMarks = marks,
+    ).also { runCurrent() }
+
+    private fun TestScope.marked(added: String = "new line"): NoteEditorViewModel {
+        val vm = editor()
+        marks.show("a1", "p1")
+        marks.loaded(marks.current.value!!, review(added))
+        runCurrent()
+        return vm
+    }
+
+    private fun NoteEditorViewModel.added() =
+        state.value.blocks.filter { it.id in state.value.review!!.added }
+            .map { block -> block.runs.joinToString("") { it.text } }
+
+    @Test fun `marks that came before the reread find their blocks after it`() = runTest(dispatcher) {
+        pages.put("p1", "kept")
+        val vm = marked()
+        assertEquals(emptyList(), vm.added())
+
+        pages.put("p1", "kept\n\nnew line")
+        vm.onAction(NoteEditorAction.Refresh)
+        runCurrent()
+
+        assertEquals(listOf("new line"), vm.added())
+        vm.close()
+    }
+
+    @Test fun `a marked block keeps its mark while it is rewritten`() = runTest(dispatcher) {
+        pages.put("p1", "kept\n\nnew line")
+        val vm = marked()
+
+        typed(vm, 1, "rewritten")
+
+        assertEquals(listOf("rewritten"), vm.added())
+        marks.end()
+        runCurrent()
+        assertNull(vm.state.value.review)
+        vm.close()
+    }
+
+    @Test fun `a page changed while it was marked shows its new text once the marks end`() = runTest(dispatcher) {
+        pages.put("p1", "kept\n\nnew line")
+        val vm = marked()
+        pages.put("p1", "kept")
+
+        marks.end()
+        runCurrent()
+
+        assertEquals(listOf("kept"), vm.texts())
+        vm.close()
+    }
+
+    @Test fun `closing the marked page ends the marks even before they were read`() = runTest(dispatcher) {
+        pages.put("p1", "kept")
+        val vm = NoteEditorViewModel(
+            NoteEditorSource.Page("p1", titleEditable = true),
+            pages,
+            journal,
+            NoteEditorSettings(),
+            changeMarks = marks,
+        )
+        runCurrent()
+        marks.show("a1", "p1")
+        runCurrent()
+
+        vm.close()
+        runCurrent()
+
+        assertNull(marks.current.value)
+    }
+
+    @Test fun `marks asked for after those the closed editor drew stay`() = runTest(dispatcher) {
+        pages.put("p1", "kept")
+        val vm = marked()
+
+        marks.show("a2", "p1")
+        runCurrent()
+        vm.close()
+        runCurrent()
+
+        assertEquals("a2", marks.current.value?.messageId)
+    }
+
+    @Test fun `marks end with the last editor that shows them`() = runTest(dispatcher) {
+        pages.put("p1", "kept")
+        val first = marked()
+        val second = editor()
+
+        first.close()
+        marks.closed("p1")
+        runCurrent()
+        assertEquals("a1", marks.current.value?.messageId)
+
+        second.close()
+        runCurrent()
+        assertNull(marks.current.value)
+    }
+
+    @Test fun `a change written after its editor closed does not keep the marks`() = runTest(dispatcher) {
+        pages.put("p1", "kept")
+        val first = marked()
+        val second = editor()
+        val hold = CompletableDeferred<Unit>()
+        pages.replaceHold = hold
+        first.onAction(NoteEditorAction.SetRuns(first.block(0).id, listOf(NoteEditorRun("mine"))))
+
+        first.close()
+        runCurrent()
+        hold.complete(Unit)
+        runCurrent()
+        assertEquals("mine", pages.markdown["p1"])
+        second.close()
+        runCurrent()
+
+        assertNull(marks.current.value)
+    }
+
+    @Test fun `the path of a page that could not be read is unknown`() = runTest(dispatcher) {
+        val factory = NoteEditorViewModelFactory(pages, journal)
+        assertEquals(emptyList(), factory.pagePath("p1"))
+
+        pages.failing = "info"
+
+        assertNull(factory.pagePath("p1"))
     }
 }

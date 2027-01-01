@@ -4,6 +4,7 @@ package cz.alldots.app.domain
  * The reading half of the generic item API of the server: the schema, queries over any database, one item with its
  * values, links and relations, its page and its blobs. Every method answers an expected failure as a value.
  */
+@Suppress("TooManyFunctions") // The reads of the generic item API.
 interface CollectionReads {
     /** The databases and their properties; the answer is kept until [refreshSchema] asks for it again. */
     suspend fun schema(): RepositoryResult<CollectionSchema>
@@ -17,6 +18,13 @@ interface CollectionReads {
     val withNotedOptions: (CollectionDatabase) -> CollectionDatabase get() = { it }
 
     suspend fun query(database: CollectionDatabase, query: CollectionQuery): RepositoryResult<CollectionPage>
+
+    /**
+     * The relation a new item of [database] in a list of [scope] is linked by, as the property's key and the item's id;
+     * `null` for a list of everything and for one whose filter names no relation a creation may set.
+     */
+    fun relationOfNew(database: CollectionDatabase, scope: CollectionScope): Pair<String, String>? =
+        (scope as? CollectionScope.Related)?.let { it.propertyKey to it.itemId }
 
     /** The choices of each property in [propertyKeys] under [query]'s filter, each facet ignoring its own selection. */
     suspend fun facets(
@@ -54,6 +62,7 @@ interface CollectionReads {
  * The writing half of the generic item API, with the choices of a property that the items' values pick from; each
  * method answers an expected failure as a value.
  */
+@Suppress("TooManyFunctions") // Each write of an item is a function.
 interface CollectionWrites : PropertyWrites, ProjectTreeWrites {
     /** Creates an item with its title and, optionally, one relation (a file of a project). */
     suspend fun create(
@@ -100,8 +109,27 @@ interface CollectionWrites : PropertyWrites, ProjectTreeWrites {
 
     suspend fun delete(itemId: String): RepositoryResult<Unit>
 
-    /** Replaces the item's page when [etag] is still the page's current version. */
-    suspend fun replacePage(itemId: String, markdown: String, etag: String): RepositoryResult<PageContent>
+    /** Whether a written page is kept on the device until the server holds it, merged with what changed elsewhere. */
+    val keepsPages: Boolean get() = false
+
+    /**
+     * Names the account signed in now, `null` when nobody is: what is written later for the person who wrote it is
+     * handed over with this name. Signing in again gives another name, also to the same person.
+     */
+    fun author(): String?
+
+    /**
+     * Writes the item's page [markdown], made from the Markdown [base] read at the version [etag], which goes to the
+     * server as it was read. Without [keepsPages] a page that is at another version answers [PageWrite.Conflict].
+     * A text of another [author] than the account signed in once its turn comes is neither sent nor kept, and fails.
+     */
+    suspend fun replacePage(
+        itemId: String,
+        markdown: String,
+        etag: String,
+        base: String,
+        author: String? = author(),
+    ): RepositoryResult<PageWrite>
 
     /** Uploads a file into the Files collection, optionally attached to an item through one of its relations. */
     suspend fun upload(

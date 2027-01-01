@@ -261,6 +261,7 @@ import {
   remindersResyncRestoreHook,
   remindersResyncUpdateHook,
   remindersResyncPersonalWriteHook,
+  resyncRemindersOfFormerMember,
 } from "./calendar/remindersResyncHooks.js";
 import {
   calendarSubscriptionUrlTransform,
@@ -819,6 +820,8 @@ registerMembershipEndHook(eraseRecordsOfMember);
 registerAccountErasureHook(queueAccountErasure);
 // A member who goes loses where they had the shared project.
 registerMembershipEndHook(forgetPlacesOfMember);
+// The devices of a member who goes drop the reminders of the space.
+registerMembershipEndHook(resyncRemindersOfFormerMember);
 for (const hook of itemRestoreHooks) registerItemRestoreHook(hook);
 for (const hook of itemPurgeHooks) registerItemPurgeHook(hook);
 for (const hook of relationEdgeWriteHooks) registerRelationEdgeWriteHook(hook);

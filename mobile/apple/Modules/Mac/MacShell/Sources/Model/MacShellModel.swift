@@ -203,6 +203,8 @@ public final class MacShellModel: ObservableObject {
     func register(_ window: MacWindowModel) {
         windows.removeAll { $0.window == nil }
         windows.append(WeakWindow(window: window))
+        // A restored window brings titles that no visit of this run has named.
+        moves.tellNames()
     }
 
     var openWindows: [MacWindowModel] { windows.compactMap(\.window) }
@@ -251,8 +253,8 @@ public final class MacShellModel: ObservableObject {
             guard let found = content?.collections.first(where: { $0.databaseId == databaseId }) else { return nil }
             return MacPageHint(title: found.name, icon: .collection(found))
         case .start, .inbox, .journal, .calendar, .invitations, .tasks, .item, .meeting, .collection, .note, .mail,
-             .mailThread, .mailCompose, .projectMailSignals, .projectMail, .semp, .projectAgent, .habits, .habit,
-             .sleep, .recordings, .transcript, .trash, .settings, .pending: return nil
+             .mailThread, .mailCompose, .projectMailSignals, .projectMail, .semp, .projectAgent, .habits,
+             .habit, .sleep, .recordings, .transcript, .trash, .settings, .pending: return nil
         }
     }
 }

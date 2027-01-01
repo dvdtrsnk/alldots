@@ -77,7 +77,8 @@ extension SharedItemScreenModel {
             refusal: state.refusal.map(LockRefusal.init),
             returnedPages: state.returnedPages.map {
                 CoreKit.ReturnedPage(id: $0.id, title: $0.title, createdAt: $0.createdAt)
-            }
+            },
+            changesMarked: state.changesMarked
         )
     }
 
@@ -171,7 +172,8 @@ extension SharedItemScreenModel {
 
     static func pageAction(_ action: ItemAction.Page) -> any SharedSDK.ItemAction {
         switch action {
-        case .save(let markdown): SharedSDK.ItemActionPageSave(markdown: markdown)
+        case .save(let markdown, let version, let base):
+            SharedSDK.ItemActionPageSave(markdown: markdown, version: version, base: base)
         case .reload: SharedSDK.ItemActionPageReload.shared
         }
     }
@@ -269,7 +271,12 @@ extension SharedItemScreenModel {
         case .conflict: status = .conflict
         case .error: status = .error
         }
-        return PageView(status: status, markdown: page.markdown, failure: page.failure.map(FailureKind.init))
+        return PageView(
+            status: status,
+            markdown: page.markdown,
+            failure: page.failure.map(FailureKind.init),
+            version: page.version
+        )
     }
 
     static func preview(_ preview: SharedSDK.PreviewView) -> PreviewView {

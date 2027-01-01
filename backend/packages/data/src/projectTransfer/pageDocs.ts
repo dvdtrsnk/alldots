@@ -119,6 +119,19 @@ export async function readPageSources(client: PoolClient, itemIds: readonly stri
 }
 
 /**
+ * Unties the documents of the items from them; each says whose it was and keeps its rows. Returns how many there were,
+ * which may be none.
+ */
+export async function detachDocs(client: PoolClient, itemIds: readonly string[]): Promise<number> {
+  const { rowCount } = await client.query(
+    `UPDATE docs SET detached_item_id = item_id, item_id = NULL
+      WHERE tenant_id = app_tenant_default() AND item_id = ANY($1::uuid[])`,
+    [itemIds],
+  );
+  return rowCount ?? 0;
+}
+
+/**
  * Locks the documents of the items as their writers do, `doc_snapshots` before `docs`, so no update is confirmed into
  * one of them between its read and the commit.
  */

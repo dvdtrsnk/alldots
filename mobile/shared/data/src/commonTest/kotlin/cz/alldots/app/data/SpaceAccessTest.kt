@@ -65,7 +65,8 @@ class SpaceAccessTest {
 
     private fun list() = """{"spaces":[${
         roles.entries.joinToString(",") { (id, role) ->
-            """{"id":"$id","role":"$role","timezone":"UTC","name":"S","locale":"en"}"""
+            """{"id":"$id","role":"$role","timezone":"UTC","name":"S","locale":"en",""" +
+                """"project":{"id":"p-$id","name":"S"}}"""
         }
     }]}"""
 

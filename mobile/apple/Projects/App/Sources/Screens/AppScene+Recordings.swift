@@ -15,7 +15,7 @@ extension AppScene {
             recordingsView(tab: tab, space: space, composition: composition)
         case .transcript(let recordingId, let tab, let space):
             transcriptView(recordingId: recordingId, tab: tab, space: space, composition: composition)
-        case .pending, .profile, .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan,
+        case .pending, .profile, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan,
              .sleepNight, .calendars, .invitations, .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders,
              .mailCompose, .projectMail, .projectMailThread, .projectMailSignals, .sempProjectAgent, .sempSpaceRun,
              .sempStatus, .appBlockingSettings,

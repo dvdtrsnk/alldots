@@ -2,7 +2,6 @@ package cz.alldots.app.sdk
 
 import cz.alldots.app.core.AppPlatform
 import cz.alldots.app.core.AudioPlayer
-import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.core.DeviceInfo
 import cz.alldots.app.core.InMemoryPushSubscriptionStorage
 import cz.alldots.app.core.InMemoryServerEnvironmentStorage
@@ -24,7 +23,6 @@ import cz.alldots.app.data.HttpAuthRepository
 import cz.alldots.app.data.HttpCollectionReads
 import cz.alldots.app.data.HttpCollectionWrites
 import cz.alldots.app.data.HttpEventMergeRepository
-import cz.alldots.app.data.HttpEventSharingRepository
 import cz.alldots.app.data.HttpHabitsRepository
 import cz.alldots.app.data.HttpInboxRepository
 import cz.alldots.app.data.HttpInboxSpaceRepository
@@ -42,15 +40,16 @@ import cz.alldots.app.data.MergedOverviewRepository
 import cz.alldots.app.data.MergedTaskRepository
 import cz.alldots.app.data.OfflineLayer
 import cz.alldots.app.data.OfflineWarmup
+import cz.alldots.app.data.RecordingOutbox
 import cz.alldots.app.data.SharedContent
 import cz.alldots.app.data.SyncSocket
 import cz.alldots.app.data.WarmupMerge
 import cz.alldots.app.data.WorkData
+import cz.alldots.app.data.lastingIds
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.EventMergeRepository
-import cz.alldots.app.domain.EventSharing
 import cz.alldots.app.domain.InMemoryRecentSearches
 import cz.alldots.app.domain.InboxSpaces
 import cz.alldots.app.domain.ItemChanges
@@ -69,6 +68,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.RevokePushSubscription
 import cz.alldots.app.domain.SearchEverything
 import cz.alldots.app.domain.SearchEverywhere
+import cz.alldots.app.domain.SempChangeMarks
 import cz.alldots.app.domain.ServerEnvironments
 import cz.alldots.app.domain.SessionStatus
 import cz.alldots.app.domain.SpaceSearch
@@ -96,6 +96,7 @@ import cz.alldots.app.presentation.InviteeViewModelFactory
 import cz.alldots.app.presentation.ItemDetailsViewModel
 import cz.alldots.app.presentation.ItemViewModel
 import cz.alldots.app.presentation.LoginViewModel
+import cz.alldots.app.presentation.Microphone
 import cz.alldots.app.presentation.OverviewViewModel
 import cz.alldots.app.presentation.OverviewViewModelFactory
 import cz.alldots.app.presentation.PlayerSeats
@@ -140,16 +141,16 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * empties it as well. The window reads that set ahead of its screens ([OfflineWarmup]) when it starts with a session
  * and when the connection comes back. `null` keeps nothing and every request goes to the server
  * (docs/adr/2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect.md).
- * [device] is recorded by the server at sign-in. [recorder] and [player] are the device's
- * microphone and speaker; the defaults have neither. [pushSubscriptions] holds the id of this device's push
+ * [device] is recorded by the server at sign-in. [microphone] is the one owner of the
+ * device's microphone, the same object for every window of the process, and [player] the speaker; the defaults have
+ * neither. [pushSubscriptions] holds the id of this device's push
  * subscription, which [DevicePushSDK] registers; signing out revokes it before the server ends the session. [wake]
  * and [sleepAlarms] are the process's wake missions and sleep alarm sync of that [DevicePushSDK], which the sleep
  * screens of every window share; [debugAlarms] are the alarms of the debug tool, which ring through the same device
  * alarms. [serverEnvironments] keeps which deployment the sign-in goes to (the user defaults on Apple); the default is
  * production, forgotten with the process. [previewServerUrl] gives the address of a preview build's backend and is
  * called when a request goes there; with it the sign-in goes there until another deployment is chosen, and without it
- * that deployment is not offered. With [offersSpaces] off, for an app that has no screens of the shared spaces, no
- * screen of the personal tenant lists, merges in or offers anything of a space ([offeredSpaces]).
+ * that deployment is not offered.
  *
  * The sync socket of the window ([sync]) tells the calendar, invitation and mailbox screens of this SDK, and an
  * open event's or task's Podrobnosti sheet, when the server changed what they show; a change of any other item
@@ -162,7 +163,7 @@ class HomeSDK(
     sessionStorage: SessionStorage = InMemorySessionStorage(),
     device: DeviceInfo =
         DeviceInfo(AppPlatform.IOS, "00000000-0000-4000-8000-000000000000", "Device", "iphone", "0", "0"),
-    private val recorder: AudioRecorder = UnavailableAudioRecorder(),
+    private val microphone: Microphone = Microphone(UnavailableAudioRecorder()),
     player: AudioPlayer = UnavailableAudioPlayer(),
     pushSubscriptions: PushSubscriptionStorage = InMemoryPushSubscriptionStorage(),
     cacheDirectory: String? = null,
@@ -172,7 +173,6 @@ class HomeSDK(
     debugAlarms: DebugAlarms? = null,
     serverEnvironments: ServerEnvironmentStorage = InMemoryServerEnvironmentStorage(),
     previewServerUrl: (() -> String)? = null,
-    offersSpaces: Boolean = true,
 ) {
     private val repository = InMemoryPlaceholderRepository()
     private val offline: OfflineLayer? = dataDirectory?.let(OfflineLayer::shared)
@@ -192,6 +192,10 @@ class HomeSDK(
         offline = offline,
     )
 
+    // The takes the device keeps; what is the person's own of them goes out through this window.
+    private val recordingOutbox: RecordingOutbox? =
+        offline?.let(RecordingOutbox::of)?.also { it.attach(auth.api) }
+
     private val threadLists: MailThreadListCache =
         cacheDirectory?.let { FileMailThreadListCache(it, auth.api) } ?: NoMailThreadListCache()
 
@@ -205,11 +209,11 @@ class HomeSDK(
         )
     private val collectionReads = HttpCollectionReads(auth.api)
 
-    private val spacesRepository = auth.api.offeredSpaces(offersSpaces)
+    private val spacesRepository = HttpSpacesRepository(auth.api)
 
     /** The shared projects among the person's own, what each tenant holds, and the move of an item between them. */
     internal val shared: SharedContent =
-        SharedContent(auth.api, spacesRepository, offersSpaces) { space(it).api }
+        SharedContent(auth.api, spacesRepository) { space(it).api }
 
     init {
         // Unconfined, so that a lost space is forgotten before whoever found it out goes on.
@@ -219,23 +223,18 @@ class HomeSDK(
     }
 
     private val collectionViewReads: CollectionReads =
-        if (offersSpaces) MergedCollectionReads(Tenant.Personal, collectionReads, shared) else collectionReads
+        MergedCollectionReads(Tenant.Personal, collectionReads, shared)
 
-    private val overviewRepository: OverviewRepository = HttpOverviewRepository(auth.api).let { personal ->
-        if (offersSpaces) MergedOverviewRepository(personal, shared) else personal
-    }
+    private val overviewRepository: OverviewRepository =
+        MergedOverviewRepository(HttpOverviewRepository(auth.api), shared)
 
     init {
         val threads = HttpMailRepository(auth.api)
         val mailLists = SyncMailThreadList(threads, threads, threadLists)
-        val merged = if (offersSpaces) {
-            WarmupMerge(
-                MergedCollectionReads(Tenant.Personal, HttpCollectionReads(auth.api), shared),
-                MergedOverviewRepository(HttpOverviewRepository(auth.api), shared),
-            )
-        } else {
-            null
-        }
+        val merged = WarmupMerge(
+            MergedCollectionReads(Tenant.Personal, HttpCollectionReads(auth.api), shared),
+            MergedOverviewRepository(HttpOverviewRepository(auth.api), shared),
+        )
         offline?.warmUpWith(
             OfflineWarmup(
                 auth.api,
@@ -281,9 +280,6 @@ class HomeSDK(
         syncChanges.changesOfSpaces(SyncTopic.ITEMS),
     )
 
-    /** The shared spaces of the person: the list with its invitations, and the settings of one space. */
-    val spaces: SpacesSDK = SpacesSDK.create(auth.api)
-
     /** The sharing of a project and the invitations to projects. */
     val sharing: ProjectSharingSDK = ProjectSharingSDK.create(auth.api)
 
@@ -319,10 +315,12 @@ class HomeSDK(
                 undo,
                 lostSpaces,
                 calendarChanges,
-                recorder,
+                microphone,
                 playerSeats,
                 spaceZones,
                 shared,
+                recordingOutbox,
+                changeMarks = changeMarks,
             )
             if (spaceContents.compareAndSet(current, current + (spaceId to (epoch to created))) &&
                 auth.api.spaceEpoch(spaceId) == epoch
@@ -343,12 +341,22 @@ class HomeSDK(
     )
 
     /** What a shake of the phone takes back: the changes of tasks and the other screens of the window. */
-    val undo: UndoCenter = UndoCenter()
+    val undo: UndoCenter = UndoCenter(auth.api::account)
+
+    private val changeMarks = SempChangeMarks()
 
     private val collectionViewWrites: CollectionWrites = when (val reads = collectionViewReads) {
         is MergedCollectionReads -> MergedCollectionWrites(Tenant.Personal, shared::writesOf, reads, shared)
         else -> HttpCollectionWrites(auth.api, collectionReads)
     }
+
+    private fun personalChoices() = ProjectChoices(
+        Tenant.Personal,
+        shared.catalog,
+        shared.moves,
+        shared.sharedCopies,
+        auth.api.lastingIds,
+    )
 
     /** The generic collection screens: any database's items, and one item of it. */
     val collections: CollectionSDK =
@@ -365,7 +373,9 @@ class HomeSDK(
                 tenants = shared.tenants,
                 personalLinks = shared.personalLinks,
                 returnedPages = shared.returnedPages,
-                choices = ProjectChoices(Tenant.Personal, shared.catalog, shared.moves, shared.sharedCopies),
+                choices = personalChoices(),
+                lastingIds = auth.api.lastingIds,
+                changeMarks = changeMarks,
             ),
         )
 
@@ -401,7 +411,6 @@ class HomeSDK(
         auth,
         sharedChanges,
         auth.api.enabledAppModules,
-        spacesRepository,
         auth.api.lostSpaces,
         mailChanges = syncChanges.changes(SyncTopic.MAIL_THREADS),
     )
@@ -409,14 +418,8 @@ class HomeSDK(
     // The calendar data changes of the window, which its calendar and its Podrobnosti sheets share.
     private val calendarChanges = CalendarChanges()
 
-    // What an event's sheet offers of the spaces; the sheet has neither without them.
-    internal val eventSharing: EventSharing? = if (offersSpaces) {
-        EventSharing(spacesRepository, HttpEventSharingRepository(auth.api)) { space(it).catalog }
-    } else {
-        null
-    }
-    internal val eventMerges: EventMergeRepository? =
-        if (offersSpaces) NamedEventMerges(HttpEventMergeRepository(auth.api), shared.sharedProjects) else null
+    internal val eventMerges: EventMergeRepository =
+        NamedEventMerges(HttpEventMergeRepository(auth.api), shared.sharedProjects)
 
     // The habits of the person's own tenant and of every shared project.
     private val mergedHabits =
@@ -439,9 +442,10 @@ class HomeSDK(
             directoryOf = { space(it).directory },
             lostSpaces = auth.api.lostSpaces,
             spaceChanges = syncChanges.changesOfSpaces(SyncTopic.ITEMS),
-            sharing = eventSharing,
             merges = eventMerges,
-            choices = ProjectChoices(Tenant.Personal, shared.catalog, shared.moves, shared.sharedCopies),
+            choices = personalChoices(),
+            lastingIds = auth.api.lastingIds,
+            changeMarks = changeMarks,
         )
     }
 
@@ -494,7 +498,7 @@ class HomeSDK(
     val journal: JournalSDK = JournalSDK(auth.api, attachmentFiles, shared, spaceZones, syncChanges)
 
     /** The note editor of pages, Journal periods and texts kept elsewhere. */
-    val noteEditor: NoteEditorSDK = NoteEditorSDK(auth.api, pageChanges, undo)
+    val noteEditor: NoteEditorSDK = NoteEditorSDK(auth.api, pageChanges, undo, changeMarks = changeMarks)
 
     /** The sleep plans, night exceptions and settings. */
     val sleep: SleepSDK = SleepSDK(auth.api, wake, sleepAlarms)
@@ -534,6 +538,7 @@ class HomeSDK(
         { spaceId -> space(spaceId).approvals },
         shared,
         { spaceId -> space(spaceId).api },
+        changeMarks = changeMarks,
     )
 
     /** The habits: the series the person tracks, with their streaks and days. */
@@ -546,10 +551,11 @@ class HomeSDK(
     val recordings: RecordingsSDK = RecordingsSDK.create(
         auth.api,
         work.details,
-        recorder,
+        microphone,
         playerSeats,
         shared,
         syncChanges,
+        recordingOutbox,
     )
 }
 

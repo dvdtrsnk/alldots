@@ -7,8 +7,6 @@ extension TasksPage {
 
     /// Opens the card of a new task on the day the list presets, or on `day`, `.some(nil)` for none.
     func beginNew(on day: String?? = nil) {
-        // A member who only reads the shared project creates nothing in it.
-        guard !state.readOnly else { return }
         commit()
         // The card is not part of what a search found.
         if isSearching { closeSearch() }
@@ -226,7 +224,7 @@ extension TasksPage {
         ) {
             beginNew()
         }
-        return (state.readOnly ? [] : [new]) + [
+        return [new] + [
             own("tasks.open", "tasks.menu.open", nil, .open),
             own("tasks.edit", "tasks.menu.edit", MacShortcut("e"), .edit),
             own(
@@ -242,7 +240,7 @@ extension TasksPage {
     }
 
     private var viewCommands: [MacCommand] {
-        TasksTab.offered.enumerated().map { index, tab in
+        TasksTab.allCases.enumerated().map { index, tab in
             MacCommand(
                 "tasks.tab.\(tab.identifier)",
                 title: tab.title,

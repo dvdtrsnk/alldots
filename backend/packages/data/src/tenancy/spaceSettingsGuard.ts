@@ -1,4 +1,4 @@
-// Keeps the one System settings item of a space to its owner's change of the space (`updateSpace`). Its properties
+// Keeps the one System settings item of a space as the seed wrote it. Its properties
 // belong to `SPACE_SETTINGS_OWNER_PROCESS`, and a system database without a user-owned property refuses a person's or an
 // agent's create and patch whole; ownership says nothing about the trash, which the hooks here refuse. The purge
 // takes trashed items only, so it needs no guard.
@@ -13,11 +13,11 @@ import type {
 import { ForbiddenError } from "../errors.js";
 import { SYSTEM_SETTINGS_MODULE_ID } from "../systemSettings.js";
 
-/** Owner of every System settings property of a space. After the seed only `updateSpace` writes them, and only the zone. */
+/** Owner of every System settings property of a space. Nothing writes them after the seed. */
 export const SPACE_SETTINGS_OWNER_PROCESS = "spaceSettings";
 
 const SPACE_SETTINGS_REFUSAL: ItemDeleteApprovalRefusal = {
-  message: "The settings of a space are changed by its owner through the space itself",
+  message: "The settings of a shared project cannot be changed",
   code: "owner_violation",
 };
 

@@ -45,8 +45,7 @@ final class DeviceAlarmsTests: XCTestCase {
             sleepAlarmLedger: ledger,
             wakeStorage: SharedSDK.InMemoryWakeStorage(),
             appPreferencesStorage: SharedSDK.InMemoryAppPreferencesStorage(),
-            dataDirectory: nil,
-            offersSpaces: true
+            dataDirectory: nil
         )
 
         let result = try await sdk.sleepAlarms.signedOut()
@@ -68,8 +67,7 @@ final class DeviceAlarmsTests: XCTestCase {
             sleepAlarmLedger: ledger,
             wakeStorage: SharedSDK.InMemoryWakeStorage(),
             appPreferencesStorage: SharedSDK.InMemoryAppPreferencesStorage(),
-            dataDirectory: nil,
-            offersSpaces: true
+            dataDirectory: nil
         )
 
         let outcome = try await sdk.taskAlarms.signedOut()
@@ -91,8 +89,7 @@ final class DeviceAlarmsTests: XCTestCase {
             sleepAlarmLedger: SharedSDK.InMemorySleepAlarmLedger(),
             wakeStorage: SharedSDK.InMemoryWakeStorage(),
             appPreferencesStorage: SharedSDK.InMemoryAppPreferencesStorage(),
-            dataDirectory: nil,
-            offersSpaces: true
+            dataDirectory: nil
         )
 
         let result = try await sdk.sleepAlarms.sync()

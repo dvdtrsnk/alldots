@@ -15,10 +15,11 @@
   of anybody. A member's link of a copy to a task, and the removal of its link to a task or a project, are ordinary
   relation writes (`docs/architecture/data-model-and-writes.md`, *One write path*).
  
-- The backend assumes the first version: the schema is `0001_baseline.sql`, edited in
-  place with the seed alongside. A second migration file, a backfill, a data cutover, a
-  reconcile of already seeded tenants, or a compatibility shim or reader branch for data
-  an older version wrote is medium (`docs/architecture/migrations-and-seeding.md`).
+- Production holds the owner's real data, so `0001_baseline.sql` (comments included) and
+  the data the seed and the module manifests store are frozen. A change of either, a second migration file, a backfill,
+  a data cutover, a conversion of stored data, a reconcile of already seeded tenants, or a
+  compatibility shim or reader branch for data an older version wrote is medium unless the
+  issue records the owner's consent to it (`docs/architecture/migrations-and-seeding.md`).
  
 - No new abstraction, helper, or config flag beyond what the current issue's Task
   section asks for — speculative generality is a smell, not a virtue.
@@ -108,9 +109,10 @@
   a Semp chat's `space.*` tool names, after the run actor's active `owner` membership; and a
   space named in the body of a personal route or stored in a row of the user's own personal
   tenant, after that user's active membership with the role the operation requires (`owner`
-  for the copy of an MCP server, what is made in the space from a linked mail thread and the
+  for the copy of an MCP server and the
   confirmation of an Inbox card into a space with its settle job and undo, `owner` or `editor` for
-  the attach of an Event and for adding a mail thread or taking it out, any member for a `replyTo`
+  adding a mail thread or taking it out and what is made in the space from a linked mail thread, any
+  member for a `replyTo`
   draft), read again in the space's
   transaction
   (`docs/architecture/tenancy-and-security.md`, *Trusted tenant sources*).

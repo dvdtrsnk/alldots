@@ -71,4 +71,20 @@ describe("agent run operations", () => {
     await expect(operations.getAgentRun("run-1")).rejects.toBeInstanceOf(OperationError);
     await expect(operations.getAgentRun("run-1")).rejects.toMatchObject({ kind: "retryable" });
   });
+
+  it("reads a shared project's run in its space", async () => {
+    const calls: string[] = [];
+    const operations = createAgentRunOperations({
+      baseUrl: "/api",
+      spaceId: "space-1",
+      fetchImpl: async (input) => {
+        calls.push(String(input));
+        return new Response(null, { status: 404 });
+      },
+    });
+
+    await operations.getAgentRun("run-1");
+
+    expect(calls).toEqual(["/api/spaces/space-1/api/agent-runs/run-1"]);
+  });
 });

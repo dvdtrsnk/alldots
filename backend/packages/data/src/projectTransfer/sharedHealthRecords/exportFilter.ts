@@ -1,5 +1,5 @@
 // What the export of a shared project leaves out: the copies of the health records of everybody but the person who asks
-// for it. An archive made before a record is taken out would else outlive its copy.
+// for it, as an archive made before a record is taken out would else outlive its copy, and the documents without an item.
 import type { PoolClient } from "pg";
 import { HEALTH_RECORDS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { SEEDED_OPTIONS } from "./erase.js";
@@ -37,18 +37,23 @@ export async function readWithheldCopies(client: PoolClient, requestedBy: string
   return { itemIds, blobIds: blobs.rows.map((row) => row.blob_id) };
 }
 
-/** By table, the condition on its row `t` that leaves the withheld out; `$n` is the array of ids named by `of`. */
+/**
+ * By table, the condition on its row `t` that leaves the withheld out; `$n` is the array of ids named by `of`. A document
+ * without an item is left out with its content as well: the page of an item that moved to another shared project, and
+ * the pages a transfer prepares.
+ */
 export const WITHHELD_ROWS: Readonly<Record<string, { of: keyof WithheldCopies; keeps: (ids: string) => string }>> = {
   items: { of: "itemIds", keeps: (ids) => `t.id <> ALL(${ids})` },
   item_relations: { of: "itemIds", keeps: (ids) => `t.item_a <> ALL(${ids}) AND t.item_b <> ALL(${ids})` },
-  docs: { of: "itemIds", keeps: (ids) => `(t.item_id IS NULL OR t.item_id <> ALL(${ids}))` },
+  docs: { of: "itemIds", keeps: (ids) => `t.item_id IS NOT NULL AND t.item_id <> ALL(${ids})` },
   ...Object.fromEntries(
     ["doc_updates", "doc_snapshots", "doc_history_updates", "doc_snapshot_history"].map((table) => [
       table,
       {
         of: "itemIds" as const,
         keeps: (ids: string) =>
-          `t.doc_id NOT IN (SELECT d.id FROM docs d WHERE d.tenant_id = t.tenant_id AND d.item_id = ANY(${ids}))`,
+          `t.doc_id IN (SELECT d.id FROM docs d
+                         WHERE d.tenant_id = t.tenant_id AND d.item_id IS NOT NULL AND d.item_id <> ALL(${ids}))`,
       },
     ]),
   ),

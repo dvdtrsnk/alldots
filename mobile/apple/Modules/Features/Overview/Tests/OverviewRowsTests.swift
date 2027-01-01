@@ -112,22 +112,6 @@ final class OverviewRowsTests: XCTestCase {
     }
 
     // MARK: - Shared projects
-    func testTheListedSpacesMakeNoCardOfTheirOwn() {
-        let content = OverviewContent(
-            projects: [OverviewProject(id: "p1", name: "Alldots", color: nil, status: nil)],
-            collections: [
-                OverviewCollection(databaseId: "d1", ownerModuleId: "events", name: "Events", icon: nil, color: nil)
-            ],
-            spaces: [OverviewSpace(id: "s1", name: "Family")]
-        )
-        let sections = OverviewRows.sections(content)
-        XCTAssertEqual(
-            sections.map(\.titleKey),
-            ["overview.section.main", "overview.section.projects", "overview.section.collections"]
-        )
-        XCTAssertFalse(sections.flatMap(\.rows).map(\.target).contains(.space(id: "s1")))
-    }
-
     func testOnlyTheRootOfASharedProjectCarriesTheMark() {
         let rows = OverviewRows.projects(OverviewContent(projects: [
             OverviewProject(id: "p1", name: "Cottage", color: nil, status: nil, isShared: true),
@@ -159,56 +143,6 @@ final class OverviewRowsTests: XCTestCase {
             OverviewRows.unavailableProjects(OverviewContent(unavailableProjects: ["Cottage", "Garden"])),
             ["Cottage", "Garden"].formatted(.list(type: .and))
         )
-    }
-
-    func testTheOverviewOfASpaceHasTheTasksTheRecordingsPinnedProjectsAllProjectsAndTheCollectionsAndNothingElse() {
-        let content = OverviewContent(
-            accountEmail: "me@example.test",
-            inboxPending: 4,
-            mailUnread: 3,
-            problemCount: 2,
-            habitCount: 2,
-            habitsScheduledToday: 1,
-            projects: [OverviewProject(id: "p1", name: "Roof", color: nil, status: "inProgress")],
-            collections: [
-                OverviewCollection(databaseId: "d1", ownerModuleId: "files", name: "Files", icon: nil, color: nil)
-            ],
-            transcriptsEnabled: true,
-            financeEnabled: true,
-            habitsEnabled: true,
-            spaces: [OverviewSpace(id: "s1", name: "Family")],
-            inSpace: true
-        )
-        let sections = OverviewRows.sections(content)
-        XCTAssertEqual(
-            sections.map(\.titleKey),
-            ["overview.section.main", "overview.section.projects", "overview.section.collections"]
-        )
-        let targets = sections.flatMap(\.rows).map(\.target)
-        XCTAssertEqual(
-            targets,
-            [
-                .tasks, .recordings, .allProjects, .project(id: "p1"),
-                .collection(ownerModuleId: "files", databaseId: "d1")
-            ]
-        )
-        let forbidden: [OverviewTarget] = [.inbox, .mail, .habits, .finance, .profile, .space(id: "s1")]
-        for target in forbidden {
-            XCTAssertFalse(targets.contains(target), "\(target) is not offered in a space")
-        }
-        XCTAssertEqual(sections.flatMap(\.rows).map(\.trailing).filter { $0 != .none }, [])
-    }
-
-    func testASpaceOffersItsRecordingsWhateverTheTranscriptsSwitchOfThePersonSays() {
-        for transcripts in [true, false] {
-            let content = OverviewContent(transcriptsEnabled: transcripts, inSpace: true)
-            XCTAssertEqual(OverviewRows.main(content).map(\.target), [.tasks, .recordings], "\(transcripts)")
-        }
-    }
-
-    func testAnEmptySpaceStillOffersItsTasksItsRecordingsAndAllProjects() {
-        let sections = OverviewRows.sections(OverviewContent(inSpace: true))
-        XCTAssertEqual(sections.flatMap(\.rows).map(\.target), [.tasks, .recordings, .allProjects])
     }
 
     // MARK: - Search scopes

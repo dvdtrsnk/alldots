@@ -308,7 +308,7 @@ export function lockAllSpaceMemberships(client: PoolClient, spaceId: string): Pr
 
 /** What only the owner of a space may do, asked by anyone else: 403 `space_owner_required`. */
 export function spaceOwnerRequiredError(): ForbiddenError {
-  return new ForbiddenError("Only the owner of the space may do this", undefined, "space_owner_required");
+  return new ForbiddenError("Only the owner of the shared project may do this", undefined, "space_owner_required");
 }
 
 /** Refuses any role but `owner` with 403 `space_owner_required`. */
@@ -371,7 +371,7 @@ export async function setMembershipRole(
 
 /**
  * Moves a membership whose row the caller holds locked to `left` or `removed`; the row stays. The member's calendar
- * feed link and their active event bindings in the space end with it.
+ * feed link and their active event bindings in the space end with it, and the registered hooks run.
  */
 export async function endMembership(
   client: PoolClient,

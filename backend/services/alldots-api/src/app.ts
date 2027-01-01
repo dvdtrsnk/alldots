@@ -46,6 +46,7 @@ import { createDatabaseRoutes } from "./databasesHandler.js";
 import { createItemRoutes } from "./itemsHandler.js";
 import { createPageChangesRoutes } from "./pageChangesHandler.js";
 import { createSearchRoutes } from "./searchHandler.js";
+import { createMentionRoutes } from "./mentionsHandler.js";
 import { createPropertyRoutes } from "./propertiesHandler.js";
 import { createViewRoutes } from "./viewsHandler.js";
 import {
@@ -165,7 +166,7 @@ export function createResourceRouteDefinitions(
 ): RouteDefinition[] {
   return [
     ...createAccountRoutes(pool, options),
-    ...createSpaceRoutes(pool, throttle),
+    ...createSpaceRoutes(pool),
     ...createSharedProjectRoutes(pool),
     ...createSpaceMembersRoutes(pool, options, throttle),
     ...createProjectSharingRoutes(pool, throttle),
@@ -178,6 +179,7 @@ export function createResourceRouteDefinitions(
     ...createMoveItemRoutes(genericApplicationService, pool),
     ...createPageChangesRoutes(genericApplicationService),
     ...createSearchRoutes(genericApplicationService),
+    ...createMentionRoutes(pool),
     ...createSyncConnectRoutes(pool, options.moduleRegistry),
     ...createBatchReadRoutes(dispatchEntry),
   ];

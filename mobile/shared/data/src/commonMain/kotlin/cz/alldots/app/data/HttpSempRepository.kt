@@ -3,23 +3,38 @@ package cz.alldots.app.data
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SempMentionHit
 import cz.alldots.app.domain.SempMessagesPage
 import cz.alldots.app.domain.SempRefInput
 import cz.alldots.app.domain.SempRefKind
 import cz.alldots.app.domain.SempRepository
+import cz.alldots.app.domain.SempRevertResult
+import cz.alldots.app.domain.SempReview
 import cz.alldots.app.domain.SempSendReceipt
 import cz.alldots.app.domain.SempSendRequest
 import cz.alldots.app.domain.SempThread
 import cz.alldots.app.domain.SempThreadsPage
 import cz.alldots.app.domain.SempThreadsQuery
+import cz.alldots.app.domain.SempUpload
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.spaceId
 import cz.alldots.app.domain.then
 import io.ktor.http.HttpMethod
+import io.ktor.http.encodeURLPathPart
 import kotlinx.serialization.encodeToString
 
 private const val THREADS_PATH = "/api/semp/threads"
 private const val MESSAGES_PAGE_SIZE = 50
+private const val SEMP_MESSAGES_PATH = "/api/semp/messages"
+private const val FILES_PATH = "/api/files"
+private const val FILENAME_HEADER = "X-Filename"
+private const val FILENAME_ENCODING_HEADER = "X-Filename-Encoding"
+private const val MENTIONS_PATH = "/api/mentions"
+private const val MENTIONS_LIMIT = 20
+
+/** A header takes only Latin-1, so the name goes percent-encoded as UTF-8. */
+private fun filenameHeaders(name: String) =
+    listOf(FILENAME_HEADER to name.encodeURLPathPart(), FILENAME_ENCODING_HEADER to "percent")
 
 /**
  * The Semp chats over the backend: `GET /api/semp/threads` for the history, the thread and its messages under
@@ -98,6 +113,28 @@ class HttpSempRepository(
             there.send(HttpMethod.Get, "/api/items/$id").decode<ItemDto>().map { copy(databaseId = it.databaseId) }
         }
     }
+
+    override suspend fun uploadFile(name: String, mimeType: String, bytes: ByteArray): RepositoryResult<SempUpload> =
+        api.upload(FILES_PATH, RawBody(mimeType, bytes), filenameHeaders(name)).decode<SempUploadedDto>()
+            .map { SempUpload(it.id, it.databaseId) }
+
+    override suspend fun mentions(query: String): RepositoryResult<List<SempMentionHit>> =
+        api.send(HttpMethod.Get, MENTIONS_PATH, query = listOf("q" to query, "limit" to MENTIONS_LIMIT.toString()))
+            .decode<SempMentionListDto>()
+            .map { list ->
+                list.results.map {
+                    SempMentionHit(it.itemId, it.databaseId, it.databaseKey, it.title.orEmpty(), it.projectTitle)
+                }
+            }
+
+    override suspend fun review(messageId: String, itemId: String): RepositoryResult<SempReview> =
+        api.send(HttpMethod.Get, "$SEMP_MESSAGES_PATH/$messageId/changes/$itemId").decode<SempReviewDto>().then { dto ->
+            dto.toDomain()?.let { RepositoryResult.Content(it) } ?: RepositoryResult.Failure(FailureKind.INVALID_DATA)
+        }
+
+    override suspend fun revert(messageId: String): RepositoryResult<SempRevertResult> =
+        api.send(HttpMethod.Post, "$SEMP_MESSAGES_PATH/$messageId/revert").decode<SempRevertDto>()
+            .map { it.toDomain() }
 
     override suspend fun retry(threadId: String, messageId: String): RepositoryResult<Unit> =
         api.send(HttpMethod.Post, "$THREADS_PATH/$threadId/messages/$messageId/retry").ignoreBody()

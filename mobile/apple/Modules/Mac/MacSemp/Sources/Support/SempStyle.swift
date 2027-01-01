@@ -23,6 +23,6 @@ extension View {
 
     /// The box around a request, the steps of a run or an item that changed. `tint` marks one that needs attention.
     func sempCard(tint: Color? = nil) -> some View {
-        background((tint ?? .clear).opacity(0.07), in: .rect(cornerRadius: MacMetrics.Radius.medium)).macCard()
+        background((tint ?? .clear).opacity(0.07), in: .rect(cornerRadius: MacMetrics.Radius.card)).macCard()
     }
 }

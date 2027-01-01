@@ -22,7 +22,6 @@ import {
 import { createCalendarTimelineRouteHandler } from "../calendar/timelineRouteHandler.js";
 import { EVENTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { setInvalidationHook, type InvalidationEvent } from "../realtimeHook.js";
-import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { closeMissedOccurrence } from "../tasks/closeMissedOccurrences.js";
@@ -45,6 +44,7 @@ import { readTrail, timeForDay } from "../tasks/taskTrail.js";
 import { countBackendsWaitingForLock } from "../testSupport/lockWaits.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { createSeededSpace } from "../testSupport/spaceFixtures.js";
 
 // The task and event series routes in a space: every call runs in the space's scope as one of its members, and
 // the series keeps each member's personal values out of its template and occurrences.
@@ -99,7 +99,7 @@ async function newSpace(): Promise<Space> {
   const ownerId = (await newUser()).userId;
   const editorId = (await newUser()).userId;
   const viewerId = (await newUser()).userId;
-  const tenantId = await createSpace(pool, { ownerUserId: ownerId, name: "Shared" });
+  const tenantId = await createSeededSpace(pool, { ownerUserId: ownerId, name: "Shared" });
   await runAsSystem("test", () =>
     withTransaction(pool, async (client) => {
       await activateMembership(client, tenantId, editorId, "editor");

@@ -141,7 +141,7 @@ extension NoteEditor {
     }
 
     /// Ticks a to-do, folds a toggle and opens a subpage; any other line becomes a to-do.
-    private func commandEnter() {
+    func commandEnter() {
         guard !rows.isEmpty else { return }
         let row = rows.rows[rows.index(at: textView.selectedRange().location)]
         if row.folds { return toggleFold(row.block.id) }
@@ -232,7 +232,7 @@ extension NoteEditor {
         textView.caretRect(at: location).midY < textView.caretRect(at: 0).maxY
     }
 
-    private func enter() {
+    func enter() {
         let range = textView.selectedRange()
         let caret = rows.caret(at: range.location)
         let enter = NoteEditorAction.typing(

@@ -74,14 +74,6 @@ export const EVENTS_ROUTES: RouteMatrixEntry[] = [
     space: "write",
   },
   {
-    name: "event attach to space",
-    method: "POST",
-    path: `/api/events/${EXAMPLE_ID}/attach-to-space`,
-    surface: "api",
-    public: false,
-    tenancy: "tenant",
-  },
-  {
     name: "event bindings",
     method: "GET",
     path: `/api/events/${EXAMPLE_ID}/bindings`,

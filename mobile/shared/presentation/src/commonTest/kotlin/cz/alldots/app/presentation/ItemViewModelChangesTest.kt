@@ -93,18 +93,18 @@ class ItemViewModelChangesTest : MainDispatcherTest() {
             fake.pageAnswer = { RepositoryResult.Content(PageContent("First", "e1")) }
             val vm = CollectionViewModelFactory(fake, fake, changes).itemViewModel("p1", "projects")
             runCurrent()
-            assertEquals(PageView(PageStatus.READY, "First", null), vm.state.value.page)
+            assertEquals(PageView(PageStatus.READY, "First", null, "e1"), vm.state.value.page)
             fake.pageAnswer = { RepositoryResult.Content(PageContent("Edited elsewhere", "e2")) }
             changes.emit(Unit)
             runCurrent()
-            assertEquals(PageView(PageStatus.READY, "Edited elsewhere", null), vm.state.value.page)
+            assertEquals(PageView(PageStatus.READY, "Edited elsewhere", null, "e2"), vm.state.value.page)
             vm.close()
         }
 
     @Test fun `a change during the first read of an item still loads its page`() = runTest(dispatcher) {
         val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         val vm = itemReadWhileAChangeArrives(changes) { RepositoryResult.Content(projectItem("p1", "Alldots iOS")) }
-        assertEquals(PageView(PageStatus.READY, "First", null), vm.state.value.page)
+        assertEquals(PageView(PageStatus.READY, "First", null, "e1"), vm.state.value.page)
         vm.close()
     }
 
@@ -142,7 +142,7 @@ class ItemViewModelChangesTest : MainDispatcherTest() {
         fake.pageAnswer = { failure(FailureKind.UNAVAILABLE) }
         changes.emit(Unit)
         runCurrent()
-        assertEquals(PageView(PageStatus.READY, "First", null), vm.state.value.page)
+        assertEquals(PageView(PageStatus.READY, "First", null, "e1"), vm.state.value.page)
         vm.close()
     }
 

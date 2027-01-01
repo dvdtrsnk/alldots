@@ -5,6 +5,7 @@ import cz.alldots.app.domain.RepositoryResult
 import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.serializer
 
 /** What a backend call answered: a success with its raw body, or the expected failure it maps to. */
@@ -52,6 +53,15 @@ val ApiJson: Json = Json {
     ignoreUnknownKeys = true
     explicitNulls = false
     encodeDefaults = false
+}
+
+/** [text] as JSON; `null` when there is none or it cannot be read. */
+internal fun parseJson(text: String?): JsonElement? = text?.let {
+    try {
+        ApiJson.parseToJsonElement(it)
+    } catch (_: SerializationException) {
+        null
+    }
 }
 
 /** Decodes a success body as [T]; an unreadable body is [FailureKind.INVALID_DATA], never an exception. */

@@ -266,48 +266,104 @@ export async function insertInlineSchema(
   );
 }
 
-/**
- * The trash stays with the owner, and a trashed row needs a database: one that has any leaves a hidden one behind with
- * the plain columns of the old, so that the trash still shows the rows and gives them back.
- */
+/** The trash stays with the owner: a hidden database, of which `project_transfer_copies` says whose it was. */
 async function keepTrashedRows(
   client: PoolClient,
   spaceTenantId: string,
   databaseIds: readonly string[],
 ): Promise<void> {
+  const kept = await insertCopies(
+    client,
+    spaceTenantId,
+    "database",
+    (await listDatabasesWithTrash(client, databaseIds)).map((id) => ({ id, base: null })),
+  );
+  for (const [original, copy] of kept) await keepTrashIn(client, original, copy, { hidden: true });
+}
+
+/**
+ * The trash of databases that go on to another space stays in this one, each in a database that nothing gives back to the
+ * one that moved. Ends the edges of those rows over its relation columns and to `movedItemIds`, and returns how many
+ * those were.
+ */
+export async function keepTrashInSpace(
+  client: PoolClient,
+  databaseIds: readonly string[],
+  movedItemIds: readonly string[],
+): Promise<number> {
+  const withTrash = await listDatabasesWithTrash(client, databaseIds);
+  if (withTrash.length === 0) return 0;
+  // Before the rows change their database, by which they are found here.
+  const { rowCount } = await client.query(
+    `WITH trashed AS (
+       SELECT id FROM items
+        WHERE tenant_id = app_tenant_default() AND database_id = ANY($1::uuid[]) AND deleted_at IS NOT NULL
+     )
+     DELETE FROM item_relations r USING trashed t
+      WHERE r.tenant_id = app_tenant_default() AND t.id IN (r.item_a, r.item_b)
+        AND (r.item_a = ANY($2::uuid[]) OR r.item_b = ANY($2::uuid[])
+          OR r.relation_definition_id IN (SELECT d.id FROM relation_definitions d
+               JOIN properties p ON p.tenant_id = d.tenant_id AND p.id IN (d.property_id_a, d.property_id_b)
+              WHERE d.tenant_id = app_tenant_default() AND p.database_id = ANY($1::uuid[])))`,
+    [withTrash, movedItemIds],
+  );
+  for (const original of withTrash) await keepTrashIn(client, original, randomUUID(), { hidden: false });
+  return rowCount ?? 0;
+}
+
+async function listDatabasesWithTrash(client: PoolClient, databaseIds: readonly string[]): Promise<string[]> {
   const { rows } = await client.query<{ database_id: string }>(
     `SELECT DISTINCT database_id FROM items
       WHERE tenant_id = app_tenant_default() AND database_id = ANY($1::uuid[]) AND deleted_at IS NOT NULL
       ORDER BY database_id`,
     [databaseIds],
   );
-  const kept = await insertCopies(
-    client,
-    spaceTenantId,
-    "database",
-    rows.map((row) => ({ id: row.database_id, base: null })),
+  return rows.map((row) => row.database_id);
+}
+
+/**
+ * A trashed row needs a database: `copy` is made with the plain columns of `original` and takes the rows in its trash, so
+ * that the trash still shows them and gives them back.
+ */
+async function keepTrashIn(
+  client: PoolClient,
+  original: string,
+  copy: string,
+  { hidden }: { hidden: boolean },
+): Promise<void> {
+  const inserted = await client.query(
+    `INSERT INTO databases (id, name, icon, color, overview_hidden)
+     SELECT $2, name, icon, color, $3 FROM databases WHERE tenant_id = app_tenant_default() AND id = $1`,
+    [original, copy, hidden],
   );
-  for (const [original, copy] of kept) {
-    const inserted = await client.query(
-      `INSERT INTO databases (id, name, icon, color, overview_hidden)
-       SELECT $2, name, icon, color, true FROM databases WHERE tenant_id = app_tenant_default() AND id = $1`,
-      [original, copy],
-    );
-    requireRowCount(inserted, 1, "the database of trashed rows");
+  requireRowCount(inserted, 1, "the database of trashed rows");
+  await client.query(
+    `INSERT INTO properties (database_id, key, name, type, config, locked, owner, owner_process, initial_position)
+     SELECT $2, key, name, type, config, locked, owner, owner_process, initial_position FROM properties
+      WHERE tenant_id = app_tenant_default() AND database_id = $1 AND type NOT IN ('relation', 'rollup')`,
+    [original, copy],
+  );
+  // Only the rows in the trash, so live ones stay with `original`; the constants of this list are what is interpolated.
+  for (const [table, rowId] of [
+    ["item_search_index", "item_id"],
+    ["idempotency_keys", "item_id"],
+  ] as const) {
     await client.query(
-      `INSERT INTO properties (database_id, key, name, type, config, locked, owner, owner_process, initial_position)
-       SELECT $2, key, name, type, config, locked, owner, owner_process, initial_position FROM properties
-        WHERE tenant_id = app_tenant_default() AND database_id = $1 AND type NOT IN ('relation', 'rollup')`,
+      `UPDATE ${table} SET database_id = $2
+        WHERE tenant_id = app_tenant_default() AND ${rowId} IN (SELECT id FROM items
+                WHERE tenant_id = app_tenant_default() AND database_id = $1 AND deleted_at IS NOT NULL)`,
       [original, copy],
     );
-    // The constants of this list are what is interpolated.
-    for (const table of ["items", "item_search_index", "idempotency_keys"]) {
-      await client.query(
-        `UPDATE ${table} SET database_id = $2 WHERE tenant_id = app_tenant_default() AND database_id = $1`,
-        [original, copy],
-      );
-    }
   }
+  // Last: the others find the rows by the database they are still in.
+  requireAffectedRows(
+    await client.query(
+      `UPDATE items SET database_id = $2
+        WHERE tenant_id = app_tenant_default() AND database_id = $1 AND deleted_at IS NOT NULL`,
+      [original, copy],
+    ),
+    "the trashed rows of a database",
+  );
 }
 
 /** A rollup that stays and read a moved database, or a relation that leaves, has nothing to read: it becomes empty. */

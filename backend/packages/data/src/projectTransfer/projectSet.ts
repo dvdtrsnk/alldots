@@ -5,7 +5,7 @@ import type { PoolClient } from "pg";
 import { COMPANIES_MODULE_ID, PEOPLE_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getSelfPersonId } from "../selfPerson.js";
 import { projectSubtreeIdsSql } from "../projects/projectTree.js";
-import { listProjectFiles, type ProjectFiles } from "./projectFiles.js";
+import { listCompanyEdgesOfFormerProjects, listProjectFiles, type ProjectFiles } from "./projectFiles.js";
 import type { TransferPart } from "./parts/part.js";
 import { crossingEdgeSql } from "./returnedValuesStore.js";
 import { readSystemSchema, requireDatabaseId, requireDefinition, type SystemSchema } from "./systemSchema.js";
@@ -29,6 +29,11 @@ export interface ProjectSet {
   companyIds: readonly string[];
   /** The files that something outside the project uses too, sorted; they are copied and stay. */
   fileCopyIds: readonly string[];
+  /**
+   * The edges from moving files to companies that only a project they are taken from gives them: none reaches the space,
+   * neither as a link nor by a copy of the company.
+   */
+  withheldEdgeIds: ReadonlySet<string>;
   /** The owner's own person, of whom only the name is copied. */
   selfPersonId: string | null;
   schema: SystemSchema;
@@ -91,6 +96,7 @@ export async function closeSet(
   const personIds = await listLinked(client, moved, requireDatabaseId(schema, PEOPLE_MODULE_ID));
   const selfPersonId = await getSelfPersonId(client);
   const others = personIds.filter((id) => id !== selfPersonId);
+  const withheld = await listCompanyEdgesOfFormerProjects(client, schema, moved);
   const fresh = (id: string): boolean => !reusedCopies.has(id);
   return {
     rootItemId,
@@ -99,11 +105,12 @@ export async function closeSet(
     itemIds: moved,
     databaseIds: [...databaseIds].sort(),
     fileCopyIds: files.copiedIds.filter(fresh),
+    withheldEdgeIds: new Set(withheld),
     personIds: personIds.filter(fresh),
     // Of a person, only the companies a copy for this project may show.
     companyIds: [
       ...new Set([
-        ...(await listLinked(client, moved, companiesId)),
+        ...(await listLinked(client, moved, companiesId, undefined, withheld)),
         ...(await listLinked(client, others, companiesId, copyProjectId)),
       ]),
     ]
@@ -181,25 +188,26 @@ async function listRowsOf(client: PoolClient, databaseIds: readonly string[]): P
   return ids(rows);
 }
 
-/** With `projectId`, without the links a return of another project made. */
+/** With `projectId`, without the links a return of another project made; never through the edges `without`. */
 export async function listLinked(
   client: PoolClient,
   itemIds: readonly string[],
   databaseId: string,
   projectId?: string,
+  without: readonly string[] = [],
 ): Promise<string[]> {
-  const crossing = projectId === undefined ? "true" : crossingEdgeSql("relation", 3);
+  const crossing = projectId === undefined ? "true" : crossingEdgeSql("relation", 4);
   const { rows } = await client.query<{ id: string }>(
     `SELECT DISTINCT linked.id
        FROM (SELECT item_b AS id FROM item_relations relation
-              WHERE tenant_id = app_tenant_default() AND item_a = ANY($1::uuid[]) AND ${crossing}
+              WHERE tenant_id = app_tenant_default() AND item_a = ANY($1::uuid[]) AND NOT id = ANY($3::uuid[]) AND ${crossing}
              UNION
              SELECT item_a FROM item_relations relation
-              WHERE tenant_id = app_tenant_default() AND item_b = ANY($1::uuid[]) AND ${crossing}) edge
+              WHERE tenant_id = app_tenant_default() AND item_b = ANY($1::uuid[]) AND NOT id = ANY($3::uuid[]) AND ${crossing}) edge
        JOIN items linked ON linked.tenant_id = app_tenant_default() AND linked.id = edge.id
       WHERE linked.database_id = $2 AND linked.deleted_at IS NULL
       ORDER BY linked.id`,
-    projectId === undefined ? [itemIds, databaseId] : [itemIds, databaseId, projectId],
+    projectId === undefined ? [itemIds, databaseId, without] : [itemIds, databaseId, without, projectId],
   );
   return ids(rows);
 }

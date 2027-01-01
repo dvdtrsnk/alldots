@@ -15,6 +15,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlin.random.Random
 
@@ -51,6 +52,9 @@ internal fun nextReconnectDelayMillis(attempt: Int, random: () -> Double): Long 
  * it is asked the list, the changes and the schema of each tenant one after the other. A `spaces` frame reads the list
  * of the spaces again before the offline layer and the screens are told, a `doc:moved` frame records the move of the
  * item ([AuthenticatedApi.movedItems]).
+ *
+ * After each connect and after a `spaces` frame the items the device keeps of a space, or keeps a name of, are asked
+ * about behind the screens ([ItemSweep]), so that one that left its space without being named leaves the device too.
  *
  * After a drop it reconnects with [nextReconnectDelayMillis]. Each successful connect raises every topic once,
  * because the server does not replay what it published while the socket was away. A socket whose session the
@@ -120,7 +124,15 @@ class SyncSocket internal constructor(
     /** The name of the project of a space of [goneSpaces] ([AuthenticatedApi.goneProjectName]). */
     fun goneProjectName(space: String): String? = api.goneProjectName(space)
 
-    private val tenants = SyncTenants(api, changes, offline, appModulesReadTimeoutMillis)
+    /** Each item of a space that the server says is gone ([AuthenticatedApi.goneItems]). */
+    val goneItems: Flow<SpaceItem> get() = api.goneItems
+
+    private val sweep = ItemSweep(api, offline, appModulesReadTimeoutMillis)
+
+    /** The app keeps a name of exactly [items]: after a connect, those the catch-up asks about are read. */
+    fun keepsNamesOf(items: Set<SpaceItem>) = sweep.name(items)
+
+    private val tenants = SyncTenants(api, changes, offline, appModulesReadTimeoutMillis, sweep)
 
     /** Connects, and stays connected until [stop]; does nothing while it already runs. */
     fun start() {
@@ -160,6 +172,7 @@ class SyncSocket internal constructor(
         api.loadedAppModules.refresh(appModulesReadTimeoutMillis)
         val newSchemas = tenants.connected()
         val schemas = launch { tenants.readSchemas(newSchemas) }
+        val asking = launch { sweep.read() }
         val forgetting = launch { api.spaces.lost.collect(tenants::forget) }
         val frames = Frames(this)
         try {
@@ -170,6 +183,7 @@ class SyncSocket internal constructor(
             frames.close()
             forgetting.cancel()
             schemas.cancel()
+            asking.cancel()
         }
     }
 
@@ -178,6 +192,9 @@ class SyncSocket internal constructor(
         private val raised = Channel<Pair<String?, Set<SyncTopic>>>(Channel.UNLIMITED)
         private var following: Job? = null
         private var loading: Job
+
+        /** The sweeps the frames start, which end with the connection: its reconnect does not wait for them. */
+        private val sweeps = Job(connection.coroutineContext.job)
 
         init {
             connection.launch { coalesce(raised) }
@@ -189,7 +206,11 @@ class SyncSocket internal constructor(
             if (parsed == SyncFrame.SpacesChanged) {
                 following?.cancel()
                 // The list is settled before a screen reads, so what came back or is lost is applied first.
-                if (!tenants.followSpaces()) following = connection.launch { followSpacesAgain() }
+                if (tenants.followSpaces()) {
+                    connection.launch(sweeps) { sweep.read() }
+                } else {
+                    following = connection.launch { followSpacesAgain() }
+                }
                 return
             }
             if (parsed is SyncFrame.DocMoved) api.moved(parsed.itemId, space, parsed.movedTo)
@@ -198,6 +219,8 @@ class SyncSocket internal constructor(
             // keeps a list that was read after the frame (the echo of this window's own switch comes this way too).
             if (parsed is SyncFrame.AppModulesChanged && space == null) switched()
             if (space != null) parsed?.mailGone()?.let { gone -> dropMail(space, gone) }
+            // After the mail and the records, which the kept answers tell, and before the windows are told to read.
+            tellDeleted(space, parsed)
             offline?.frameArrived(parsed.keptChange(space))
             if (parsed is SyncFrame.PageChanged) pages.changed(parsed.itemId)
             if (parsed is SyncFrame.DocMoved) pages.changed(parsed.itemId)
@@ -206,6 +229,11 @@ class SyncSocket internal constructor(
                 raised.trySend(space to topics)
                 if (parsed is SyncFrame.DocMoved) raised.trySend(parsed.movedTo.space to topics)
             }
+        }
+
+        private suspend fun tellDeleted(space: String?, frame: SyncFrame?) {
+            val deleted = (frame as? SyncFrame.DatabaseChanged)?.takeIf { it.deleted }?.itemId
+            if (space != null && deleted != null) api.itemGone(space, deleted)
         }
 
         private suspend fun dropMail(space: String, gone: MailGone) {
@@ -227,6 +255,7 @@ class SyncSocket internal constructor(
             raised.close()
             loading.cancel()
             following?.cancel()
+            sweeps.cancel()
         }
     }
 
@@ -236,7 +265,10 @@ class SyncSocket internal constructor(
         while (api.session() != null) {
             delay(reconnectDelay(attempt))
             attempt += 1
-            if (tenants.followSpaces()) return
+            if (tenants.followSpaces()) {
+                sweep.read()
+                return
+            }
         }
     }
 

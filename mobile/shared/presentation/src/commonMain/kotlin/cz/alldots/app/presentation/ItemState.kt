@@ -39,8 +39,11 @@ data class ProjectMailLine(val spaceId: String, val projectId: String, val proje
 
 enum class PageStatus { LOADING, READY, SAVING, CONFLICT, ERROR }
 
-/** The item's own document as Markdown; [failure] explains [PageStatus.ERROR], and `null` there is unexpected. */
-data class PageView(val status: PageStatus, val markdown: String, val failure: FailureKind?)
+/**
+ * The item's own document as Markdown at [version]; [failure] explains [PageStatus.ERROR], and `null` there is
+ * unexpected.
+ */
+data class PageView(val status: PageStatus, val markdown: String, val failure: FailureKind?, val version: String = "")
 
 enum class PreviewStatus { LOADING, READY, ERROR }
 
@@ -180,4 +183,6 @@ data class ItemState(
     val refusal: LockRefusal? = null,
     /** The pages ended sharings left at a person or company of the person's own. */
     val returnedPages: List<ReturnedPage> = emptyList(),
+    /** The page shows what a reply changed in its text, so it is drawn where the changes can be marked. */
+    val changesMarked: Boolean = false,
 )

@@ -15,7 +15,8 @@ final class SharedSempUnsavedMappingTests: XCTestCase {
             SempEntry(SharedSDK.SempEntry(
                 id: "m", role: .user, text: "Hi", systemKey: nil, chips: [], delivery: nil, deliveryFailure: nil,
                 replyPhase: .done, run: nil, changes: [], approvals: [], failure: nil, incomplete: false,
-                canRegenerate: false, handoff: nil, createdAt: createdAt, notTaken: notTaken
+                canRegenerate: false, handoff: nil, createdAt: createdAt, notTaken: notTaken,
+                mentions: [], undo: nil
             ))
         }
         XCTAssertEqual(entry("2026-12-22T10:00:00Z").createdAt, "2026-12-22T10:00:00Z")

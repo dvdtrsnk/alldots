@@ -109,6 +109,16 @@ private extension ItemScreen {
         }
     }
 
+    func markedPage(_ header: ItemHeader) -> MarkedPage {
+        MarkedPage { [makeNote, noteRouter = viewModel.noteRouter] in
+            AnyView(NoteEditorFactory.editor(
+                variant: .light,
+                makeModel: { makeNote(.page(itemId: header.itemId, titleEditable: false)) },
+                router: noteRouter
+            ).id(header.itemId))
+        }
+    }
+
     func loaded(_ state: ItemState, _ header: ItemHeader) -> some View {
         Group {
             if header.databaseKey == DatabaseKey.projects {
@@ -128,6 +138,9 @@ private extension ItemScreen {
                 ItemContent(state: state, header: header, isEditingPage: $isEditingPage, send: viewModel.send)
             }
         }
+        .environment(\.markedPage, state.changesMarked ? markedPage(header) : nil)
+        // The bar with the changes lies over the bottom of the page.
+        .safeAreaPadding(.bottom, state.changesMarked ? 90 : 0)
         .safeAreaInset(edge: .top, spacing: 0) {
             if let record = state.sharedRecord, !record.mine {
                 SharedRecordLine(record: record)
@@ -138,6 +151,7 @@ private extension ItemScreen {
         .refreshesInBackground { viewModel.send(.refresh) }
         .onPreferenceChange(RowSheetShownKey.self) { isShowingRowSheet = $0 }
         .holdsScreen(isShowingSheet)
+        .tellsScreenWrites { [viewModel] in viewModel.isWriting }
         .itemMoveQuestion(
             state.move,
             isReady: !isShowingSheet,

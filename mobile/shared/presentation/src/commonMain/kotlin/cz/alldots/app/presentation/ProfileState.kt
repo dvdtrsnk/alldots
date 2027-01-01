@@ -14,7 +14,6 @@ enum class AccountPage {
     INTERNET_ACCOUNTS,
     APPEARANCE,
     MODULES,
-    SPACES,
 }
 
 /** What the profile asks the app to do: show the screen a row leads to. */

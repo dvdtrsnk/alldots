@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.domain.LastingIds
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.json.JsonElement
 
@@ -21,6 +22,9 @@ internal suspend fun AuthenticatedApi.lastingId(id: String): String {
     val account = session()?.let(::accountKey) ?: return id
     return offline?.store?.queue?.state(account)?.ids?.get(id) ?: id
 }
+
+/** [lastingId] for the screens, which compare on the device an id they were opened with. */
+val AuthenticatedApi.lastingIds: LastingIds get() = LastingIds { lastingId(it) }
 
 /** [this] request with every id of [ids] replaced by the server's id in its path, query, headers and body. */
 internal fun ApiRequest.resolved(ids: Map<String, String>): ApiRequest {

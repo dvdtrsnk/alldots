@@ -9,7 +9,6 @@ import {
   CalendarSyncWriteUnsupportedError,
 } from "../calendar/sync/adapter.js";
 import { MAX_EVENT_PUSH_ATTEMPTS } from "../calendar/sync/eventPushJob.js";
-import { updateSpace } from "../tenancy/updateSpace.js";
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import {
   boundEventWorlds,
@@ -22,6 +21,7 @@ import {
 import { actWhileParked } from "../testSupport/lockWaitFixtures.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { setSeededSpaceProfile } from "../testSupport/spaceFixtures.js";
 
 // The occurrence items of a space series that follows a member's calendar: a provider's exception and an item the
 // space already has for its day, what follows the series and what the provider holds, and which item stands in for a
@@ -220,11 +220,7 @@ describe("a provider's exception of a bound series", () => {
   it("without a zone has the zone of its series, on an opened occurrence and on a new one", async () => {
     const world = await worlds.newWorld();
     // The attached series is in the zone of its member's tenant, which is not the space's.
-    await updateSpace(pool, {
-      actorUserId: world.owner.userId,
-      spaceId: world.space,
-      update: { timezone: "America/New_York" },
-    });
+    await setSeededSpaceProfile(pool, world.space, { timezone: "America/New_York" });
     const floating = { timeZone: null };
     const seriesId = await worlds.attachRemote(world, world.a, weekly("weekly", floating));
     expect((await worlds.stored(seriesId)).properties.timeZone).toBe("Europe/Prague");
@@ -954,11 +950,7 @@ describe("one day of a series written to its calendar", () => {
       series: weekly("weekly", { timeFrom: null, timeTo: null, timeZone: null }),
     });
     const { world, writer, itemId } = stage;
-    await updateSpace(pool, {
-      actorUserId: world.owner.userId,
-      spaceId: world.space,
-      update: { timezone: "America/New_York" },
-    });
+    await setSeededSpaceProfile(pool, world.space, { timezone: "America/New_York" });
     await worlds.edit(world, writer, itemId, { timeFrom: "14:00", timeTo: "14:30" });
 
     expect(await pushDay(stage)).toEqual({ kind: "sent", operation: "update" });

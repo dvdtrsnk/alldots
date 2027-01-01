@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.domain.JournalRepository
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SempChangeMarks
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.note.NotePageRepository
 import kotlinx.coroutines.flow.Flow
@@ -28,12 +29,23 @@ class NoteEditorViewModelFactory(
     undo: UndoCenter? = null,
     private val access: SpaceAccess? = null,
     private val sharedRecord: (suspend (String) -> RepositoryResult<Boolean>)? = null,
+    private val changeMarks: SempChangeMarks? = null,
 ) {
     private val noteUndo = undo?.let { NoteUndo(pages, it) }
 
     /** The page is read again after an undo or redo too, which writes it without the editor's own store. */
     private val itemChanges: Flow<Unit> =
         undo?.let { merge(itemChanges, it.replays.drop(1).map {}) } ?: itemChanges
+
+    /**
+     * Leads to the subpage [itemId] from its outermost item, the subpage itself last; empty for any other item, and
+     * `null` when the page could not be read.
+     */
+    suspend fun pagePath(itemId: String): List<NoteEditorPathStep>? =
+        when (val result = pages.info(itemId)) {
+            is RepositoryResult.Content -> result.value.path.toPath()
+            is RepositoryResult.Failure -> null
+        }
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun noteEditorViewModel(source: NoteEditorSource): NoteEditorViewModel =
@@ -48,5 +60,6 @@ class NoteEditorViewModelFactory(
             noteUndo,
             access,
             sharedRecord,
+            changeMarks,
         )
 }

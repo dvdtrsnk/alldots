@@ -56,11 +56,13 @@ private class ScriptedPrefs(
         switch: AccountNotificationSwitch,
         on: Boolean,
     ): RepositoryResult<AccountNotificationPrefs> {
+        heldBack()?.let { return it }
         switches += switch to on
         return write()
     }
 
     override suspend fun setProblemsLevel(level: AccountProblemsLevel): RepositoryResult<AccountNotificationPrefs> {
+        heldBack()?.let { return it }
         levels += level
         return write()
     }

@@ -95,17 +95,19 @@ public enum PageStatus: Equatable, Sendable {
     case loading, ready, saving, conflict, error
 }
 
-/// The item's own document as Markdown; `failure` explains `.error` (nil there is unexpected).
+/// The item's own document as Markdown at `version`; `failure` explains `.error` (nil there is unexpected).
 public struct PageView: Equatable, Sendable {
 
     public let status: PageStatus
     public let markdown: String
     public let failure: FailureKind?
+    public let version: String
 
-    public init(status: PageStatus, markdown: String, failure: FailureKind?) {
+    public init(status: PageStatus, markdown: String, failure: FailureKind?, version: String = "") {
         self.status = status
         self.markdown = markdown
         self.failure = failure
+        self.version = version
     }
 }
 
@@ -215,6 +217,8 @@ public struct ItemState: Equatable, Sendable {
     /// shown only where choices are managed.
     public var choiceFailure: ItemWriteFailure?
     public var deleted: Bool
+    /// The page shows what a reply changed in its text, so it is drawn where the changes can be marked.
+    public var changesMarked: Bool
     /// The colours a choice can be given, in the order they are offered.
     public var swatches: [CalendarSwatch]
     /// The screen is the one of a shared space: no threads or mail signals of its own, recurrence or habit control.
@@ -275,7 +279,8 @@ public struct ItemState: Equatable, Sendable {
         bring: BringQuestion? = nil,
         question: RecordTakeOut? = nil,
         refusal: LockRefusal? = nil,
-        returnedPages: [ReturnedPage] = []
+        returnedPages: [ReturnedPage] = [],
+        changesMarked: Bool = false
     ) {
         self.phase = phase
         self.failure = failure
@@ -306,6 +311,7 @@ public struct ItemState: Equatable, Sendable {
         self.question = question
         self.refusal = refusal
         self.returnedPages = returnedPages
+        self.changesMarked = changesMarked
     }
 }
 
@@ -378,7 +384,8 @@ public enum ItemAction: Equatable, Sendable {
 
     public enum Page: Equatable, Sendable {
 
-        case save(String)
+        /// Writes `markdown`, made from the Markdown `base` shown at `version`.
+        case save(markdown: String, version: String, base: String)
         case reload
     }
 

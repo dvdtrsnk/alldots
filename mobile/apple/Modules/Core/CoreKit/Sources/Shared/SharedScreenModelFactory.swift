@@ -68,7 +68,7 @@ public final class SharedScreenModelFactory {
         sdk = SharedSDK.HomeSDK(
             sessionStorage: storage,
             device: DeviceIdentity.current(),
-            recorder: DeviceAudioRecorder(),
+            microphone: deviceServices.microphone,
             player: DeviceAudioPlayer(),
             pushSubscriptions: subscriptions,
             cacheDirectory: cacheDirectory,
@@ -77,8 +77,7 @@ public final class SharedScreenModelFactory {
             sleepAlarms: deviceServices.sleepAlarms,
             debugAlarms: deviceServices.debugAlarms,
             serverEnvironments: environments,
-            previewServerUrl: previewServerUrl,
-            offersSpaces: true
+            previewServerUrl: previewServerUrl
         )
         semp = sdk.semp
         isOfWindow = false
@@ -157,6 +156,12 @@ extension SharedScreenModelFactory: ScreenModelFactory {
     // Journal slice
     public func makeJournal(initialDay: String) -> any JournalScreenModel {
         SharedJournalScreenModel(sdk.journal.journalViewModel(initialDay: initialDay))
+    }
+
+    public func pagePath(itemId: String) async -> [NoteEditorPathStep]? {
+        // Only a cancelled read throws.
+        let path = try? await sdk.noteEditor.pagePath(itemId: itemId)
+        return path?.map(NoteEditorPathStep.init)
     }
 
     public func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel {

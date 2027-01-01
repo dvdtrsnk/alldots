@@ -1,7 +1,6 @@
 import AccountFeature
 import CoreKit
 import SharingFeature
-import SpacesFeature
 import SwiftUI
 
 /// The sheet of the profile and settings: the profile, and the account screens it leads to on a stack of the sheet's
@@ -43,7 +42,6 @@ struct ProfileSheet: View {
             dismissSheet: { dismiss() },
             requestPermission: { [notifications] in Task { await notifications?.requestPermission() } }
         )
-        let spacesRouter = AppSpacesRouter(path: path)
         NavigationStack(path: $path.pages) {
             SharingScreenFactory.invitations(
                 style: .section,
@@ -78,7 +76,7 @@ struct ProfileSheet: View {
                         .accessibilityIdentifier(AppIdentifiers.profileVersion)
                 }
                 .navigationDestination(for: ProfileSheetPage.self) { [models] page in
-                    Self.destination(page, models, router: router, spacesRouter: spacesRouter)
+                    Self.destination(page, models, router: router)
                 }
         }
     }
@@ -100,17 +98,11 @@ extension ProfileSheet {
     static func destination(
         _ page: ProfileSheetPage,
         _ models: any ScreenModelFactory,
-        router: AppAccountRouter,
-        spacesRouter: AppSpacesRouter
+        router: AppAccountRouter
     ) -> some View {
         switch page {
         case .page(let page):
-            Self.page(page, models, router: router, spacesRouter: spacesRouter)
-        case .spaceSettings(let spaceId):
-            SpacesScreenFactory.spaceSettings(
-                makeModel: { models.makeSpaceSettings(spaceId: spaceId) },
-                router: spacesRouter
-            )
+            Self.page(page, models, router: router)
         case .internetAccount(let accountId):
             AccountScreenFactory.internetAccount(
                 makeModel: { models.makeInternetAccount(accountId: accountId) },
@@ -133,12 +125,9 @@ extension ProfileSheet {
     static func page(
         _ page: AccountPage,
         _ models: any ScreenModelFactory,
-        router: AppAccountRouter,
-        spacesRouter: AppSpacesRouter
+        router: AppAccountRouter
     ) -> some View {
         switch page {
-        case .spaces:
-            SpacesScreenFactory.spaces(makeModel: { models.makeSpaces() }, router: spacesRouter)
         case .devices:
             AccountScreenFactory.devices { models.makeDevices() }
         case .notifications:

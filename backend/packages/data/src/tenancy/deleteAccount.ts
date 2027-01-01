@@ -68,9 +68,14 @@ export class SpaceOwnershipPendingError extends ChokePointError {
   declare readonly details: { spaceIds: string[] };
 
   constructor(spaceIds: readonly string[]) {
-    super(409, "space_ownership_pending", "Transfer or delete the spaces you own before deleting your account", {
-      spaceIds: [...spaceIds],
-    });
+    super(
+      409,
+      "space_ownership_pending",
+      "Hand over or stop sharing the projects you own before deleting your account",
+      {
+        spaceIds: [...spaceIds],
+      },
+    );
     this.name = "SpaceOwnershipPendingError";
   }
 }

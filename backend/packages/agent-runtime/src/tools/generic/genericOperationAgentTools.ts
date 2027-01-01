@@ -17,6 +17,11 @@ import {
   resolvePageOwner,
   sensitiveSourceDatabaseIdsByItem,
   withTransaction,
+  buildRecordedItemChanges,
+  recordPageEdits,
+  type RecordedRelationSet,
+  recordedOperationChanges,
+  type RecordedPageEdit,
 } from "@alldots/data";
 import type { ModuleRegistry } from "@alldots/module-registry";
 import {
@@ -25,6 +30,7 @@ import {
   type AuthenticatedActor,
   type CapabilityId,
   type GenericOperationName,
+  type SempRecordedChange,
 } from "@alldots/shared";
 import { createGenericOperationGateway, type GenericOperationGateway } from "@alldots/application";
 import { logger } from "../../logger.js";
@@ -40,6 +46,8 @@ export interface GenericOperationAgentToolResult {
   errorCode?: string;
   /** Per-property changes of a successful `item.patch`. */
   changes?: ToolResultChange[];
+  /** What the call wrote, for the reply's change cards. */
+  edits?: SempRecordedChange[];
   /** Kept by the run history when it redacts a sensitive database's result text. */
   createdItemId?: string;
   /**
@@ -411,6 +419,51 @@ async function answerText(pool: Pool, runId: string, json: string, shared: boole
   return markSharedJson(json);
 }
 
+/** The writes that can succeed without changing anything, whose empty record says so. */
+const MAY_CHANGE_NOTHING: ReadonlySet<GenericOperationName> = new Set<GenericOperationName>([
+  "item.patch",
+  "relation.put",
+  "relation.set",
+  "relation.delete",
+]);
+
+/**
+ * The entries the call leaves on the reply, each answer read in its own tenant. The write has committed, so a failed
+ * read of it, answered with `null`, costs the reply its revert and not the call its success.
+ */
+async function recordedChangesOf(
+  pool: Pool,
+  operation: GenericOperationName,
+  userId: string | null,
+  answer: ChatAnswer,
+  {
+    pages,
+    relationSets,
+    brought,
+  }: {
+    pages: readonly RecordedPageEdit[];
+    relationSets: readonly RecordedRelationSet[];
+    brought: readonly string[];
+  },
+  currentRunId: string,
+): Promise<SempRecordedChange[] | null> {
+  try {
+    const items: SempRecordedChange[] = [];
+    for (const { project, args, output } of answer.answers) {
+      const build = () =>
+        withTransaction(pool, (client) => buildRecordedItemChanges(client, operation, args, output, brought));
+      items.push(...(await (project === null || userId === null ? build() : inProjectTenant(userId, project, build))));
+    }
+    return recordedOperationChanges(operation, items, pages, relationSets);
+  } catch (err) {
+    logger.error(
+      { operation, runId: currentRunId, errorName: err instanceof Error ? err.name : typeof err },
+      "What a tool call changed could not be recorded",
+    );
+    return null;
+  }
+}
+
 function createTool(
   gateway: GenericOperationGateway,
   chokePoint: ChokePoint,
@@ -426,21 +479,23 @@ function createTool(
         return { error: true, result: "owner_violation: no persisted run context for this agent tool call" };
       }
       const { actor, grantedCapabilities, chatUserId } = context;
-      let answer: ChatAnswer;
-      if (chatUserId === null) {
-        const output = await gateway.invoke(operation, actor, grantedCapabilities, args ?? {}, options);
-        answer = { output, answers: [{ project: null, args, output }], namesProjects: false };
-      } else {
-        chat = { userId: chatUserId, runId: currentRunId, reachedProject: false };
-        answer = await invokeForChat(pool, gateway, chat, {
+      if (chatUserId !== null) chat = { userId: chatUserId, runId: currentRunId, reachedProject: false };
+      const chatContext = chat;
+      const { result: answer, ...recorded } = await recordPageEdits(async (): Promise<ChatAnswer> => {
+        if (chatContext === undefined) {
+          const output = await gateway.invoke(operation, actor, grantedCapabilities, args ?? {}, options);
+          return { output, answers: [{ project: null, args, output }], namesProjects: false };
+        }
+        return invokeForChat(pool, gateway, chatContext, {
           operation,
           actor,
           capabilities: grantedCapabilities,
           args: args ?? {},
           options,
         });
-      }
+      });
       const { output } = answer;
+      const edits = await recordedChangesOf(pool, operation, chatUserId, answer, recorded, currentRunId);
       const changes = operation === "item.patch" ? buildPatchChanges(output, args) : undefined;
       const createdItemId = operation === "item.create" ? answeredItemId(output) : undefined;
       const sensitive =
@@ -457,6 +512,7 @@ function createTool(
         result: await answerText(pool, currentRunId, JSON.stringify(output), shared),
         ...(changes ? { changes } : {}),
         ...(createdItemId ? { createdItemId } : {}),
+        ...(edits !== null && (edits.length > 0 || MAY_CHANGE_NOTHING.has(operation)) ? { edits } : {}),
         ...(sensitive ? { sensitive: true as const } : {}),
       };
     } catch (err) {

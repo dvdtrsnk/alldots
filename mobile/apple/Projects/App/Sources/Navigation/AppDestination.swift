@@ -9,9 +9,6 @@ enum AppDestination: Hashable {
     case pending(title: String)
     /// The profile and settings of the account, presented as a sheet; it opens on `opening`, pushed over the profile.
     case profile(opening: [ProfileSheetPage] = [])
-    /// The overview of the shared space `spaceId`, called `name`, on the stack of `tab`. The screens it opens carry the
-    /// space, so that their models come from the space and never from the person's own data.
-    case space(spaceId: String, name: String, tab: AppTab)
     /// The Tasks screen, started as `start` says, on the stack of `tab`; `space` is the shared space whose tasks it
     /// shows, nil for the person's own.
     case tasks(TasksStart, tab: AppTab, space: String? = nil)
@@ -92,7 +89,7 @@ extension AppDestination {
         switch self {
         case .profile, .details, .sleepPlan, .sleepNight, .calendars, .invitations, .newItem,
              .mailCompose, .itemSheet, .projectSharing: true
-        case .pending, .space, .tasks, .collection, .collectionItem, .notes, .inbox, .mailList,
+        case .pending, .tasks, .collection, .collectionItem, .notes, .inbox, .mailList,
              .mailThread, .mailFolders, .projectMail, .projectMailThread, .projectMailSignals, .sempProjectAgent,
              .sempSpaceRun,
              .sempStatus, .appBlockingSettings, .habits, .recordings, .transcript, .calendarAgenda: false
@@ -108,7 +105,6 @@ extension AppDestination {
     /// one of its destinations closes once one is in front (`NavigationContext.closeLostSpaces()`).
     var space: String? {
         switch self {
-        case .space(let spaceId, _, _): spaceId
         case .tasks(_, _, let space), .collection(_, _, let space), .collectionItem(_, _, _, let space),
              .itemSheet(_, _, _, let space), .notes(_, _, _, _, let space), .recordings(_, let space),
              .transcript(_, _, let space), .sempProjectAgent(_, _, let space): space
@@ -119,6 +115,24 @@ extension AppDestination {
         case .pending, .profile, .sleepPlan, .sleepNight, .calendars, .invitations, .newItem, .inbox,
              .mailThread, .mailFolders, .mailCompose, .projectMailSignals, .sempStatus,
              .appBlockingSettings, .habits, .calendarAgenda, .projectSharing: nil
+        }
+    }
+}
+
+// MARK: - Item
+extension AppDestination {
+
+    /// The item the destination is the page or the sheet of, nil for a screen of no single item.
+    var itemId: String? {
+        switch self {
+        case .details(let target): target.id
+        case .collectionItem(let itemId, _, _, _), .itemSheet(let itemId, _, _, _), .notes(let itemId, _, _, _, _):
+            itemId
+        case .projectMailThread(let threadId, _, _): threadId
+        case .pending, .profile, .tasks, .collection, .sleepPlan, .sleepNight, .calendars, .invitations,
+             .projectSharing, .newItem, .inbox, .mailList, .mailThread, .mailFolders, .projectMail, .mailCompose,
+             .projectMailSignals, .sempProjectAgent, .sempSpaceRun, .sempStatus, .appBlockingSettings, .habits,
+             .recordings, .transcript, .calendarAgenda: nil
         }
     }
 }

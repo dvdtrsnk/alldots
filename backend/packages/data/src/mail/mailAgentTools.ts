@@ -487,16 +487,16 @@ async function refuseSecondAgentDraft(client: PoolClient, sourceEmailId: string)
  * sending from the address it was delivered to. A forward copies attachments within the
  * provider's (or `MAX_FILE_SIZE_MB`) limit, else 413. One unsent agent draft per thread.
  */
-export function createMailDraftCreateTool(pool: Pool, options: { maxFileSizeBytes?: number } = {}): MailAgentTool {
-  return asRunTool(mailDraftCreate(pool, options));
+export function createMailDraftCreateTool(pool: Pool): MailAgentTool {
+  return asRunTool(mailDraftCreate(pool));
 }
 
 /** Written as an agent for the user with no run id and no Semp thread. */
 export function createMailDraftCreateUserTool(pool: Pool): MailUserTool {
-  return asUserTool(mailDraftCreate(pool, {}));
+  return asUserTool(mailDraftCreate(pool));
 }
 
-function mailDraftCreate(pool: Pool, options: { maxFileSizeBytes?: number }): MailToolCore {
+function mailDraftCreate(pool: Pool): MailToolCore {
   const queueAffinity = createActionQueueAffinity();
   return async function mailDraftCreateCore(caller, rawArgs) {
     const args = mailDraftCreateArgsSchema.safeParse(rawArgs);
@@ -551,7 +551,7 @@ function mailDraftCreate(pool: Pool, options: { maxFileSizeBytes?: number }): Ma
               mode,
               locale,
               body,
-              ...(mode === "forward" ? { uploadLimitBytes: options.maxFileSizeBytes ?? readMaxFileSizeBytes() } : {}),
+              ...(mode === "forward" ? { uploadLimitBytes: readMaxFileSizeBytes() } : {}),
               overrides: { to, cc, bcc, subject },
             },
             context,

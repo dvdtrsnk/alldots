@@ -1,12 +1,11 @@
 import Foundation
 
-/// The lists of the Tasks screen; `assignedToMe` is the one of a shared space, beside `all`.
+/// The lists of the Tasks screen.
 public enum TasksTab: Equatable, Hashable, Codable, Sendable, CaseIterable {
 
     case today
     case planned
     case all
-    case assignedToMe
 }
 
 /// The groups of a task list, by the day the task is on.
@@ -266,10 +265,6 @@ public struct TasksState: Equatable, Sendable {
     public var notice: FailureKind?
     /// The task deleted last, offered back for a moment.
     public var deleted: DeletedTask?
-    /// The screen is the one of a shared space: no mail, agent, signals, recurrence or habit control.
-    public var inSpace: Bool
-    /// The member can only read the space: the screen offers no create, edit, trash or reorder.
-    public var readOnly: Bool
     /// The signed-in person.
     public var me: String?
     /// The names of the shared projects whose tasks could not be read and so are not listed.
@@ -301,8 +296,6 @@ public struct TasksState: Equatable, Sendable {
         matchesNothing: Bool = false,
         notice: FailureKind? = nil,
         deleted: DeletedTask? = nil,
-        inSpace: Bool = false,
-        readOnly: Bool = false,
         me: String? = nil,
         unavailableProjects: [String] = [],
         assignedToMeOnly: Bool = false,
@@ -329,8 +322,6 @@ public struct TasksState: Equatable, Sendable {
         self.matchesNothing = matchesNothing
         self.notice = notice
         self.deleted = deleted
-        self.inSpace = inSpace
-        self.readOnly = readOnly
         self.me = me
         self.unavailableProjects = unavailableProjects
         self.assignedToMeOnly = assignedToMeOnly

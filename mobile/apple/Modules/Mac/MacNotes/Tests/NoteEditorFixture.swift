@@ -88,7 +88,7 @@ final class NoteEditorFixture {
     func checkText(file: StaticString = #filePath, line: UInt = #line) {
         var shape = NoteShape()
         shape.take(editor.state.blocks)
-        let visible = shape.rows(folded: editor.folded).rows
+        let visible = shape.rows(folded: editor.closed).rows
         XCTAssertEqual(editor.rows.rows, visible, "The rows are not the model's", file: file, line: line)
         let text = visible.map { NoteText.stored($0.block.text) + "\n" }.joined()
         XCTAssertEqual(view.string, text, "The text is not the rows'", file: file, line: line)

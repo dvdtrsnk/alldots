@@ -54,7 +54,7 @@ decision and needs no document. Load `adr-conventions` for the details.
 | `implement-issue` | starting any issue — the execution contract |
 | `adr-conventions` | changing an architectural rule (`docs/architecture/`), or adding or superseding a mobile/web ADR |
 | `state-writes` | creating, updating or deleting persisted state — items, relations, blocks, rows in any table, or a `NOTIFY` that follows one |
-| `db-migrations` | a schema change, constraint, index, or the seed |
+| `db-migrations` | any wish to change the schema, a constraint, an index, the seed or stored data: they are frozen |
 | `canonical-keys` | a stored key, option value, view type, or any string a user will see |
 | `brand` | the logo, app icon, name or brand colors, any public or marketing material, or the launch animation (manual: `assets/brand/README.md`) |
 | `ai-gateway` | any model call, provider SDK, or provider credential |
@@ -111,12 +111,14 @@ errors (`error-handling`) follow.
 1. Every write to item/database state goes through the generic choke-point API;
    `state-writes` §1 names the only exceptions.
 2. One owner, one writer — per the module contract's ownership model.
-3. The backend handles no versions and no migrations: it always assumes it is
-   the first version. A schema change edits `0001_baseline.sql` and the seed
-   in place. No backfill, data cutover, reconcile of already seeded tenants
-   or compatibility branch for data an older version wrote; every database is
-   recreated from the baseline. Production rules arrive with the owner's first
-   production deployment (`docs/architecture/migrations-and-seeding.md`).
+3. Production has held the owner's real data since 2026-12-28.
+   `0001_baseline.sql` (comments included) and the data the seed and the
+   module manifests store are frozen: no change alters them. When an issue cannot do without a change of
+   the schema or of stored data, stop and ask the owner first
+   (`docs/architecture/migrations-and-seeding.md`). Never run
+   `alldots-deploy prod reset-database`: it destroys the data. Production is
+   released (a `vX.Y.Z` tag, a production TestFlight upload) only on the
+   owner's explicit instruction; trials belong on dev or a preview.
 4. Every AI/provider call goes through `alldots-ai-gateway`.
 5. Canonical stored keys are English camelCase (view types kebab-case); labels
    resolve through i18n and are never hardcoded.
@@ -238,6 +240,12 @@ starts only because the user asked for it, and the user may go back from 2 to 1 
    changes no repository state and is no step towards landing.
 3. **Finish.** The user said the work is done. Load the `finish` skill. It leaves the preview running; the Mini retires
    it six hours after the thread is archived. Never start phase 3 on your own, and never merge without it.
+
+**RoamRun carries only the dev variant** (`app.alldots.dev`, "Alldots Dev"): never build, publish or install the
+production `app.alldots` over RoamRun, whichever script or command does it, because a production build would replace
+the owner's TestFlight app and take over its real data (`docs/adr/2026-12-30-mobile-roamrun-carries-only-the-dev-variant.md`).
+A Mac build you hand to the user to try is the dev variant too (`TUIST_ALLDOTS_VARIANT=dev`). The production apps reach
+devices only through TestFlight.
 
 Phase 2 builds what is committed, so commit before it. A preview is a way to look at the branch, not evidence for the
 pull request: the checks of "Before you open a pull request" still apply.

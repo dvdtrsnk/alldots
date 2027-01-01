@@ -8,14 +8,14 @@ import cz.alldots.app.domain.RepositoryResult
 /** Stores the writes of mail threads in the undo center once the server has them, those made together as one step. */
 internal class MailUndo(private val mail: MailRepository, private val center: UndoCenter) {
 
-    fun read(threadIds: List<String>, read: Boolean) = record(
+    suspend fun read(threadIds: List<String>, read: Boolean) = record(
         UndoKind.MARK_MAIL,
         threadIds,
         undo = { mail.setRead(it, !read) },
         redo = { mail.setRead(it, read) },
     )
 
-    fun flagged(threadIds: List<String>, flagged: Boolean) = record(
+    suspend fun flagged(threadIds: List<String>, flagged: Boolean) = record(
         UndoKind.FLAG_MAIL,
         threadIds,
         undo = { mail.setFlagged(it, !flagged) },
@@ -23,7 +23,7 @@ internal class MailUndo(private val mail: MailRepository, private val center: Un
     )
 
     /** A restore is not stored: the server does not say where each message was before it. */
-    fun moved(threadIds: List<String>, to: MailThreadMove) {
+    suspend fun moved(threadIds: List<String>, to: MailThreadMove) {
         val kind = when (to) {
             MailThreadMove.ARCHIVE -> UndoKind.ARCHIVE_MAIL
             MailThreadMove.TRASH -> UndoKind.TRASH_MAIL
@@ -32,7 +32,7 @@ internal class MailUndo(private val mail: MailRepository, private val center: Un
         record(kind, threadIds, undo = { mail.restore(it) }, redo = { mail.move(it, to) })
     }
 
-    private fun <T> record(
+    private suspend fun <T> record(
         kind: UndoKind,
         threadIds: List<String>,
         undo: suspend (String) -> RepositoryResult<MailOutcome<T>>,

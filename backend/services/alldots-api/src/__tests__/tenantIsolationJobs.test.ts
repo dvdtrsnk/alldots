@@ -48,7 +48,6 @@ import {
   createPendingApprovalRequest,
   createRelationWithClient,
   createSempChatThread,
-  createSpace,
   ensureJournalPeriodDoc,
   createTaskHostEventPutRouteHandler,
   createTasksDayRolloverAction,
@@ -133,6 +132,7 @@ import { allowLoopbackOutboundForTests } from "@alldots/data/testSupport/mcpCont
 import { createApiActionRegistry } from "../actionRegistryComposition.js";
 import { createMailSyncAdapters } from "../mailSyncAdapters.js";
 import { runTranscriptionFixture } from "./transcriptionHttpFixture.js";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 interface RecordedBackgroundPush {
   deviceToken: string;
@@ -1170,7 +1170,7 @@ async function movedShares(transferIds: string[]) {
  * no tenant the cases compare.
  */
 async function seedFollowedCopy(tenant: Tenant) {
-  const spaceId = await createSpace(pool, { ownerUserId: tenant.userId, name: `Space ${randomUUID()}` });
+  const spaceId = await createSeededSpace(pool, { ownerUserId: tenant.userId, name: `Space ${randomUUID()}` });
   const space = { tenantId: spaceId, userId: tenant.userId };
   const person = async (where: Tenant, properties: Record<string, string>) => {
     const databaseId = await moduleDatabaseId(where, "people");
@@ -1198,7 +1198,7 @@ async function expectCopyFollowed(payload: Payload): Promise<void> {
 
 /** A space of the tenant's own user with one project. */
 async function ownSpaceWithProject(tenant: Tenant): Promise<{ spaceId: string; projectId: string }> {
-  const spaceId = await createSpace(pool, { ownerUserId: tenant.userId, name: `Space ${randomUUID()}` });
+  const spaceId = await createSeededSpace(pool, { ownerUserId: tenant.userId, name: `Space ${randomUUID()}` });
   const projects = await moduleDatabaseId({ tenantId: spaceId, userId: tenant.userId }, "projects");
   const project = await inTenant({ tenantId: spaceId, userId: tenant.userId }, () =>
     chokePoint.createItem({ databaseId: projects, properties: { name: "Kept" } }),
@@ -1262,7 +1262,7 @@ const cases: Record<string, TaskCase> = {
   [CORE_TASK_NAMES.LINK_JOURNAL_SHARED_EVENTS]: {
     tenancy: "tenant",
     async seed(tenant) {
-      const spaceId = await createSpace(pool, { ownerUserId: tenant.userId, name: `Space ${randomUUID()}` });
+      const spaceId = await createSeededSpace(pool, { ownerUserId: tenant.userId, name: `Space ${randomUUID()}` });
       const space = { tenantId: spaceId, userId: tenant.userId };
       const events = await moduleDatabaseId(space, "events");
       const event = await inTenant(space, () =>
@@ -1356,8 +1356,13 @@ const cases: Record<string, TaskCase> = {
         tenant,
         `SELECT count(*)::int AS links FROM personal_space_links WHERE item_b_tenant_id = $1`,
         [str(payload, "spaceId")],
-        [{ links: 1 }],
+        [{ links: 0 }],
       );
+      const { rows } = await adminPool.query(
+        "SELECT count(*)::int AS messages FROM mail_message_meta WHERE tenant_id = $1",
+        [str(payload, "spaceId")],
+      );
+      expect(rows).toEqual([{ messages: 2 }]);
     },
   },
   [CORE_TASK_NAMES.SHARED_MAIL_SETTLE]: {
@@ -1933,7 +1938,7 @@ const cases: Record<string, TaskCase> = {
     tenancy: "tenant",
     /** Into a space of the tenant's own user, which is no bystander of the case. */
     async seed(tenant) {
-      const spaceId = await createSpace(pool, { ownerUserId: tenant.userId, name: `Space ${randomUUID()}` });
+      const spaceId = await createSeededSpace(pool, { ownerUserId: tenant.userId, name: `Space ${randomUUID()}` });
       return { proposalId: await seedCardBeingConfirmed(tenant, spaceId) };
     },
     async expectDone(tenant, payload) {
@@ -3420,7 +3425,7 @@ describe("background task isolation across two tenants: api runtime", () => {
 
     /** A space is seeded like a tenant and owned by `owner`, whose personal tenant is the one a leak would reach. */
     async function spaceOwnedBy(owner: Tenant): Promise<Tenant> {
-      const tenantId = await createSpace(pool, { ownerUserId: owner.userId, name: `Space ${randomUUID()}` });
+      const tenantId = await createSeededSpace(pool, { ownerUserId: owner.userId, name: `Space ${randomUUID()}` });
       return { tenantId, userId: owner.userId };
     }
 

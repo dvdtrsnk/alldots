@@ -50,13 +50,15 @@ final class CollectionsNavigationTests: XCTestCase {
     }
 
     @MainActor
-    func testARouterBelongsToOneTab() {
+    func testARouterBelongsToOneTab() async throws {
         let context = NavigationContext()
         let overview = StackSpy()
         let calendarStack = StackSpy()
         context.register(overview, for: .overview)
         context.register(calendarStack, for: .calendar)
         AppCollectionsRouter(context: context, tab: .calendar).showItem(itemId: "p1", databaseKey: nil, spaceId: nil)
+        // An item of an unknown database is pushed once it is known not to be a subpage.
+        try await eventually { !calendarStack.pushed.isEmpty }
         XCTAssertEqual(calendarStack.pushed, [.collectionItem(itemId: "p1", databaseKey: nil, tab: .calendar)])
         XCTAssertTrue(overview.pushed.isEmpty)
     }
@@ -103,7 +105,7 @@ final class CollectionsNavigationTests: XCTestCase {
     }
 
     @MainActor
-    func testEachDatabaseOpensItsItemTheWayTheDesignDoes() {
+    func testOnlyATaskAndAnEventOpenInASheet() {
         let context = NavigationContext()
         let overview = StackSpy()
         context.register(overview, for: .overview)
@@ -118,16 +120,16 @@ final class CollectionsNavigationTests: XCTestCase {
             overview.pushed,
             [
                 .collectionItem(itemId: "pe1", databaseKey: "people", tab: .overview),
-                .collectionItem(itemId: "j1", databaseKey: "journal", tab: .overview)
+                .collectionItem(itemId: "j1", databaseKey: "journal", tab: .overview),
+                .collectionItem(itemId: "b1", databaseKey: "books", tab: .overview),
+                .collectionItem(itemId: "c1", databaseKey: "companies", tab: .overview)
             ]
         )
         XCTAssertEqual(
             overview.sheets,
             [
                 .details(ItemDetailsTarget(kind: .task, id: "t1", tab: .overview)),
-                .details(ItemDetailsTarget(kind: .event, id: "e1", tab: .overview, opening: .page)),
-                .itemSheet(itemId: "b1", databaseKey: "books", tab: .overview),
-                .itemSheet(itemId: "c1", databaseKey: "companies", tab: .overview)
+                .details(ItemDetailsTarget(kind: .event, id: "e1", tab: .overview, opening: .page))
             ]
         )
         XCTAssertEqual(overview.dismissals, 0)

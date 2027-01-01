@@ -173,8 +173,8 @@ async function fitsSpace(client: PoolClient, card: ItemRow, envelope: ProposalEn
  * otherwise. A trashed or archived target is listed only as the current value, `disabled`; a `done`
  * project only as the current value or with `includeDone`. A system module's project (Email, Calendar), which the
  * Projects collection hides, is listed only as the current value, except for `mcpProjects`. Steps that would create an item in the field's database
- * are listed by `ref`. An item a disabled app module hides is never listed. `sharedProjects`, the ones the person owns,
- * are choices of `project` on a card that may be confirmed into a space. Read-only, unlocked; unknown, trashed and
+ * are listed by `ref`. An item a disabled app module hides is never listed. `sharedProjects`, the ones the person owns
+ * with their subprojects, are choices of `project` on a card that may be confirmed into a space. Read-only, unlocked; unknown, trashed and
  * other-tenant cards (RLS) are all `NotFoundError`.
  */
 export async function listProposalOptions(

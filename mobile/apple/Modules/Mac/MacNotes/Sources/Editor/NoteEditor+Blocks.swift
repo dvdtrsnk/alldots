@@ -84,32 +84,35 @@ extension NoteEditor {
 // MARK: - Edits of blocks
 extension NoteEditor {
 
-    func isFolded(_ blockId: String) -> Bool { folded.contains(blockId) }
+    func isFolded(_ blockId: String) -> Bool { closed.contains(blockId) }
 
     /// Opens or closes a toggle; a caret it hides goes to the end of its text.
     func toggleFold(_ blockId: String) {
         guard let index = rows.index(of: blockId) else { return }
-        var next = folded
-        if next.remove(blockId) == nil {
-            next.insert(blockId)
+        let closes = !isFolded(blockId)
+        if closes {
             let caret = rows.index(at: textView.selectedRange().location)
             if caret > index, caret < rows.ends[index] {
                 select(NSRange(location: rows.textRange(index).upperBound, length: 0))
             }
         }
-        setFolded(next)
+        setFolded([blockId], closed: closes)
     }
 
     /// Closes every toggle, or opens them all when all are closed.
     func toggleAllFolds() {
         let toggles = Set(outline.rows(folded: []).filter(\.folds).map { state.blocks[$0.index].id })
         guard !toggles.isEmpty else { return }
-        setFolded(toggles.isSubset(of: folded) ? [] : toggles)
+        setFolded(toggles, closed: !toggles.isSubset(of: closed))
     }
 
     /// Indents or outdents the chosen blocks with what is under them, as far as the shared outline lets them.
     func indent(by delta: Int) {
-        let ids = outline.shiftable(touchedBlockIds, by: delta)
+        indent(touchedBlockIds, by: delta)
+    }
+
+    func indent(_ blockIds: [String], by delta: Int) {
+        let ids = outline.shiftable(blockIds, by: delta)
         guard !ids.isEmpty else { return }
         send(.blocks(.shiftIndent(blockIds: ids, delta: delta)))
     }
@@ -209,7 +212,7 @@ extension NoteEditor {
               let last = rows.rows.lastIndex(where: { chosen.contains($0.block.id) }) else { return }
         let target = upward ? first - 1 : last + 2
         guard target >= 0, target <= rows.count else { return }
-        let levels = outline.dropLevels(before: target, moving: chosen, folded: folded)
+        let levels = outline.dropLevels(before: target, moving: chosen, folded: closed)
         let level = rows.rows[first].block.indent
         move(ids, before: target, indent: min(max(level, levels.lowerBound), levels.upperBound))
         if blockSelection != nil, let index = rows.index(of: ids[0]) { scrollToRow(index) } else { revealCaret() }

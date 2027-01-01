@@ -8,9 +8,14 @@ private val CURSOR = Regex("[0-9]{1,18}")
 /**
  * What a tenant may have made stale, and in a space what [mail] may have left it. [applied] keeps the cursor the change
  * goes up to, and is called once the change is applied: a connect that is stopped before that asks for the same changes
- * again.
+ * again. [items] are the items the catch-up names, `null` when it could not tell the changes.
  */
-internal class Caught(val change: KeptChange, val mail: MailGone? = null, val applied: () -> Unit = {})
+internal class Caught(
+    val change: KeptChange,
+    val mail: MailGone? = null,
+    val items: Set<String>? = null,
+    val applied: () -> Unit = {},
+)
 
 /**
  * How far the sync socket has read each tenant, by the space it is of (`null` for the personal one): the cursor of
@@ -80,7 +85,8 @@ internal class SyncPositions(
                 } else {
                     keptChangeOf(caughtUp.changes, tenant.space)
                 }
-                Caught(change, mailGone(tenant.space, unknown, caughtUp.changes)) {
+                val items = itemsOf(caughtUp.changes).takeUnless { unknown }
+                Caught(change, mailGone(tenant.space, unknown, caughtUp.changes), items) {
                     keep(tenant.space, caughtUp.cursor, askedBy)
                 }
             }
@@ -93,7 +99,7 @@ internal class SyncPositions(
      * connect once the change is applied ([Caught.applied]). [KeptChange.Everything] without an offline layer, on the
      * first connect of an account, when the server answers `reset` and when the read fails, which keeps the cursor as
      * it was. The read starts once the socket is open, so a change the socket was not there for is either answered or
-     * arrives as a frame.
+     * arrives as a frame. A `spaces` frame reads it for the spaces the device keeps mail or a health record of.
      */
     suspend fun catchUp(space: String?): Caught {
         if (!keepsCursors()) return Caught(KeptChange.Everything.inSpace(space))
@@ -109,7 +115,8 @@ internal class SyncPositions(
         }
         // A read that failed tells nothing: the next connect asks from the same cursor.
         val mail = answer?.let { mailGone(space, since == null || it.reset, it.changes) }
-        return Caught(change, mail) { answer?.let { keep(space, it.cursor, askedBy) } }
+        val items = answer?.takeUnless { since == null || it.reset }?.let { itemsOf(it.changes) }
+        return Caught(change, mail, items) { answer?.let { keep(space, it.cursor, askedBy) } }
     }
 
     private fun keep(space: String?, cursor: String, askedBy: String?) {
@@ -131,6 +138,8 @@ internal class SyncPositions(
         return true
     }
 }
+
+private fun itemsOf(changes: List<SyncChangeDto>): Set<String> = changes.mapNotNullTo(mutableSetOf()) { it.itemId }
 
 /** What may be gone of the mail of [space]; all of it when the server could not tell the changes. */
 private fun mailGone(space: String?, unknown: Boolean, changes: List<SyncChangeDto>): MailGone? = when {

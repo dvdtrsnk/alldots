@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.ProjectSharingRefusal
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.CalendarWriteThrough
+import cz.alldots.app.domain.LastingIds
 import cz.alldots.app.domain.ProjectSharing
 import cz.alldots.app.domain.ProjectSharingRepository
 import cz.alldots.app.domain.ProjectSharingStatus
@@ -31,6 +32,7 @@ internal class ProjectSharingReader(
     private val projectId: String,
     private val sharing: ProjectSharingRepository,
     private val spaces: SpacesRepository,
+    private val lastingIds: LastingIds,
 ) {
     suspend fun read(afterChanges: Boolean = false): ProjectSharingRead = when (val asked = ask(afterChanges)) {
         is SharingAnswer.Failed -> if (asked.failure.refusal == ProjectSharingRefusal.NOT_FOUND) {
@@ -47,7 +49,7 @@ internal class ProjectSharingReader(
 
     /** What [answer] shows: for a shared project the members, the feed link, the invitations and the switch too. */
     suspend fun show(answer: ProjectSharing): ProjectSharingRead {
-        val shown = answer.toState(projectId)
+        val shown = answer.toState(lastingIds.of(projectId))
         val space = answer.spaceId.takeIf { shown.phase == ProjectSharingPhase.SHARED }
         val read = if (space == null) SharingAnswer.Done(shown) else shared(shown, space)
         return when (read) {

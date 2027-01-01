@@ -45,7 +45,6 @@ class BatchedSpaceSearches(
     }
 
     override suspend fun originals(): Map<String, String> {
-        if (shared.projects().isEmpty()) return emptyMap()
         return shared.copies.copies(anew = true).copies.associate { it.copyId to it.originalId }
     }
 }

@@ -115,7 +115,6 @@ extension SharedProfileScreenModel {
         case .internetAccounts: .internetAccounts
         case .appearance: .appearance
         case .modules: .modules
-        case .spaces: .spaces
         }
     }
 
@@ -129,7 +128,6 @@ extension SharedProfileScreenModel {
         case .internetAccounts: .internetAccounts
         case .appearance: .appearance
         case .modules: .modules
-        case .spaces: .spaces
         }
     }
 }

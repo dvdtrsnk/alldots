@@ -78,7 +78,7 @@ async function clearCancelled(
  * source stays as it is. `false`, with nothing written, when the Event may not come back any more: it is trashed, has
  * another source, or another live Event of the space has the UID by now, or the member may not write there.
  *
- * The locks are the member's membership, the UIDs as an attach takes them, the Event's `sourceOfTruth` rows, which an
+ * The locks are the member's membership, the UIDs (`lockSpaceEventUids`), the Event's `sourceOfTruth` rows, which an
  * ending of the Event's bindings holds too, then the items, the series first.
  */
 export async function returnCancelledEvent(

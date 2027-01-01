@@ -349,7 +349,7 @@ describe("a project that is shared, worked in, ended and shared again", () => {
     expect(Object.entries(contents.shared).filter(([, count]) => count === 0 || count === false)).toEqual([]);
     expect(contents).toMatchObject({
       copied: { people: 1, companies: 2, healthRecords: 1 },
-      staysYours: { hasOlderPageVersions: true, agentRuns: 1, mcpTools: 1, trashedItems: 2 },
+      staysYours: { hasOlderPageVersions: true, agentRuns: 1, mcpTools: 1, trashedItems: 3 },
       notShared: { sharedSubprojects: [{ projectId: sharedBefore, name: "Shed" }] },
       connectedCalendarEvents: 2,
     });
@@ -366,10 +366,10 @@ describe("a project that is shared, worked in, ended and shared again", () => {
     const ownerShared = await snap(owner.tenantId);
     const spaceBefore = await snap(spaceId);
     expectClassesKept(ownerBefore, ownerShared, spaceBefore);
-    const moved = [...full.moved, page, recording, transcript, event, meeting, visit];
+    const moved = [...full.moved, page, file, recording, transcript, event, meeting, visit];
     expect(moved.filter((id) => !idsOf(spaceBefore, "items").includes(id))).toEqual([]);
-    // The health record, and the file that is of a company too, stay the owner's and are in the space as copies.
-    expect(idsOf(ownerShared, "items")).toEqual(expect.arrayContaining([file, healthRecord]));
+    // The health record stays the owner's and is in the space as a copy.
+    expect(idsOf(ownerShared, "items")).toContain(healthRecord);
     expect(names(spaceBefore)).toEqual(expect.arrayContaining(["quote.txt", "Knee"]));
     expect(await findStrings(harness.adminPool, spaceId, Object.values(PRIVATE_TEXTS))).toEqual([]);
 

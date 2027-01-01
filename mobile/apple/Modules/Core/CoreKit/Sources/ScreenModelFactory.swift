@@ -5,15 +5,23 @@ import Foundation
 @MainActor
 public protocol ContentScreenModelFactory: AnyObject, Sendable {
 
-    func makeOverview() -> any OverviewScreenModel
-    func makeTasks(start: TasksStart) -> any TasksScreenModel
     func makeItemDetails(kind: ItemKind, itemId: String) -> any ItemDetailsScreenModel
     func makeCollection(target: CollectionTarget) -> any CollectionScreenModel
     func makeItem(itemId: String, databaseKey: String?) -> any ItemScreenModel
     func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel
+    /// Leads to the subpage `itemId` from its outermost item, the subpage itself last; empty for any other item, nil
+    /// when the page could not be read.
+    func pagePath(itemId: String) async -> [NoteEditorPathStep]?
     /// The agent of a project and one run of it; `messageId` narrows the run to one answer of a chat.
     func makeSempProjectAgent(projectId: String) -> any SempProjectAgentScreenModel
     func makeSempRun(runId: String, messageId: String?) -> any SempRunScreenModel
+}
+
+// MARK: - Content defaults
+extension ContentScreenModelFactory {
+
+    /// A factory with no pages of its own to read knows no page above another.
+    public func pagePath(itemId: String) async -> [NoteEditorPathStep]? { [] }
 }
 
 /// The screen models of one shared space: the ones its content has in common with a person's own data, and the member
@@ -42,6 +50,10 @@ public protocol SpaceScreenModelFactory: ContentScreenModelFactory {
 /// space has its own `makeSpace(spaceId:)`.
 @MainActor
 public protocol ScreenModelFactory: ContentScreenModelFactory {
+
+    // MARK: - Screens
+    func makeOverview() -> any OverviewScreenModel
+    func makeTasks(start: TasksStart) -> any TasksScreenModel
 
     // MARK: - Windows
     /// The same screen models over the same data for one of several windows of an app that shares one factory: the
@@ -111,12 +123,9 @@ public protocol ScreenModelFactory: ContentScreenModelFactory {
     func makeInternetAccount(accountId: String) -> any InternetAccountScreenModel
 
     // MARK: - Spaces
-    /// The shared spaces of the person and the invitations waiting for an answer.
-    func makeSpaces() -> any SpacesScreenModel
-    /// One space: its profile, members and invitations; `spaceId` is the id of the space.
-    func makeSpaceSettings(spaceId: String) -> any SpaceSettingsScreenModel
-    /// The screens of the shared space `spaceId`: its overview, tasks, collections, items and pages, over the space's
-    /// data only. `makeLostSpaces()` says when the person is no member of the space any more.
+    /// The screens over the data of the shared space `spaceId` only, which a shared project's content is in: its
+    /// collections, items, pages and records. `makeLostSpaces()` says when the person is no member of the space any
+    /// more.
     func makeSpace(spaceId: String) -> any SpaceScreenModelFactory
     /// The ids of the spaces the person lost, each once, after the device deleted what it kept of the space.
     func makeLostSpaces() -> any LostSpacesModel
@@ -149,6 +158,8 @@ public protocol ScreenModelFactory: ContentScreenModelFactory {
         title: String?,
         meta: String?
     ) -> any SempThreadScreenModel
+    /// The bar over a page that shows what a reply changed in it.
+    func makeSempReview() -> any SempReviewScreenModel
     func makeSempChats() -> any SempChatsScreenModel
     func makeSempStatus() -> any SempStatusScreenModel
     /// The approval requests, with the request `approvalId` of the space `spaceId` (nil for a personal one) on top when

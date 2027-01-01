@@ -131,13 +131,14 @@ describe("SharedProjectsSection", () => {
   });
 
   it.each([
-    [OWN, END, CONFIRM_END],
-    [EDITED, LEAVE, "Leave"],
-  ] as const)("sends nothing before the confirmation and nothing after a cancel", async (project, open, confirm) => {
+    [OWN, END, CONFIRM_END, /The project disappears for the others, and they are told so\./],
+    [EDITED, LEAVE, "Leave", /stays in the project, except your health records, which are removed from it\./],
+  ] as const)("asks before it acts and sends nothing after a cancel", async (project, open, confirm, says) => {
     const { operations } = renderSection([project]);
 
     await user().click(await screen.findByRole("button", { name: open }));
     expect(screen.getByRole("button", { name: confirm })).toBeInTheDocument();
+    expect(screen.getByText(says)).toBeInTheDocument();
     await user().click(screen.getByRole("button", { name: "Cancel" }));
 
     expect(screen.getByRole("button", { name: open })).toBeInTheDocument();

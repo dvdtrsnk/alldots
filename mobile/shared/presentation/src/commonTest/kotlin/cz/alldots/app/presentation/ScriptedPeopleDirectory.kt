@@ -15,11 +15,13 @@ class ScriptedPeopleDirectory : PeopleDirectory {
     val created = mutableListOf<Pair<String, String>>()
 
     override suspend fun search(text: String): RepositoryResult<List<PersonContact>> {
+        heldBack()?.let { return it }
         searches += text
         return onSearch(text)
     }
 
     override suspend fun create(name: String, address: String): RepositoryResult<PersonContact> {
+        heldBack()?.let { return it }
         created += name to address
         return onCreate(name, address)
     }

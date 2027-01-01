@@ -6,6 +6,8 @@ version of its own; every `package.json` keeps the `0.0.0` placeholder.
 
 ## Tagging a release
 
+Production is released only on the owner's explicit instruction; trials belong on dev or a preview.
+
 From a checkout whose `origin` is the GitHub repository, with `gh` authenticated and allowed to
 push tags:
 
@@ -61,4 +63,4 @@ environment's secrets are available only to `develop`, the `production` environm
 `main`. Mobile builds carry their own identifiers
 (`mobile/gradle/project.properties`). The production builds of the iOS app and of the Mac app (both `app.alldots`) go to TestFlight; the
 dev builds (`app.alldots.dev`) are installed over RoamRun on the iPhone and from a zip on the Mac, all through the `ship-app` skill
-(`.claude/skills/ship-app/SKILL.md`), by hand and not from a workflow.
+(`.claude/skills/ship-app/SKILL.md`), by hand and not from a workflow. RoamRun carries only the dev variant.

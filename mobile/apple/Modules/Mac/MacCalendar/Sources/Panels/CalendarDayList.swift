@@ -82,7 +82,6 @@ struct CalendarListRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(verbatim: item.shownTitle)
-                            .strikethrough(item.isClosed)
                             .foregroundStyle(item.isClosed ? .secondary : .primary)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)

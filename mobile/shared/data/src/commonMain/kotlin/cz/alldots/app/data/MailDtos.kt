@@ -151,9 +151,8 @@ internal data class MailThreadDetailDto(
     val links: MailThreadLinksDto = MailThreadLinksDto(),
     val messages: List<MailMessageDto> = emptyList(),
     val tasks: List<MailTaskDto> = emptyList(),
-    val spaceProject: MailSpaceProjectDto? = null,
-    val spaceProjects: List<MailSpaceProjectDto>? = null,
-    val suggestedProject: MailSpaceProjectDto? = null,
+    val spaceProjects: List<MailSpaceProjectDto>,
+    val suggestedProject: MailSpaceProjectDto?,
 )
 
 @Serializable

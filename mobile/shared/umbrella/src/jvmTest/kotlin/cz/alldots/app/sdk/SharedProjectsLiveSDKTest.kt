@@ -3,6 +3,9 @@ package cz.alldots.app.sdk
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.presentation.CalendarAgendaAction
+import cz.alldots.app.presentation.CalendarAgendaSearchPhase
+import cz.alldots.app.presentation.CalendarListPhase
 import cz.alldots.app.presentation.CollectionPhase
 import cz.alldots.app.presentation.CollectionState
 import cz.alldots.app.presentation.CollectionTarget
@@ -23,6 +26,7 @@ import io.ktor.server.engine.embeddedServer
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
 import io.ktor.server.request.receiveText
+import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
@@ -79,6 +83,84 @@ private fun schemaOf(tenant: String): String {
 private fun project(tenant: String, id: String, name: String, order: Int) =
     """{"id":"$id","databaseId":"${databaseOf(tenant)}","version":"1","createdAt":"2026-12-01T00:00:00Z",
         "properties":{"name":"$name","pinned":true,"pinnedOrder":$order},"relations":{"parent":[]}}"""
+
+private const val FAMILY_SPACE = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"
+private const val FAMILY_PREFIX = "/api/spaces/$FAMILY_SPACE"
+private const val FAMILY_LIST =
+    """{"spaces":[{"id":"$FAMILY_SPACE","role":"editor","timezone":"UTC","locale":"en",
+    "project":{"id":"family-root","name":"Family"}}]}"""
+private const val DATABASES = """{"tenant":{"timezone":"UTC","today":"2026-12-10"},"databases":[
+    {"databaseId":"calendars-db","key":"calendars"},{"databaseId":"settings-db","key":"sleepSettings"},
+    {"databaseId":"plans-db","key":"sleepPlans"}]}"""
+private const val SLEEP_OFF = """{"items":[{"id":"sleep","version":"1","properties":{"enabled":false,
+    "showInCalendar":false,"muteSemp":false,"alarmSound":"piano","alarmSnooze":false,"goalMinutes":480,
+    "prepReminder":false,"prepReminderMinutes":30}}],"nextCursor":null}"""
+
+private const val NOTHING_STORED = """{"items":[],"nextCursor":null}"""
+
+private fun searchOf(owner: String) = """{"groups":[{"type":"task","total":1,
+    "items":[{"itemId":"$owner-task","databaseKey":"tasks","title":"Roof",
+    "subtitleParts":[{"kind":"date","value":"2026-12-12"}]}]}]}"""
+
+private fun timelineOf(owner: String) = """{"timezone":"UTC","today":"2026-12-10",
+    "now":{"date":"2026-12-10","time":"08:00"},"from":"2026-12-01","to":"2026-12-31","items":[{"kind":"task",
+    "id":"$owner-task","title":"Roof","date":"2026-12-12","timeFrom":"10:00","allDay":false,
+    "calendarId":"$owner-calendar","status":"notDone","notifications":true,"readOnly":false,"version":"1"}]}"""
+
+private fun calendarsOf(owner: String) = """{"items":[{"id":"$owner-calendar","version":"1","properties":{
+    "name":"$owner","color":"#007AFF","notify":true,"hidden":false,"isDefault":false,"kind":"own"}}],
+    "nextCursor":null}"""
+
+private const val PROJECT_DATABASE = """{"databases":[{"id":"projects-db","key":"projects"}]}"""
+
+private fun projectsOf(owner: String) = """{"items":[{"id":"$owner-project","databaseId":"projects-db",
+    "properties":{"name":"$owner"},"relations":{"parent":[]}}],"nextCursor":null}"""
+
+private const val NOTHING_FOUND = """{"groups":[]}"""
+
+/** One tenant's answers, whose task and calendar are named after [owner]. */
+private fun tenantAnswer(path: String, owner: String): String? = when (path) {
+    "/api/schema" -> DATABASES
+    "/api/databases" -> PROJECT_DATABASE
+    "/api/databases/projects-db/query" -> projectsOf(owner)
+    "/api/notification-preferences", "/api/badge-counts" -> "{}"
+    "/api/search" -> searchOf(owner)
+    "/api/calendar/timeline" -> timelineOf(owner)
+    "/api/databases/calendars-db/query" -> calendarsOf(owner)
+    "/api/databases/settings-db/query" -> SLEEP_OFF
+    "/api/databases/plans-db/query" -> NOTHING_STORED
+    "/api/shared-projects/places" -> """{"places":[]}"""
+    else -> null
+}
+
+/** The personal tenant and the tenant of one shared project on the loopback interface. */
+private class TwoTenantServer {
+    private val port = ServerSocket(0).use { it.localPort }
+    val url = "http://127.0.0.1:$port"
+    private val server: EmbeddedServer<*, *> = embeddedServer(CIO, port = port, host = "127.0.0.1") {
+        routing {
+            route("{path...}") {
+                handle {
+                    val path = call.request.path()
+                    val answer = when {
+                        path.endsWith("/api/search") && call.request.queryParameters["scope"] == "event" ->
+                            NOTHING_FOUND
+                        path == "/api/spaces" -> FAMILY_LIST
+                        path.startsWith(FAMILY_PREFIX) -> tenantAnswer(path.removePrefix(FAMILY_PREFIX), "family")
+                        else -> tenantAnswer(path, "own")
+                    }
+                    if (answer == null) {
+                        call.respond(HttpStatusCode.InternalServerError)
+                    } else {
+                        call.respondText(answer, ContentType.Application.Json)
+                    }
+                }
+            }
+        }
+    }.start(wait = false)
+
+    fun stop() = server.stop(gracePeriodMillis = 0, timeoutMillis = 500)
+}
 
 /**
  * The person with one project of their own, "Own", and one shared with them, "Garden". [stop] takes the server off the
@@ -198,12 +280,18 @@ class SharedProjectsLiveSDKTest {
     private val relaunched = File("${dataDirectory.path}-relaunched")
     private val screens = mutableListOf<ScreenViewModel<*, *, *>>()
 
+    private var twoTenants: TwoTenantServer? = null
+    private val tenants by lazy {
+        InMemorySessionStorage().apply { save(StoredSession(checkNotNull(twoTenants).url, "tok")) }
+    }
+
     // One thread, with the real clock: reads sent in one batch are collected for a real moment.
     @BeforeTest fun installMain() = Dispatchers.setMain(Dispatchers.Default.limitedParallelism(1))
 
     @AfterTest fun tearDown() {
         screens.forEach { it.close() }
         server.stop()
+        twoTenants?.stop()
         // What a screen started resumes on the main dispatcher, so it ends before that is taken away.
         runBlocking { screens.forEach { it.viewModelScope.coroutineContext.job.join() } }
         Dispatchers.resetMain()
@@ -351,4 +439,46 @@ class SharedProjectsLiveSDKTest {
         // The same rows, "Own" marked now.
         eventually(listOf("Garden" to true, "Own" to true)) { next.projectList().titles() }
     }
+
+    private suspend fun foundTasks(): List<Pair<String?, String?>> {
+        val search = HomeSDK(sessionStorage = tenants).searchViewModel()
+        search.onAction(SearchAction.QueryChanged("roof"))
+        // A retry searches at once, without waiting for more typing.
+        search.onAction(SearchAction.Retry)
+        val found = withTimeout(LIVE_WAIT_MILLIS) { search.state.first { it.phase == SearchPhase.RESULTS } }
+        search.close()
+        return found.groups.flatMap { it.results }.map { it.itemId to it.spaceId }
+    }
+
+    private suspend fun foundInCalendar(): List<Pair<String, String?>> {
+        val agenda = HomeSDK(sessionStorage = tenants)
+            .calendar.calendarAgendaViewModel("2026-12-10")
+        agenda.onAction(CalendarAgendaAction.Search("roof"))
+        val found = withTimeout(LIVE_WAIT_MILLIS) {
+            agenda.state.first { it.searchPhase == CalendarAgendaSearchPhase.RESULTS }
+        }
+        agenda.close()
+        return found.matches.single { it.day == "2026-12-12" }.entries.map { it.id to it.spaceId }
+    }
+
+    private suspend fun calendars(): List<Pair<String, String?>> {
+        val list = HomeSDK(sessionStorage = tenants).calendar.calendarListViewModel()
+        val shown = withTimeout(LIVE_WAIT_MILLIS) { list.state.first { it.phase == CalendarListPhase.CONTENT } }
+        list.close()
+        return shown.calendars.map { it.id to it.spaceId }
+    }
+
+    private suspend fun reminders(): List<Pair<String, String?>>? =
+        DevicePushSDK(sessionStorage = tenants)
+            .notifications.reminders("2026-12-10T08:00:00Z")?.map { it.itemId to it.spaceId }
+
+    @Test fun `search, the calendar, its lists and reminders hold the items of a shared project`() =
+        runBlocking<Unit> {
+            twoTenants = TwoTenantServer()
+
+            assertEquals(listOf("own-task" to null, "family-task" to FAMILY_SPACE), foundTasks())
+            assertEquals(listOf("own-task" to null, "family-task" to FAMILY_SPACE), foundInCalendar())
+            assertEquals(listOf("own-calendar" to null, "family-calendar" to FAMILY_SPACE), calendars())
+            assertEquals(setOf("own-task" to null, "family-task" to FAMILY_SPACE), reminders()?.toSet())
+        }
 }

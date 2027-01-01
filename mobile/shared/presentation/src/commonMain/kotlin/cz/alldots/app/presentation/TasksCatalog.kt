@@ -45,7 +45,7 @@ internal fun TasksState.after(action: TasksAction): TasksState = when (action) {
 
 /** The day a task added on [this] tab starts on: today, except on the tabs of every task, where it has no day. */
 internal fun TasksTab.newTaskDate(today: String): String? =
-    if (this == TasksTab.ALL || this == TasksTab.ASSIGNED_TO_ME) null else today
+    if (this == TasksTab.ALL) null else today
 
 /**
  * [this] with the groups, counts and options that [loaded], its filter, its search and its tab give on [today]. A task
@@ -130,12 +130,9 @@ private fun TaskRow.shownIn(
 private fun ProjectRef.option(count: Int): TaskFilterOption =
     TaskFilterOption(id, title, color, count, ancestors, spaceId, isShared)
 
-/**
- * The tasks the tab lists of [loaded]: on Today and Planned of the person's own list those in the day of
- * [TasksState.me], else all of them.
- */
+/** The tasks the tab lists of [loaded]: on Today and Planned those in the day of [TasksState.me], else all of them. */
 internal fun TasksState.inView(loaded: List<WorkItem>): List<WorkItem> =
-    if (!inSpace && (tab == TasksTab.TODAY || tab == TasksTab.PLANNED)) loaded.filter { it.isInDayOf(me) } else loaded
+    if (tab == TasksTab.TODAY || tab == TasksTab.PLANNED) loaded.filter { it.isInDayOf(me) } else loaded
 
 internal fun WorkItem.holds(needle: String): Boolean =
     listOf(title, description, project?.title.orEmpty()).any { foldForSearch(it).contains(needle) }

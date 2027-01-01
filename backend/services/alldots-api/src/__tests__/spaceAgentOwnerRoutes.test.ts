@@ -35,7 +35,6 @@ import {
   createCoreTaskList,
   createHeartbeat,
   createPendingApprovalRequest,
-  createSpace,
   createUser,
   decideAndEnqueueApprovalRequest,
   finishAgentRun,
@@ -60,6 +59,8 @@ import {
 import { createGenericOperationGateway, replayApprovedGenericOperation } from "@alldots/application";
 import { createDispatcher } from "../app.js";
 import { createAgentGuidanceDriftActionForApi } from "../projectAgentGuidanceComposition.js";
+import { bindSyncedEvent } from "@alldots/data/testSupport/boundEventAttach";
+import { createSeededSpace } from "@alldots/data/testSupport/spaceFixtures";
 
 // What the owner and the members of a space see and decide of its agents through the space-scoped paths.
 
@@ -136,7 +137,7 @@ async function newSpace(): Promise<Space> {
   const owner = await newCaller();
   const editor = await newCaller();
   const viewer = await newCaller();
-  const id = await createSpace(pool, { ownerUserId: owner.userId, name: "Shared" });
+  const id = await createSeededSpace(pool, { ownerUserId: owner.userId, name: "Shared" });
   for (const [caller, role] of [
     [editor, "editor"],
     [viewer, "viewer"],
@@ -580,13 +581,14 @@ describe("an agent's trash of an event and delete of its calendar edge", () => {
     events: ReadonlyArray<ReturnType<typeof remoteEvent>> = [dinner(randomUUID())],
   ): Promise<string> {
     const [personalId] = await syncOwn(caller, events);
-    const answer = await send(caller, "POST", `/api/events/${personalId}/attach-to-space`, {
+    const bound = await bindSyncedEvent(pool, {
+      userId: caller.userId,
+      eventId: personalId!,
       spaceId: space.id,
       projectId: null,
       privateDetails: false,
     });
-    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
-    return z.object({ eventId: z.uuid() }).parse(answer.body).eventId;
+    return bound.eventId;
   }
 
   async function createUnbound(): Promise<string> {

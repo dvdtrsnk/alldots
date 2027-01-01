@@ -66,12 +66,6 @@ class ProjectInvitationsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `an invitation that is to no project is not listed`() = runTest(dispatcher) {
-        val vm = opened(FakeSpaces(offers = listOf(offer("i0"), offer("i1", project = INVITED_COTTAGE))))
-        assertEquals(listOf(INVITED_COTTAGE_ROW), vm.state.value.invitations)
-        vm.close()
-    }
-
     @Test fun `an accepted invitation leaves the list and asks once to open its project`() = runTest(dispatcher) {
         val spaces = invited()
         val vm = opened(spaces)

@@ -7,8 +7,10 @@ import cz.alldots.app.domain.JournalRepository
 import cz.alldots.app.domain.PageDocument
 import cz.alldots.app.domain.PageWrite
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.WrittenFor
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
+import kotlinx.coroutines.withContext
 
 private const val CONFLICT_STATUS = 409
 private const val PRECONDITION_FAILED_STATUS = 412
@@ -58,13 +60,22 @@ class HttpJournalRepository(private val api: AuthenticatedApi) : JournalReposito
             }
         }
 
+    override fun author(): String? = api.account()
+
     override suspend fun replacePage(
         itemId: String,
         markdown: String,
         etag: String,
         base: String,
-    ): RepositoryResult<PageWrite> =
-        pages?.write(itemId, markdown, etag, base, api.spaceId) ?: when (
+        author: String?,
+    ): RepositoryResult<PageWrite> = when {
+        pages != null -> pages.write(itemId, markdown, etag, base, api.spaceId, author)
+        author != author() -> RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
+        else -> withContext(WrittenFor(author)) { replaced(itemId, markdown, etag) }
+    }
+
+    private suspend fun replaced(itemId: String, markdown: String, etag: String): RepositoryResult<PageWrite> =
+        when (
             val response = api.send(
                 HttpMethod.Put,
                 pagePath(itemId),

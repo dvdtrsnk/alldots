@@ -37,6 +37,7 @@ import {
   moveBetweenTwoSpaces,
   prepareContentBetween,
   removeMemberMailLinksBetween,
+  settleTakeOutsBetween,
 } from "./moveItemBetween.js";
 import { moveIntoSpace, queueSearchAfterShare } from "./shareMove.js";
 import { deletePreparedPages } from "./transferPagesStore.js";
@@ -57,7 +58,8 @@ export interface TransferRun {
   readonly transfer: ProjectTransfer;
   /**
    * The first statement of every transaction in which a step writes: renews the run's lease and locks the transfer to
-   * the end of the transaction. Throws when the lease was lost, so the transaction writes nothing.
+   * the end of the transaction. Throws when the lease was lost, so the transaction writes nothing. The take-outs of
+   * mail a step finishes are written without it: they are the work of a job, right with or without the lease.
    */
   readonly hold: (client: PoolClient) => Promise<void>;
   /** Records that the work advanced, in a transaction of its own; without progress a `preparing` transfer ends as `failed`. */
@@ -226,7 +228,7 @@ export const TRANSFER_STEPS: TransferSteps = {
     settle: [queueSearchAfterReturn, removeLeftMemberMailLinks, settleTransferFiles],
   },
   itemBetween: {
-    prepare: [fetchKeptBodiesBetween, prepareContentBetween],
+    prepare: [settleTakeOutsBetween, fetchKeptBodiesBetween, prepareContentBetween],
     move: moveBetweenTwoSpaces,
     settle: [queueSearchAfterShare, removeMemberMailLinksBetween, settleTransferFiles, shareProjectHealthRecords],
   },

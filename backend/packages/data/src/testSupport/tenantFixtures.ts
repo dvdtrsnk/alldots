@@ -100,7 +100,7 @@ export async function setTestTenantStatus(pool: Pool, tenantId: string, to: "act
 
 /**
  * An `active` space with a profile and an active owner, an existing user of a personal tenant unless `ownerUserId`
- * names one. Raw SQL on the admin pool, and not seeded: it holds only the rows named here, unlike `createSpace`'s.
+ * names one. Raw SQL on the admin pool, and not seeded: it holds only the rows named here.
  */
 export async function createTestSpace(
   pool: Pool,

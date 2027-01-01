@@ -328,6 +328,16 @@ final class WritingTextView: NSTextView {
     }
 }
 
+// MARK: - Protocol conformance
+extension WritingTextView: MacVimGuardedText {
+
+    /// The keyboard moving on, so the field takes it as it does from Tab.
+    func vimTakeFocus() {
+        wantsFocus = true
+        window?.makeFirstResponder(self)
+    }
+}
+
 // MARK: - Private
 private extension WritingTextView {
 

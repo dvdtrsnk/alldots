@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Tells the person, once, that a preview build went back to production because its preview backend did not answer, so
+/// Tells the person, once, that a preview build went back to development because its preview backend did not answer, so
 /// that the data on screen is not taken for the preview's.
 struct PreviewFallbackNotice: ViewModifier {
 
