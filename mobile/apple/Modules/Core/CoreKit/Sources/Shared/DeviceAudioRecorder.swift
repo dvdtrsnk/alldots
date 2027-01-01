@@ -5,8 +5,8 @@ import UniformTypeIdentifiers
 
 /// The shared layer's `AudioRecorder` on the device microphone: an `AVAudioRecorder` that writes AAC into a file in the
 /// temporary folder. It decides nothing; when to ask, start, stop and upload is the Kotlin `RecorderViewModel`, and
-/// whose recording it holds is the Kotlin `Microphone`, which `DeviceServices` has over the one `DeviceAudioRecorder` of
-/// the process. Every call comes on the main thread.
+/// whose recording it holds is the Kotlin `Microphone`, which `DeviceServices` has over the one `DeviceAudioRecorder`
+/// of the process. Every call comes on the main thread.
 @MainActor
 final class DeviceAudioRecorder: NSObject {
 

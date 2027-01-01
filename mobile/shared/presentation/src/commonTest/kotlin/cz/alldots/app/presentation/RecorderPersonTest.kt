@@ -438,22 +438,26 @@ class RecorderPersonTest : MainDispatcherTest() {
     @Test fun `with nobody signed in no recording begins and no file is taken`() = eachPlace { place ->
         TestDevice.signedIn = null
         val window = window(place)
-        window.act(RecorderAction.Start)
-        assertEquals(listOf("permission"), window.recorder.log, "$place")
-        assertEquals(RecorderProblem.START_FAILED, window.state.problem, "$place")
-        window.act(RecorderAction.Discard, RecorderAction.Import("/tmp/a.m4a"))
-        assertEquals(listOf("permission"), window.recorder.log, "$place")
-        assertEquals(RecorderProblem.IMPORT_FAILED, window.state.problem, "$place")
-        window.recorder.allowed = false
-        window.act(RecorderAction.Discard, RecorderAction.Start)
-        assertEquals(RecorderProblem.PERMISSION_DENIED, window.state.problem, "$place: asked before who is signed in")
+        try {
+            window.act(RecorderAction.Start)
+            assertEquals(listOf("permission"), window.recorder.log, "$place")
+            assertEquals(RecorderProblem.START_FAILED, window.state.problem, "$place")
+            window.act(RecorderAction.Discard, RecorderAction.Import("/tmp/a.m4a"))
+            assertEquals(listOf("permission"), window.recorder.log, "$place")
+            assertEquals(RecorderProblem.IMPORT_FAILED, window.state.problem, "$place")
+            window.recorder.allowed = false
+            window.act(RecorderAction.Discard, RecorderAction.Start)
+            assertEquals(RecorderProblem.PERMISSION_DENIED, window.state.problem, "$place: asked before the person")
 
-        window.recorder.allowed = true
-        TestDevice.signedIn = "me"
-        window.act(RecorderAction.Retry, RecorderAction.Stop)
-        runCurrent()
-        assertEquals(listOf("me page"), window.server.sent, "$place")
-        window.screen.close()
+            window.recorder.allowed = true
+            TestDevice.signedIn = "me"
+            window.act(RecorderAction.Retry, RecorderAction.Stop)
+            runCurrent()
+            assertEquals(listOf("me page"), window.server.sent, "$place")
+        } finally {
+            // The clock of a recording that began would keep a failed test from ending.
+            window.screen.close()
+        }
     }
 
     @Test fun `a running recording of a space whose screen goes is kept for its person whoever is signed in`() =
