@@ -285,8 +285,8 @@ class RecordingsViewModelTest : MainDispatcherTest() {
                 .also { screens += it }
         }
         val factory = RecordingsViewModelFactory(
-            shared, ScriptedTranscript(), NoMeetings, NoEvents, Microphone(LoggedRecorder()), PlayerSeats(LoggedPlayer()),
-            TestDevice::signIn,
+            shared, ScriptedTranscript(), NoMeetings, NoEvents, Microphone(LoggedRecorder()),
+            PlayerSeats(LoggedPlayer()), TestDevice::signIn,
         )
 
         val views = listOf(factory.recordingsViewModel(), factory.recordingsViewModel())

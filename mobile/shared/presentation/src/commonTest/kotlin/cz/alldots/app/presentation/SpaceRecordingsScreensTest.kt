@@ -110,7 +110,8 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
         takes: SpaceTakes? = null,
         recordings: RecordingsRepository = uploads,
     ) = SpaceRecordingsViewModelFactory(
-        recordings, transcripts, NoMeetings, NoEvents, microphone, seats, MutableSharedFlow(), access, TestDevice::signIn,
+        recordings, transcripts, NoMeetings, NoEvents, microphone, seats, MutableSharedFlow(), access,
+        TestDevice::signIn,
         takes = takes?.let { { it } },
     )
 

@@ -101,7 +101,8 @@ internal class PeopleServer {
     private suspend fun ApplicationCall.answerSpaces(person: String) {
         val space = """{"id":"$PROJECT_SPACE","role":"${roles[person]}","timezone":"UTC","locale":"en",""" +
             """"project":{"id":"$ROOT_PROJECT","name":"Root"}}"""
-        if (spacesFail) json("{}", HttpStatusCode.InternalServerError) else json("""{"spaces":[${if (projectGone) "" else space}]}""")
+        val spaces = if (projectGone) "" else space
+        if (spacesFail) json("{}", HttpStatusCode.InternalServerError) else json("""{"spaces":[$spaces]}""")
     }
 
     private suspend fun ApplicationCall.answer() {
