@@ -38,7 +38,7 @@ fun <T> answersLate(gate: CompletableDeferred<Unit>, answer: RepositoryResult<T>
 /** A step that crashes with an exception nobody expects. */
 fun <T> crashes(): ScriptedStep<T> = { error("unexpected") }
 
-/** The calls of a scripted repository: each takes the next step, then the last one repeats. */
+/** The calls of a scripted repository that reach it: each takes the next step, then the last one repeats. */
 class CallScript<T>(private val steps: List<ScriptedStep<T>>) {
     var calls = 0
         private set
@@ -46,6 +46,7 @@ class CallScript<T>(private val steps: List<ScriptedStep<T>>) {
         private set
 
     suspend fun next(): RepositoryResult<T> {
+        heldBack()?.let { return it }
         val step = steps[minOf(calls, steps.lastIndex)]
         calls += 1
         return try {
@@ -62,7 +63,7 @@ class ScriptedOverviewRepository(vararg steps: ScriptedStep<Overview>) : Overvie
     val calls get() = script.calls
     val cancellations get() = script.cancellations
 
-    override suspend fun load(): RepositoryResult<Overview> = script.next()
+    override suspend fun load(): RepositoryResult<Overview> = heldBack() ?: script.next()
 }
 
 class ScriptedSearchRepository(vararg steps: ScriptedStep<List<SearchGroup>>) : SearchRepository {
@@ -76,6 +77,7 @@ class ScriptedSearchRepository(vararg steps: ScriptedStep<List<SearchGroup>>) : 
         scope: SearchGroupType?,
         perGroupLimit: Int,
     ): RepositoryResult<List<SearchGroup>> {
+        heldBack()?.let { return it }
         queries += Triple(query, scope, perGroupLimit)
         return script.next()
     }

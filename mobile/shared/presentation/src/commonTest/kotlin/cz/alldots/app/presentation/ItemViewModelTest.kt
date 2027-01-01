@@ -668,6 +668,7 @@ class ItemViewModelTest : MainDispatcherTest() {
         val asked = mutableListOf<String>()
 
         override suspend fun returnedPages(itemId: String): RepositoryResult<List<ReturnedPage>> {
+            heldBack()?.let { return it }
             asked += itemId
             return failure?.let { RepositoryResult.Failure(it) } ?: RepositoryResult.Content(pages)
         }

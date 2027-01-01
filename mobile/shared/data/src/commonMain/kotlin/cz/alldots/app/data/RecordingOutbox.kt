@@ -6,7 +6,11 @@ import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.KeptTake
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SignedInPerson
+import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceTakes
+import cz.alldots.app.domain.TakeKeeper
+import cz.alldots.app.domain.WrittenFor
 import cz.alldots.app.domain.takeLeavesSpace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +19,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.uuid.ExperimentalUuidApi
@@ -24,8 +29,9 @@ private const val RECORDINGS_PATH = "/api/recordings"
 private const val SESSION_REJECTED_STATUS = 401
 
 /**
- * The takes of shared spaces that wait on the device (docs/adr/2026-12-30-mobile-a-recording-outlives-an-event-that-
- * moved-or-went.md), one per process and offline layer ([of]), in the same way the captures wait ([CaptureOutbox]).
+ * The takes that wait on the device (docs/adr/2026-12-30-mobile-a-recording-outlives-an-event-that-moved-or-went.md),
+ * one per process and offline layer ([of]), in the same way the captures wait ([CaptureOutbox]): those of shared
+ * spaces, and those of a person's own whose person was not signed in any more when they were to be sent.
  *
  * A take that is the person's own ([RecordingNote.space] is `null`) is sent to `POST /api/recordings` of their own
  * tenant, one after the other, when it is handed over, when what the device keeps may differ from the server (which
@@ -73,10 +79,24 @@ class RecordingOutbox internal constructor(
     /** The takes of one recorder of the space [spaceId], whose api is [api]. */
     fun takesOf(api: AuthenticatedApi, spaceId: String): SpaceTakes = Takes(api, spaceId)
 
+    /** Keeps the file of [audio] for [owner] with the note of [noteOf]; `null` when it cannot be kept. */
+    internal fun keep(
+        api: AuthenticatedApi,
+        owner: String,
+        audio: CapturedAudio,
+        noteOf: (id: String) -> RecordingNote,
+    ): KeptTake? {
+        val bytes = readRecordedFile(audio.path) ?: return null
+        val note = noteOf(newId())
+        // Named before the bytes are written, so that no round takes them for the rest of a take that never was.
+        made.change { it + note.id }
+        val written = files.add(owner, note, bytes)
+        if (!written) files.delete(owner, note.id)
+        return if (written) Take(owner, note, api) else null
+    }
+
     private inner class Takes(private val api: AuthenticatedApi, private val spaceId: String) : SpaceTakes {
         private val epoch = api.spaceEpoch(spaceId)
-        private var session: StoredSession? = null
-        private var owner: String? = null
         private var projectId: String? = null
 
         override val lost: Flow<Unit> = api.lostSpaces.filter { it == spaceId }.map { }
@@ -87,48 +107,29 @@ class RecordingOutbox internal constructor(
             api.spaceEpoch(spaceId) != epoch && api.moves.tenantOf("", spaceId) == spaceId
 
         override suspend fun prepare() {
-            val signedIn = api.session() ?: return
-            owner = offline.captures.ownerOf(signedIn)
-            projectId = offline.store.spaces.project(accountKey(signedIn), spaceId)
-            session = signedIn
+            val signedIn = api.account() ?: return
+            projectId = offline.store.spaces.project(signedIn, spaceId)
         }
 
-        override fun keep(audio: CapturedAudio, eventId: String?): KeptTake? {
-            val owner = owner?.takeIf { api.session() == session }
-            val bytes = owner?.let { readRecordedFile(audio.path) }
-            if (owner == null || bytes == null) return null
-            val note = RecordingNote(
-                RECORDING_NOTE_VERSION,
-                newId(),
-                spaceId,
-                eventId,
-                projectId,
-                audio.fileName,
-                audio.mimeType,
-                audio.recordedAt,
-            )
-            // Named before the bytes are written, so that no round takes them for the rest of a take that never was.
-            made.change { it + note.id }
-            val written = files.add(owner, note, bytes)
-            if (!written) files.delete(owner, note.id)
-            return if (written) Take(owner, note, api, session) else null
-        }
+        override fun keep(audio: CapturedAudio, eventId: String?, person: String): KeptTake? =
+            keep(api, person, audio) { id -> noteOf(id, audio, spaceId, eventId, projectId) }
     }
 
     private inner class Take(
         private val owner: String,
         private val note: RecordingNote,
         private val api: AuthenticatedApi,
-        private val session: StoredSession?,
     ) : KeptTake {
+        private val account = api.account()
+
         override fun drop() = files.delete(owner, note.id)
 
         override fun leave() {
-            if (api.session() == session) drop() else made.change { it - note.id }
+            if (api.account() == account) drop() else made.change { it - note.id }
         }
 
         override fun handOver(): Boolean {
-            val written = files.write(owner, note.ofOwn())
+            val written = note.space == null || files.write(owner, note.ofOwn())
             if (written) sendSoon()
             return written
         }
@@ -146,7 +147,7 @@ class RecordingOutbox internal constructor(
         val owner = session?.let { offline.captures.ownerOf(it) }
         if (api != null && session != null && owner != null) {
             decide(api, session, owner)
-            send(api, session, owner)
+            withContext(WrittenFor(accountKey(session))) { send(api, owner) }
         }
     }
 
@@ -197,11 +198,10 @@ class RecordingOutbox internal constructor(
         notes.forEach { files.write(owner, it.ofOwn()) }
     }
 
-    private suspend fun send(api: AuthenticatedApi, session: StoredSession, owner: String) {
+    /** Sends the takes of [owner]; the upload after they signed out is held back, which ends the round. */
+    private suspend fun send(api: AuthenticatedApi, owner: String) {
         for (note in files.list(owner) { made.load() }.filter { it.space == null }) {
             val bytes = files.bytes(owner, note.id) ?: continue
-            // Another person may have signed in while the take before this one was sent.
-            if (api.session() != session) return
             val headers = listOf("X-Filename" to note.fileName, "X-Recorded-At" to note.recordedAt)
             when (val response = api.upload(RECORDINGS_PATH, RawBody(note.mimeType, bytes), headers)) {
                 is ApiResponse.Success -> files.delete(owner, note.id)
@@ -244,6 +244,42 @@ private suspend fun isLost(api: AuthenticatedApi, space: String, notes: List<Rec
             }
         }
     }
+}
+
+/** Keeps takes of a person's own things, each as one that is theirs from the start. */
+fun RecordingOutbox.ownTakes(api: AuthenticatedApi): TakeKeeper =
+    TakeKeeper { audio, _, person -> keep(api, person, audio) { id -> noteOf(id, audio) } }
+
+private fun noteOf(
+    id: String,
+    audio: CapturedAudio,
+    space: String? = null,
+    eventId: String? = null,
+    projectId: String? = null,
+) = RecordingNote(
+    RECORDING_NOTE_VERSION,
+    id,
+    space,
+    eventId,
+    projectId,
+    audio.fileName,
+    audio.mimeType,
+    audio.recordedAt,
+)
+
+/** The sign-in of now, `null` when nobody is signed in; without an offline layer the device has no name for anybody. */
+fun AuthenticatedApi.signIn(): SignedInPerson? = session()?.let { session ->
+    SignedInPerson(accountKey(session)) { offline?.captures?.ownerOf(session) }
+}
+
+/**
+ * What whoever is signed in may do in [spaceId]: the one access of the session of this call while that one goes on or
+ * nobody is signed in, and then the one of the next session, which is where the refusals of its requests are noted.
+ */
+fun AuthenticatedApi.spaceAccessNow(spaceId: String): () -> SpaceAccess {
+    val opened = spaceAccess(spaceId)
+    val session = session()
+    return { if (session().let { it == null || it == session }) opened else spaceAccess(spaceId) }
 }
 
 @OptIn(ExperimentalAtomicApi::class)

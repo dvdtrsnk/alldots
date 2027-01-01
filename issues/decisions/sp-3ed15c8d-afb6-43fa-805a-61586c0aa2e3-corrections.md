@@ -200,6 +200,48 @@ Exact changes:
 - Scope, *Out of scope*: ````` - Any change of code, tests, `docs/` or skills. The merge ````` became ````` - Any change of code, tests, `docs/` or skills, but for the repairs named under *Where the controller's orders went past this text*. The merge `````
 - Acceptance criteria, the second: ````` each direct merge of `develop` with its commit, its conflicts and its repairs, that all ````` became ````` each direct merge of `develop` with its commit, its conflicts and its repairs, each of the repairs without an issue named in the Task (#2820, #2823, #2824 and those inside #2799) with its finding, its proof, its pull request and merge commit, and who read it, that all `````
 
+## Blocked by the finding of the refuter of #2823 (2027-01-01, request 236)
+
+**Question.** A change that waits, or the later requests of a longer piece of work, go out with the session of the next person who signs in on the device. The queue, the captures and the undo do this in production too. Does this issue wait for the repair?
+
+**Rejected.** Naming it among the defects of `develop` that were found and not changed: in a shared project the next person may write in the same place, so the server accepts the change in the wrong name.
+
+**Decision.** By the controller; the owner was not asked. sp-51bfb0bf-3729-4d16-8d4d-4a57ba0e1d8a (36/36) repairs it, and this issue waits for it. The account of who wrote, audited and approved the records names it too, for the controller approved this one itself.
+
+Exact changes:
+
+- *Blocked by*: ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883, sp-d4cf0194-a2c9-4dbf-8855-082856a7db95, sp-0123fb6c-29a0-4f48-85df-d7ca8e6d451c, sp-5cb90e4c-37b1-4ac9-830b-e91900aa43f0, sp-46db8f9c-c0ae-4647-bd0c-0ce149c89407, sp-9b7721ae-22e3-4b5b-b54e-93f254668e65 ````` became ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883, sp-d4cf0194-a2c9-4dbf-8855-082856a7db95, sp-0123fb6c-29a0-4f48-85df-d7ca8e6d451c, sp-5cb90e4c-37b1-4ac9-830b-e91900aa43f0, sp-46db8f9c-c0ae-4647-bd0c-0ce149c89407, sp-9b7721ae-22e3-4b5b-b54e-93f254668e65, sp-51bfb0bf-3729-4d16-8d4d-4a57ba0e1d8a `````
+- Task, *Where the controller's orders went past this text*, *Who wrote, audited and approved the records*: ````` The controller left the approval of all of them to the spec desk, thr_i2njp3g943. ````` became ````` The controller left the approval of all of them but 13/36 to the spec desk, thr_i2njp3g943. `````
+- The same point, at its end: ````` written by the desk and checked by it in the code, without a second auditor. ````` became ````` written by the desk and checked by it in the code, without a second auditor. 13/36, found by the refuter of #2823 and read by this thread: written by the desk, audited by two independent agents, approved by the controller itself. `````
+
+## Blocked by the finding of a reader of #2829 (2027-01-01, request 238)
+
+**Question.** A recording of a person's own can be stored for the next person on the device, which v0.2.0 does too. A recording that runs in a shared project is deleted when the session ends, and one that somebody starts in a window another person left open is never sent. Does this issue wait for the repair?
+
+**Rejected.** A proposed record outside the epics, as the first finding alone would have been: it is older than the program and concerns no shared project.
+
+**Decision.** By the controller; the owner was not asked. The second finding breaks what the program promises for a shared project (`2026-12-30-mobile-a-recording-outlives-an-event-that-moved-or-went`), and the third came with sp-51bfb0bf-3729-4d16-8d4d-4a57ba0e1d8a. sp-deb37239-f104-480d-9467-5d7e39a2c492 (37/37) repairs all three, and this issue waits for it.
+
+Exact changes:
+
+- *Blocked by*: ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883, sp-d4cf0194-a2c9-4dbf-8855-082856a7db95, sp-0123fb6c-29a0-4f48-85df-d7ca8e6d451c, sp-5cb90e4c-37b1-4ac9-830b-e91900aa43f0, sp-46db8f9c-c0ae-4647-bd0c-0ce149c89407, sp-9b7721ae-22e3-4b5b-b54e-93f254668e65, sp-51bfb0bf-3729-4d16-8d4d-4a57ba0e1d8a ````` became ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883, sp-d4cf0194-a2c9-4dbf-8855-082856a7db95, sp-0123fb6c-29a0-4f48-85df-d7ca8e6d451c, sp-5cb90e4c-37b1-4ac9-830b-e91900aa43f0, sp-46db8f9c-c0ae-4647-bd0c-0ce149c89407, sp-9b7721ae-22e3-4b5b-b54e-93f254668e65, sp-51bfb0bf-3729-4d16-8d4d-4a57ba0e1d8a, sp-deb37239-f104-480d-9467-5d7e39a2c492 `````
+- Task, *Where the controller's orders went past this text*, *Who wrote, audited and approved the records*: ````` of all of them but 13/36 to the spec desk ````` became ````` of all of them but 13/36 and 13/37 to the spec desk `````
+- The same point, at its end: ````` written by the desk, audited by two independent agents, approved by the controller itself. ````` became ````` written by the desk, audited by two independent agents, approved by the controller itself. 13/37, found by a reader of #2829 and read by this thread: the same. `````
+
+## Blocked by the findings of the readers of #2832 (2027-01-01, request 241)
+
+**Question.** On the iPhone and iPad a second recording deletes the first, and a screen can stop, send or delete the recording of another one. A recording begun while the session cannot be read belongs to nobody and is lost. Does this issue wait for the repair?
+
+**Rejected.** A proposed record outside the epics, for most of the first finding is in v0.2.0 too.
+
+**Decision.** By the controller; the owner was not asked. A private recording can land in a shared project this way. That a recording of the next person is kept under the name of the one before, and the loss of one without an owner, came with sp-deb37239-f104-480d-9467-5d7e39a2c492. sp-c37a726b-d5ef-4493-a52a-6b55e7d4844c (38/38) repairs all of it, and this issue waits for it.
+
+Exact changes:
+
+- *Blocked by*: ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883, sp-d4cf0194-a2c9-4dbf-8855-082856a7db95, sp-0123fb6c-29a0-4f48-85df-d7ca8e6d451c, sp-5cb90e4c-37b1-4ac9-830b-e91900aa43f0, sp-46db8f9c-c0ae-4647-bd0c-0ce149c89407, sp-9b7721ae-22e3-4b5b-b54e-93f254668e65, sp-51bfb0bf-3729-4d16-8d4d-4a57ba0e1d8a, sp-deb37239-f104-480d-9467-5d7e39a2c492 ````` became ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883, sp-d4cf0194-a2c9-4dbf-8855-082856a7db95, sp-0123fb6c-29a0-4f48-85df-d7ca8e6d451c, sp-5cb90e4c-37b1-4ac9-830b-e91900aa43f0, sp-46db8f9c-c0ae-4647-bd0c-0ce149c89407, sp-9b7721ae-22e3-4b5b-b54e-93f254668e65, sp-51bfb0bf-3729-4d16-8d4d-4a57ba0e1d8a, sp-deb37239-f104-480d-9467-5d7e39a2c492, sp-c37a726b-d5ef-4493-a52a-6b55e7d4844c `````
+- Task, *Where the controller's orders went past this text*, *Who wrote, audited and approved the records*: ````` of all of them but 13/36 and 13/37 to the spec desk ````` became ````` of all of them but 13/36, 13/37 and 13/38 to the spec desk `````
+- The same point, at its end: ````` 13/37, found by a reader of #2829 and read by this thread: the same. ````` became ````` 13/37, found by a reader of #2829 and read by this thread: the same. 13/38, found by the readers of #2832 and read by this thread: the same. `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
@@ -212,3 +254,6 @@ Actor of *What is walked again, and what the last pass reads*: the same, 2026-12
 Actor of *Blocked by the finding of the repeated trial*: the same, 2026-12-31.
 Actor of *A direct merge of `develop`, and what is read of it*: the same, 2027-01-01.
 Actor of *Repairs without an issue, and the other orders past the text*: the same, 2027-01-01.
+Actor of *Blocked by the finding of the refuter of #2823*: the same, 2027-01-01.
+Actor of *Blocked by the finding of a reader of #2829*: the same, 2027-01-01.
+Actor of *Blocked by the findings of the readers of #2832*: the same, 2027-01-01.

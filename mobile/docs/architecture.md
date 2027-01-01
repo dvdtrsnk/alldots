@@ -1240,6 +1240,14 @@ change (`ReadingAgain` in `OfflineLayer`)
 (`docs/adr/2026-11-23-mobile-keeps-the-answers-of-the-offline-set.md`,
 `docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md`).
 
+A waiting change, a capture, an undo and the work of a screen go out only with the session of the account they belong
+to. A request names that account, with `WrittenFor` in its coroutine context or, for what the queue and the captures
+send, as an argument of `QueueSender`, and `AuthenticatedApi` holds it back once another person, or nobody, is signed
+in: nothing is sent, queued or kept, and the call fails as `UNAUTHORIZED` without a status, which counts neither as
+offline nor as a refusal. `viewModelScope` of every `ScreenViewModel` carries one that its first request settles; the
+pages and the undo center name theirs. Every sign-in is an account of its own
+(`docs/adr/2027-01-01-mobile-a-write-goes-out-only-for-the-account-that-made-it.md`).
+
 The page of an item screen is saved as a note is (`OfflinePages`), with the version and the Markdown its draft was
 opened with, whatever the screen shows by then: a page changed elsewhere meanwhile is merged with the draft, and a save
 without a connection waits on the device. Where no offline set is kept, a stale version refuses the save and the screen
@@ -1375,7 +1383,13 @@ them through `SpaceRecordingsViewModelFactory` over the repositories of the spac
 transcript's reads and writes go to `/api/spaces/<id>/api/...`, and `AuthenticatedApi.playbackSource` gives a recording's
 audio the blob URL of the same tenant. `RecordingsState.readOnly`, `TranscriptState.readOnly` and `TranscriptState.inSpace`
 follow the member's `SpaceAccess`; the recorder and the transcript drop their writes for a viewer, whose screens show no
-recorder and no editing control. The Apple
+recorder and no editing control. Every recorder of the app shares one `Microphone` and acts only on the recording it
+began itself, so a start while another one runs is refused, and no recording begins and no file is taken without a person
+signed in (`docs/adr/2027-01-01-mobile-a-recorder-acts-only-on-its-own-recording.md`).
+A recording belongs to the person signed in when it began, only a session of theirs
+uploads it, and otherwise the device keeps it for them (`nextTakeStep`,
+`docs/adr/2027-01-01-mobile-a-recording-belongs-to-the-person-who-started-it.md`); keeping it is the one retry a viewer's
+recorder takes. The Apple
 destinations `.recordings` and `.transcript` carry the space. On the iPhone and iPad the project
 row of a transcript opens a sheet of the projects for a person who may change it (`TranscriptProjectSheet`); a move that
 changes who sees the recording is asked about once the sheet is gone, and one of a recording between tenants, which

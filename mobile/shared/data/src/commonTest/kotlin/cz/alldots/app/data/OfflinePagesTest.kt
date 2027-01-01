@@ -74,9 +74,11 @@ private class PageServer : QueueSender {
 
     override fun session(): StoredSession? = signedIn
 
-    override suspend fun upload(path: String, body: RawBody): ApiResponse = error("No note page uploads")
+    override suspend fun upload(account: String, path: String, body: RawBody): ApiResponse =
+        error("No note page uploads")
 
-    override suspend fun send(request: ApiRequest): ApiResponse {
+    override suspend fun send(account: String, request: ApiRequest): ApiResponse {
+        if (account != account()) return ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
         val itemId = request.path.removePrefix("/api/items/").removeSuffix("/page.md")
         sent += "${request.method.value} $itemId"
         sentBy += signedIn

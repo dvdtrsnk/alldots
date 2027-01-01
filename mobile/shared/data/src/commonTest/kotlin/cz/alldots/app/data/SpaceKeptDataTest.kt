@@ -74,9 +74,9 @@ private class TenantServer : QueueSender {
 
     override fun session() = QUEUE_SESSION
 
-    override suspend fun upload(path: String, body: RawBody): ApiResponse = error("No upload")
+    override suspend fun upload(account: String, path: String, body: RawBody): ApiResponse = error("No upload")
 
-    override suspend fun send(request: ApiRequest): ApiResponse {
+    override suspend fun send(account: String, request: ApiRequest): ApiResponse {
         sent += request
         return if (down) UNANSWERED else instead(request) ?: answered(request)
     }

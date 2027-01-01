@@ -67,6 +67,7 @@ class FakeSleepRepository(
     }
 
     override suspend fun overview(night: CalendarDay?): RepositoryResult<SleepOverview> {
+        heldBack()?.let { return it }
         val answer = script[minOf(overviewCalls, script.lastIndex)]
         overviewCalls += 1
         waitForGate()
@@ -79,12 +80,14 @@ class FakeSleepRepository(
     }
 
     override suspend fun nights(from: CalendarDay, to: CalendarDay): RepositoryResult<List<SleepNight>> {
+        heldBack()?.let { return it }
         nightRanges += from to to
         waitForGate()
         return nightsAnswer
     }
 
     override suspend fun updateSettings(itemId: String, change: SleepSettingsChange): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         writes += "settings:$change"
         settingsWrites += change
         waitForGate()
@@ -98,6 +101,7 @@ class FakeSleepRepository(
     }
 
     override suspend fun createPlan(plan: NewSleepPlan): RepositoryResult<String> {
+        heldBack()?.let { return it }
         writes += "create:${plan.name}:${plan.wakeDays}"
         waitForGate()
         return when (val answer = writeAnswer) {
@@ -107,18 +111,21 @@ class FakeSleepRepository(
     }
 
     override suspend fun updatePlan(planId: String, change: SleepPlanChange): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         writes += "plan:$planId:$change"
         waitForGate()
         return writeAnswer
     }
 
     override suspend fun deletePlan(planId: String): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         writes += "delete:$planId"
         waitForGate()
         return writeAnswer
     }
 
     override suspend fun changeNight(night: CalendarDay, change: SleepNightChange): RepositoryResult<SleepNight?> {
+        heldBack()?.let { return it }
         writes += "night:$night:$change"
         waitForGate()
         return when (val answer = writeAnswer) {

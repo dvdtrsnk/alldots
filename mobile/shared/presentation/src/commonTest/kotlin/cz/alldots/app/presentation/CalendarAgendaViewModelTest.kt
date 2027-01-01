@@ -77,6 +77,7 @@ private class ScriptedAgenda : CalendarAgendaRepository {
     }
 
     override suspend fun page(from: CalendarDay, cursor: String?): RepositoryResult<CalendarAgendaPage> {
+        heldBack()?.let { return it }
         reads += from to cursor
         return onPage(cursor)
     }
@@ -499,6 +500,7 @@ internal class ScriptedCalendarSearch : SearchRepository {
         scope: SearchGroupType?,
         perGroupLimit: Int,
     ): RepositoryResult<List<SearchGroup>> {
+        heldBack()?.let { return it }
         queries += query to scope
         val refused = failure ?: failures[scope]
         val found = groups.filterKeys { scope == null || it == scope }

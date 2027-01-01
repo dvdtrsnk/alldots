@@ -1,6 +1,5 @@
 package cz.alldots.app.sdk
 
-import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.data.AuthenticatedApi
 import cz.alldots.app.data.HttpCalendarAgendaRepository
@@ -25,6 +24,8 @@ import cz.alldots.app.data.SharedContent
 import cz.alldots.app.data.SpaceCalendars
 import cz.alldots.app.data.WorkData
 import cz.alldots.app.data.lastingIds
+import cz.alldots.app.data.signIn
+import cz.alldots.app.data.spaceAccessNow
 import cz.alldots.app.domain.AuthRepository
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CollectionWrites
@@ -47,6 +48,7 @@ import cz.alldots.app.presentation.DetailRepositories
 import cz.alldots.app.presentation.ItemDetailsViewModel
 import cz.alldots.app.presentation.MeetingViewModel
 import cz.alldots.app.presentation.MemberPickerViewModel
+import cz.alldots.app.presentation.Microphone
 import cz.alldots.app.presentation.PlayerSeats
 import cz.alldots.app.presentation.ProjectChoices
 import cz.alldots.app.presentation.ProjectMailThreadViewModel
@@ -72,8 +74,8 @@ import kotlinx.coroutines.flow.merge
 /**
  * The content of one shared space: the screens of [HomeSDK] that a space has, over repositories bound to the space, so
  * what they request, keep, queue and reload on is the space's and no other tenant's. Its recordings, recorder and
- * transcripts, the page of an event and the agent of a project read and write the space's. [recorder] is the
- * device's microphone and [playerSeats] share its speaker with the other tenants. A route of a family that stays
+ * transcripts, the page of an event and the agent of a project read and write the space's. [microphone]
+ * is the process's, and [playerSeats] share the device's speaker with the other tenants. A route of a family that stays
  * personal (the calendar beyond what a space serves, mail, the Inbox, the chat with Semp, the journal and sleep) is not
  * sent from here; [HomeSDK.space] hands it out. The tasks routes are served in a space, and the habit of a series and
  * the habits are sent there.
@@ -93,7 +95,7 @@ class SpaceContentSDK internal constructor(
     undo: UndoCenter,
     lostSpaces: Flow<String>,
     calendarChanges: CalendarChanges,
-    recorder: AudioRecorder,
+    microphone: Microphone,
     playerSeats: PlayerSeats,
     zones: SpaceZones,
     internal val shared: SharedContent,
@@ -207,16 +209,18 @@ class SpaceContentSDK internal constructor(
         recordingsData.transcripts,
         recordingsData.meetings,
         work.details,
-        recorder,
+        microphone,
         playerSeats,
         api.changes.events,
         access,
+        api::signIn,
         shared.catalog,
         shared.moves,
         Tenant.Space(spaceId),
         work.attendance,
         shared.sharedCopies,
         takes?.let { outbox -> { outbox.takesOf(api, spaceId) } },
+        api.spaceAccessNow(spaceId),
     )
 
     private val agents = SempProjectAgentViewModelFactory(

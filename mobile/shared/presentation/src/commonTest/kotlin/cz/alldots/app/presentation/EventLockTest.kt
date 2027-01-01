@@ -98,11 +98,14 @@ private val OWN_ACTIONS = listOf(
 )
 
 private class FixedBindings(private val known: () -> Known) : EventBindingRepository {
-    override suspend fun bindings(eventId: String): RepositoryResult<EventBindings> = when (val now = known()) {
-        is Known.Unread -> RepositoryResult.Failure(FailureKind.UNAVAILABLE)
-        is Known.Bindings -> RepositoryResult.Content(
-            EventBindings(emptyList(), privateDetails = false, writeThrough = false, now.canChange, now.lock),
-        )
+    override suspend fun bindings(eventId: String): RepositoryResult<EventBindings> {
+        heldBack()?.let { return it }
+        return when (val now = known()) {
+            is Known.Unread -> RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            is Known.Bindings -> RepositoryResult.Content(
+                EventBindings(emptyList(), privateDetails = false, writeThrough = false, now.canChange, now.lock),
+            )
+        }
     }
 }
 

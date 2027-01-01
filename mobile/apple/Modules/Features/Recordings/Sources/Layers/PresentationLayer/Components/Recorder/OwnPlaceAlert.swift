@@ -3,22 +3,26 @@ import SwiftUI
 
 extension View {
 
-    /// Says once that the recording in `recorder` goes to the person's own recordings, as they can only read the
-    /// project now. It belongs to the screen rather than the recorder panel, which leaves with the hand-over.
+    /// Says once where the recording in `recorder` went instead of where it was made: to the person's own recordings,
+    /// as they can only read the project now, or onto the device, as its person is not signed in. It belongs to the
+    /// screen rather than the recorder panel, which leaves with the hand-over.
     func tellsOwnPlace(_ recorder: RecorderViewModel) -> some View {
-        modifier(OwnPlaceAlert(recorder: recorder))
+        modifier(OwnPlaceAlert(recorder: recorder, text: "recorder.ownPlace", isTold: \.ownPlace))
+            .modifier(OwnPlaceAlert(recorder: recorder, text: "recorder.keptForItsPerson", isTold: \.keptForItsPerson))
     }
 }
 
 private struct OwnPlaceAlert: ViewModifier {
 
     @ObservedObject var recorder: RecorderViewModel
+    let text: LocalizedStringKey
+    let isTold: KeyPath<RecorderState, Bool>
 
     func body(content: Content) -> some View {
         content.alert(
-            Text("recorder.ownPlace", bundle: .module),
+            Text(text, bundle: .module),
             isPresented: Binding(
-                get: { recorder.state.ownPlace },
+                get: { recorder.state[keyPath: isTold] },
                 // Discarding an idle recorder only clears what it says; nothing handed over is deleted.
                 set: { shown in if !shown { recorder.send(.discard) } }
             )

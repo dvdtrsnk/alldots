@@ -54,7 +54,8 @@ extension SharedRecorderScreenModel {
             failure: state.failure.map(FailureKind.init),
             busy: state.busy,
             canRetry: state.canRetry,
-            ownPlace: state.ownPlace
+            ownPlace: state.ownPlace,
+            keptForItsPerson: state.keptForItsPerson
         )
     }
 
@@ -73,6 +74,7 @@ extension SharedRecorderScreenModel {
         switch problem {
         case .permissionDenied: .permissionDenied
         case .startFailed: .startFailed
+        case .anotherRecording: .anotherRecording
         case .captureFailed: .captureFailed
         case .importFailed: .importFailed
         case .uploadFailed: .uploadFailed

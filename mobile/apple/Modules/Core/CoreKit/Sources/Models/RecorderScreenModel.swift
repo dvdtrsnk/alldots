@@ -12,11 +12,12 @@ public enum RecorderPhase: Equatable, Sendable {
     case failed
 }
 
-/// What went wrong.
+/// What went wrong. `anotherRecording` is a start refused because another recorder's recording runs in the app.
 public enum RecorderProblem: Equatable, Sendable {
 
     case permissionDenied
     case startFailed
+    case anotherRecording
     case captureFailed
     case importFailed
     case uploadFailed
@@ -36,6 +37,9 @@ public struct RecorderState: Equatable, Sendable {
     public var canRetry: Bool
     /// The person can only read the space now and the recording goes to their own recordings; the recorder is idle.
     public var ownPlace: Bool
+    /// The recording belongs to the person who was signed in when it began, and the device keeps it until they are
+    /// again; the recorder is idle.
+    public var keptForItsPerson: Bool
 
     public init(
         phase: RecorderPhase = .idle,
@@ -45,7 +49,8 @@ public struct RecorderState: Equatable, Sendable {
         failure: FailureKind? = nil,
         busy: Bool = false,
         canRetry: Bool = false,
-        ownPlace: Bool = false
+        ownPlace: Bool = false,
+        keptForItsPerson: Bool = false
     ) {
         self.phase = phase
         self.elapsedSeconds = elapsedSeconds
@@ -55,6 +60,7 @@ public struct RecorderState: Equatable, Sendable {
         self.busy = busy
         self.canRetry = canRetry
         self.ownPlace = ownPlace
+        self.keptForItsPerson = keptForItsPerson
     }
 }
 

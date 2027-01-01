@@ -30,7 +30,7 @@ class FakeMoves : ItemMoveRepository {
         RepositoryResult.Content(ItemMoveOutcome.Done(ItemMoveResult.Moved))
 
     override suspend fun preview(itemId: String, from: Tenant, projectId: String?) =
-        previewAnswer.also { previews += itemId to projectId }
+        heldBack() ?: previewAnswer.also { previews += itemId to projectId }
 
     /** While set, a sent move stays unanswered until it completes. */
     var moveGate: CompletableDeferred<Unit>? = null
@@ -41,6 +41,7 @@ class FakeMoves : ItemMoveRepository {
         projectId: String?,
         to: Tenant,
     ): RepositoryResult<ItemMoveOutcome<ItemMoveResult>> {
+        heldBack()?.let { return it }
         moves += Triple(itemId, projectId, to)
         moveGate?.await()
         return moveAnswer

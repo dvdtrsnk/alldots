@@ -363,7 +363,7 @@ class ItemDetailsMoveTest : MainDispatcherTest() {
         fake.projectAnswer = RepositoryResult.Content(listOf(ownProject))
         val everyTenant = object : CatalogRepository by fake.catalog {
             override suspend fun projects(): RepositoryResult<List<ProjectRef>> =
-                RepositoryResult.Content(listOf(OWN_PROJECT, SHARED_PROJECT))
+                heldBack() ?: RepositoryResult.Content(listOf(OWN_PROJECT, SHARED_PROJECT))
         }
         listOf<String?>(null, "h1").forEach { chosen ->
             fake.updates.clear()

@@ -27,20 +27,25 @@ internal fun refusingDeletes(request: ApiRequest): ApiResponse =
  * Sends queued writes as the window's sender would, answering each with [answer], and records what it sent. Like the
  * window, it forgets the session when an answer is `401`.
  */
-internal class FakeSender(private var account: String?) : QueueSender {
+internal class FakeSender(account: String?) : QueueSender {
+    /** The account signed in, whose requests alone go out. */
+    var signedIn: String? = account
+
     val sent = mutableListOf<ApiRequest>()
     var answer: suspend (ApiRequest) -> ApiResponse = { success() }
 
-    override fun account(): String? = account
+    override fun account(): String? = signedIn
 
-    override fun session(): StoredSession? = account?.let { QUEUE_SESSION }
+    override fun session(): StoredSession? = signedIn?.let { QUEUE_SESSION }
 
-    override suspend fun send(request: ApiRequest): ApiResponse {
+    override suspend fun send(account: String, request: ApiRequest): ApiResponse {
+        if (account != account()) return ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
         sent += request
-        return answer(request).also { if (it is ApiResponse.Failure && it.status == 401) account = null }
+        return answer(request).also { if (it is ApiResponse.Failure && it.status == 401) signedIn = null }
     }
 
-    override suspend fun upload(path: String, body: RawBody): ApiResponse = error("No queued write uploads")
+    override suspend fun upload(account: String, path: String, body: RawBody): ApiResponse =
+        error("No queued write uploads")
 }
 
 /** The layer, the account and the writes that every queue replay test starts from. */

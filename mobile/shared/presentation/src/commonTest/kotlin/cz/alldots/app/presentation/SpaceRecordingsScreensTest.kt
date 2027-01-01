@@ -48,7 +48,7 @@ private class FakeTakes(private val ready: CompletableDeferred<Unit>? = null, va
         ready?.await()
     }
 
-    override fun keep(audio: CapturedAudio, eventId: String?): KeptTake? {
+    override fun keep(audio: CapturedAudio, eventId: String?, person: String): KeptTake? {
         if (!keeps || ready?.isCompleted == false) return null
         log += "keep"
         return object : KeptTake {
@@ -74,11 +74,13 @@ private class FakeTakes(private val ready: CompletableDeferred<Unit>? = null, va
 
 /** The page of an event is the event of the space named `page-<ref>`; nothing else is read. */
 internal object NoMeetings : MeetingRepository {
-    override suspend fun page(ref: String): RepositoryResult<String> = RepositoryResult.Content("page-$ref")
+    override suspend fun page(ref: String): RepositoryResult<String> =
+        heldBack() ?: RepositoryResult.Content("page-$ref")
 
-    override suspend fun tasks(eventId: String) = RepositoryResult.Content(emptyList<MeetingTask>())
+    override suspend fun tasks(eventId: String) = heldBack() ?: RepositoryResult.Content(emptyList<MeetingTask>())
 
-    override suspend fun suggestions(eventId: String) = RepositoryResult.Content(emptyList<MeetingSuggestion>())
+    override suspend fun suggestions(eventId: String) =
+        heldBack() ?: RepositoryResult.Content(emptyList<MeetingSuggestion>())
 
     override suspend fun addTask(eventId: String, title: String): RepositoryResult<Unit> = error("not used")
 
@@ -97,6 +99,7 @@ internal object NoEvents : ItemRepository {
 @OptIn(ExperimentalCoroutinesApi::class)
 class SpaceRecordingsScreensTest : MainDispatcherTest() {
     private val recorder = LoggedRecorder()
+    private val microphone = Microphone(recorder)
     private val player = LoggedPlayer()
     private val seats = PlayerSeats(player)
     private val uploads = UploadingRecordings(listOf({ RepositoryResult.Content(Unit) }))
@@ -107,7 +110,8 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
         takes: SpaceTakes? = null,
         recordings: RecordingsRepository = uploads,
     ) = SpaceRecordingsViewModelFactory(
-        recordings, transcripts, NoMeetings, NoEvents, recorder, seats, MutableSharedFlow(), access,
+        recordings, transcripts, NoMeetings, NoEvents, microphone, seats, MutableSharedFlow(), access,
+        TestDevice::signIn,
         takes = takes?.let { { it } },
     )
 
@@ -192,7 +196,7 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
             val takes = FakeTakes()
             val failing = object : RecordingsRepository by uploads {
                 override suspend fun upload(audio: CapturedAudio, eventId: String?): RepositoryResult<Unit> =
-                    RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+                    heldBack() ?: RepositoryResult.Failure(FailureKind.UNAVAILABLE)
             }
             val vm = factory(SpaceAccess { role }, takes, failing).recorderViewModel(null)
             runCurrent()
@@ -215,7 +219,8 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
                 val takes = FakeTakes()
                 val recordings = object : RecordingsRepository by uploads {
                     override suspend fun upload(audio: CapturedAudio, eventId: String?): RepositoryResult<Unit> =
-                        if (from == "failed") RepositoryResult.Failure(FailureKind.UNAVAILABLE) else awaitCancellation()
+                        heldBack() ?: RepositoryResult.Failure(FailureKind.UNAVAILABLE).takeIf { from == "failed" }
+                            ?: awaitCancellation()
                 }
                 val vm = factory(accessOf(SpaceRole.EDITOR), takes, recordings).recorderViewModel(null)
                 runCurrent()
@@ -266,7 +271,7 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
             val access = accessOf(SpaceRole.EDITOR)
             val refusing = object : RecordingsRepository by uploads {
                 override suspend fun upload(audio: CapturedAudio, eventId: String?): RepositoryResult<Unit> =
-                    RepositoryResult.Failure(FailureKind.REJECTED)
+                    heldBack() ?: RepositoryResult.Failure(FailureKind.REJECTED)
             }
             val viewer = factory(access, takes, refusing).recorderViewModel(null)
             runCurrent()
@@ -302,9 +307,14 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
             var sent = 0
             val recordings = object : RecordingsRepository by uploads {
                 override suspend fun upload(audio: CapturedAudio, eventId: String?): RepositoryResult<Unit> {
-                    if (sent++ > 0) return RepositoryResult.Failure(FailureKind.UNAVAILABLE)
-                    withContext(NonCancellable) { first.await() }
-                    return RepositoryResult.Content(Unit)
+                    heldBack()?.let { return it }
+                    val later = sent++ > 0
+                    if (!later) withContext(NonCancellable) { first.await() }
+                    return if (later) {
+                        RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+                    } else {
+                        RepositoryResult.Content(Unit)
+                    }
                 }
             }
             val vm = factory(accessOf(SpaceRole.EDITOR), takes, recordings).recorderViewModel(null)
@@ -334,7 +344,7 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
                 val takes = FakeTakes()
                 val failing = object : RecordingsRepository by uploads {
                     override suspend fun upload(audio: CapturedAudio, eventId: String?): RepositoryResult<Unit> =
-                        RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+                        heldBack() ?: RepositoryResult.Failure(FailureKind.UNAVAILABLE)
                 }
                 val vm = factory(access, takes, failing).recorderViewModel(null)
                 runCurrent()
@@ -460,7 +470,8 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
     ): Pair<RecorderViewModel, UploadingRecordings> {
         val repository = UploadingRecordings(answers.toList())
         val pages = CallScript(listOf(page))
-        return RecorderViewModel(event, recorder, repository, { pages.next() }, access, takes) to repository
+        val signedIn = TestDevice::signIn
+        return RecorderViewModel(event, microphone, repository, { pages.next() }, signedIn, access, takes) to repository
     }
 
     private fun TestScope.record(vm: RecorderViewModel) {
@@ -643,7 +654,8 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
     }
 
     @Test fun `a transcript of a space and a personal one take turns on the one speaker`() = runTest(dispatcher) {
-        val own = RecordingsViewModelFactory(uploads, transcripts, NoMeetings, NoEvents, recorder, seats)
+        val signedIn = TestDevice::signIn
+        val own = RecordingsViewModelFactory(uploads, transcripts, NoMeetings, NoEvents, microphone, seats, signedIn)
             .transcriptViewModel("tr-2")
         runCurrent()
         own.onAction(TranscriptAction.Player.TogglePlay)

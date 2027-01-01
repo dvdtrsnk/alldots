@@ -27,7 +27,7 @@ internal class CalendarUndo(private val undo: ItemUndo, private val calendar: Ca
         )
     }
 
-    fun toggled(before: CalendarEntry) {
+    suspend fun toggled(before: CalendarEntry) {
         if (before.kind != CalendarEntryKind.TASK || before.isSkipped) return
         val kind = before.itemKind() ?: return
         val back = ItemChange.Done(before.isDone)
@@ -39,19 +39,19 @@ internal class CalendarUndo(private val undo: ItemUndo, private val calendar: Ca
         )
     }
 
-    fun deleted(before: CalendarEntry) {
+    suspend fun deleted(before: CalendarEntry) {
         val kind = before.itemKind() ?: return
         undo.record(UndoKind.DELETE_ITEM, undo = undo.restore(before.id), redo = undo.delete(kind, before.id))
     }
 
     /** A new item that repeats is a series, which has no single write to take back. */
-    fun created(kind: NewItemKind, itemId: String, repeats: Boolean) {
+    suspend fun created(kind: NewItemKind, itemId: String, repeats: Boolean) {
         if (repeats) return
         val stored = if (kind == NewItemKind.EVENT) ItemKind.EVENT else ItemKind.TASK
         undo.record(UndoKind.ADD_ITEM, undo = undo.delete(stored, itemId), redo = undo.restore(itemId))
     }
 
-    fun duplicated(source: CalendarEntry, created: String) {
+    suspend fun duplicated(source: CalendarEntry, created: String) {
         val kind = source.itemKind() ?: return
         undo.record(UndoKind.ADD_ITEM, undo = undo.delete(kind, created), redo = undo.restore(created))
     }

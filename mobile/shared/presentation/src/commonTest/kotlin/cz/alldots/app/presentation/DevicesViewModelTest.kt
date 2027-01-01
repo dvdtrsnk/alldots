@@ -35,11 +35,13 @@ private class ScriptedDevices(
     override suspend fun devices() = lists.next()
 
     override suspend fun revokeDevice(deviceId: String): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         revoked += deviceId
         return revoke()
     }
 
     override suspend fun revokeOtherDevices(): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         revokedOthers += 1
         return revoke()
     }

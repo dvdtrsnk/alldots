@@ -879,8 +879,12 @@ internal class LayerState(timeSource: TimeSource) {
         mutableChanges.tryEmit(Unit)
     }
 
-    /** A request got [response]: without an answer the process is offline, with one an offline state ends. */
+    /**
+     * A request got [response]: without an answer the process is offline, with one an offline state ends. One that was
+     * held back says nothing of the server.
+     */
     suspend fun answered(response: ApiResponse) {
+        if (response.isHeldBack()) return
         if (response is ApiResponse.Failure && response.status == null) {
             locked { connectivity.offline = true }
         } else {

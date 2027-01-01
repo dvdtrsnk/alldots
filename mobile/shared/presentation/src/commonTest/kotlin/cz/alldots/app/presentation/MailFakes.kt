@@ -82,6 +82,7 @@ internal class MailCall<A, T>(vararg steps: ScriptedStep<T>) {
     val cancellations get() = script.cancellations
 
     suspend fun answer(argument: A): RepositoryResult<T> {
+        heldBack()?.let { return it }
         asked += argument
         return script.next()
     }
@@ -138,6 +139,7 @@ internal class ScriptedMailRepository(
         emailId: String,
         allowRemoteImages: Boolean,
     ): RepositoryResult<MailContentOutcome<MailMessageContent>> {
+        heldBack()?.let { return it }
         if (allowRemoteImages) withImages += emailId
         return contents.answer(emailId)
     }

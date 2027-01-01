@@ -453,7 +453,8 @@ class OfflinePages internal constructor(
 
     internal suspend fun read(itemId: String, asked: String?): RepositoryResult<PageDocument> = lock.withLock {
         val sender = sender()
-        val account = sender?.account() ?: return@withLock RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
+        val account = sender?.account()?.takeIf { worksFor(it) }
+            ?: return@withLock RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
         // Taken before the page is read. Until the first list of the app modules is loaded the server's copy of a page
         // of an item in an app module's database is not answered from the device, as its other reads are not; a page
         // with a local text is what the person wrote and is.
@@ -697,9 +698,9 @@ private class PageSync(
         }
     }
 
-    /** Sends [request] for [account]; one held back as another account is signed in says nothing about the server. */
+    /** Sends [request] for [account] and learns from the answer whether the server was reached. */
     private suspend fun QueueSender.ask(account: String, request: ApiRequest): ApiResponse =
-        sendAs(account, request).also { if (account() == account) state.answered(it) }
+        send(account, request).also { state.answered(it) }
 
     /** Reads the server's page of [itemId], which becomes the base; [kept] answers when the server cannot. */
     suspend fun fetched(
@@ -931,9 +932,9 @@ private fun QueueState?.waitsFor(itemId: String): Boolean = this?.writes.orEmpty
 private fun readOf(itemId: String, space: String?) =
     ApiRequest(HttpMethod.Get, "/api/items/$itemId/page.md", space = space, followsItem = true)
 
-/** No answer, a server error or a throttle: what can be written later. A moved item is asked about first. */
+/** No answer, a server error or a throttle: what can be written later, which a request held back cannot. */
 private fun ApiResponse.waits(): Boolean =
-    this is ApiResponse.Failure && (status == null || kind == FailureKind.UNAVAILABLE)
+    this is ApiResponse.Failure && !isHeldBack() && (status == null || kind == FailureKind.UNAVAILABLE)
 
 /** A refusal because the version written against is not the page's any more. */
 private fun ApiResponse.isStale(): Boolean =

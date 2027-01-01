@@ -35,11 +35,13 @@ private class ScriptedCaptureRepository : InboxCaptureRepository {
     var onCapture: suspend (InboxCapture) -> RepositoryResult<Unit> = { RepositoryResult.Content(Unit) }
 
     override suspend fun types(): RepositoryResult<List<InboxType>> {
+        heldBack()?.let { return it }
         typeReads += 1
         return onTypes()
     }
 
     override suspend fun capture(capture: InboxCapture): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         captures += capture
         return onCapture(capture)
     }
@@ -53,11 +55,13 @@ private class ScriptedItemRepository : InboxItemRepository {
         { RepositoryResult.Content(InboxItemOutcome.Done) }
 
     override suspend fun edit(itemId: String, edit: InboxItemEdit): RepositoryResult<InboxItemOutcome> {
+        heldBack()?.let { return it }
         edits += itemId to edit
         return onWrite()
     }
 
     override suspend fun delete(itemId: String): RepositoryResult<InboxItemOutcome> {
+        heldBack()?.let { return it }
         deletions += itemId
         return onWrite()
     }

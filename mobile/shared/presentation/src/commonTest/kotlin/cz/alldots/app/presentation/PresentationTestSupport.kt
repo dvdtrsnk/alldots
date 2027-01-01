@@ -104,6 +104,11 @@ inline fun <reified VM : ViewModel> ViewModelStore.provide(crossinline create: (
 @OptIn(ExperimentalCoroutinesApi::class)
 abstract class MainDispatcherTest {
     protected val dispatcher: TestDispatcher = StandardTestDispatcher()
-    @BeforeTest fun installMain() = Dispatchers.setMain(dispatcher)
+    @BeforeTest fun installMain() {
+        TestDevice.signedIn = "me"
+        TestDevice.names = KNOWN_PEOPLE
+        Dispatchers.setMain(dispatcher)
+    }
+
     @AfterTest fun removeMain() = Dispatchers.resetMain()
 }

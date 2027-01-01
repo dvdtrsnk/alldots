@@ -77,6 +77,7 @@ private class ScriptedAppModules(
     override suspend fun load() = loads.next()
 
     override suspend fun set(key: AppModuleKey, enabled: Boolean): RepositoryResult<List<AppModule>> {
+        heldBack()?.let { return it }
         writes += key to enabled
         return write()
     }

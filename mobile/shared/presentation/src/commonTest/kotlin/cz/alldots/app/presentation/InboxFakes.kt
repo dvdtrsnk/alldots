@@ -58,59 +58,69 @@ internal class ScriptedInbox(vararg stacks: ScriptedStep<InboxStack>) : InboxRep
         { RepositoryResult.Content(InboxOutcome("Task", "tasks", "item-$it")) }
     var onUnit: suspend () -> RepositoryResult<Unit> = { RepositoryResult.Content(Unit) }
 
-    override suspend fun stack(): RepositoryResult<InboxStack> = stackScript.next().also { calls += "stack" }
+    override suspend fun stack(): RepositoryResult<InboxStack> =
+        heldBack() ?: stackScript.next().also { calls += "stack" }
 
-    override suspend fun count(): RepositoryResult<Int> = RepositoryResult.Content(0)
+    override suspend fun count(): RepositoryResult<Int> = heldBack() ?: RepositoryResult.Content(0)
 
-    override suspend fun types(): RepositoryResult<List<InboxType>> = types.also { calls += "types" }
+    override suspend fun types(): RepositoryResult<List<InboxType>> = heldBack() ?: types.also { calls += "types" }
 
     override suspend fun options(card: InboxCard, source: String): RepositoryResult<List<InboxChoice>> =
-        onOptions(card, source).also { calls += "options ${card.id} $source" }
+        heldBack() ?: onOptions(card, source).also { calls += "options ${card.id} $source" }
 
     override suspend fun edit(card: InboxCard, edit: InboxEdit): RepositoryResult<InboxCard> {
+        heldBack()?.let { return it }
         calls += "edit ${card.id} ${card.version} ${edit.values.values.flatMap { it.keys }}"
         return onEdit(card, edit)
     }
 
     override suspend fun revise(card: InboxCard, revision: InboxRevision): RepositoryResult<InboxCard> {
+        heldBack()?.let { return it }
         calls += "revise ${card.id} $revision"
         return onRevise(card, revision)
     }
 
     override suspend fun reset(card: InboxCard): RepositoryResult<InboxCard> {
+        heldBack()?.let { return it }
         calls += "reset ${card.id}"
         return onReset(card)
     }
 
     override suspend fun recompute(card: InboxCard): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "recompute ${card.id}"
         return onUnit()
     }
 
     override suspend fun confirm(card: InboxCard, credential: String?): RepositoryResult<InboxOutcome?> {
+        heldBack()?.let { return it }
         calls += "confirm ${card.id} $credential"
         return onConfirm(card, credential)
     }
 
     override suspend fun outcome(cardId: String): RepositoryResult<InboxOutcome?> =
-        onOutcome(cardId).also { calls += "outcome $cardId" }
+        heldBack() ?: onOutcome(cardId).also { calls += "outcome $cardId" }
 
     override suspend fun reject(card: InboxCard): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "reject ${card.id}"
         return onUnit()
     }
 
     override suspend fun decideApproval(card: InboxCard, approve: Boolean): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "approval ${card.id} $approve"
         return onUnit()
     }
 
     override suspend fun changeType(card: InboxCard, typeId: String): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "type ${card.id} $typeId"
         return onUnit()
     }
 
     override suspend fun reopen(cardId: String): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "reopen $cardId"
         return onUnit()
     }
@@ -130,16 +140,19 @@ internal class ScriptedInboxSpaceDecisions : InboxSpaceDecisions {
         card: InboxCard,
         project: InboxSpaceProject?,
     ): RepositoryResult<InboxSpaceConfirmation> {
+        heldBack()?.let { return it }
         calls += "confirm ${card.id} ${card.version} ${project?.let { "${it.spaceId}/${it.projectId}" }}"
         return onConfirm()
     }
 
     override suspend fun reject(card: InboxCard): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "reject ${card.id} ${card.version}"
         return onReject()
     }
 
     override suspend fun reopen(cardId: String): RepositoryResult<InboxSpaceReopening> {
+        heldBack()?.let { return it }
         calls += "reopen $cardId"
         return onReopen()
     }

@@ -35,14 +35,15 @@ private class FakeAppBlocking(
     val saves = mutableListOf<AppBlockingSettings>()
     private val saveScript = CallScript(save)
 
-    override suspend fun settings() = settingsReads.next()
+    override suspend fun settings() = heldBack() ?: settingsReads.next()
 
     override suspend fun saveSettings(settings: AppBlockingSettings): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         saves += settings
         return saveScript.next()
     }
 
-    override suspend fun stats() = statsStep()
+    override suspend fun stats() = heldBack() ?: statsStep()
 
     override suspend fun startPause(appName: String, appKey: String, day: CalendarDay): RepositoryResult<String> =
         error("unused")

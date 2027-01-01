@@ -1,9 +1,9 @@
 ---
-status: accepted
+status: superseded
 date: 2026-12-31
 area: [mobile]
 supersedes: []
-superseded-by: null
+superseded-by: 2027-01-01-mobile-a-write-goes-out-only-for-the-account-that-made-it
 ---
 
 # A page is written only for the account that wrote it

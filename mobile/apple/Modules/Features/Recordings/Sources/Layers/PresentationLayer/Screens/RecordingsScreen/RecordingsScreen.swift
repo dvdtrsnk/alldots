@@ -72,7 +72,8 @@ private extension RecordingsScreen {
     /// The Back that asks first, in place of the system's while the recorder holds a take.
     var backButton: some ToolbarContent {
         PlainToolbarItem(placement: .cancellationAction) {
-            Button { leaving.ask { dismiss() } } label: { Image(systemName: "chevron.backward") }
+            // Only the action is captured: the question would keep the screen, its recorder and so the microphone.
+            Button { leaving.ask { [dismiss] in dismiss() } } label: { Image(systemName: "chevron.backward") }
                 .accessibilityIdentifier(RecordingsIdentifiers.back)
         }
     }

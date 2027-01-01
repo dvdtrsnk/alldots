@@ -71,15 +71,16 @@ private class FakeMailSignals : ProjectMailSignalsRepository {
     val previews = mutableListOf<MailSignalSet?>()
     val applies = mutableListOf<List<String>>()
 
-    override suspend fun signals(projectId: String) = signals().also { loads += projectId }
+    override suspend fun signals(projectId: String) = heldBack() ?: signals().also { loads += projectId }
 
-    override suspend fun save(projectId: String, signals: MailSignalSet) = save.invoke(signals.also { saves += it })
+    override suspend fun save(projectId: String, signals: MailSignalSet) =
+        heldBack() ?: save.invoke(signals.also { saves += it })
 
     override suspend fun preview(projectId: String, draft: MailSignalSet?) =
-        preview.invoke(draft.also { previews += it })
+        heldBack() ?: preview.invoke(draft.also { previews += it })
 
     override suspend fun apply(projectId: String, threadIds: List<String>) =
-        apply.invoke(threadIds.also { applies += it })
+        heldBack() ?: apply.invoke(threadIds.also { applies += it })
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
