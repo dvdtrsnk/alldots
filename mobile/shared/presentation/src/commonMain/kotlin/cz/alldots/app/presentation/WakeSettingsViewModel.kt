@@ -82,12 +82,16 @@ sealed interface WakeSettingsAction {
  * the state's [failure], and a change that was not written is taken back. Changes made while a write runs are written
  * after it, together. Closing the screen while the settings are being written or the alarms changed ends that run, and
  * the next sync of the sleep alarms picks it up.
+ *
+ * This device's copy is that of the person signed in, whom [signedIn] names. A screen left open after the one it
+ * belongs to signed out changes nothing of it, neither for a change nor to take one back.
  */
 class WakeSettingsViewModel internal constructor(
     private val wake: WakeMissions,
     private val sleepAlarms: SleepAlarmSync,
     private val editWake: EditWakeSettings,
     private val changes: Flow<Unit> = emptyFlow(),
+    private val signedIn: () -> String?,
 ) : ScreenViewModel<WakeSettingsState, WakeSettingsAction, Nothing>(stateOf(wake.settings.value, null)) {
     /** What the person wants the server to hold, while a change is waiting for its write or being written. */
     private var wanted: WakeSettings? = null
@@ -174,6 +178,10 @@ class WakeSettingsViewModel internal constructor(
             if (!isReading) update { it.copy(failure = WakeSettingsFailure.READ_FAILED) }
             return
         }
+        if (!ownsDevice()) {
+            update { it.copy(failure = WakeSettingsFailure.SAVE_FAILED) }
+            return
+        }
         // A read that began before the change would bring back what was before it, so it runs after the write.
         if (isReading) loadWaits = true
         loading?.cancel()
@@ -206,7 +214,7 @@ class WakeSettingsViewModel internal constructor(
             if (!writeWanted()) {
                 val restored = held
                 wanted = null
-                if (restored != null) wake.changeSettings { restored }
+                if (restored != null && ownsDevice()) wake.changeSettings { restored }
                 update { it.copy(failure = WakeSettingsFailure.SAVE_FAILED) }
                 return
             }
@@ -217,9 +225,15 @@ class WakeSettingsViewModel internal constructor(
                 failure?.let { found -> update { it.copy(failure = found) } }
                 return
             }
-            wake.changeSettings { pending }
+            if (ownsDevice()) wake.changeSettings { pending }
             update { stateOf(pending, null, it.loaded, saving = true) }
         }
+    }
+
+    /** Whether the account this screen belongs to is the one signed in, whose settings this device holds. */
+    private fun ownsDevice(): Boolean {
+        val now = signedIn()
+        return viewModelScope.accountOr(now) == now
     }
 
     /** Writes what is wanted until nothing newer is waiting; false when a write failed. */

@@ -8,6 +8,8 @@ import cz.alldots.app.domain.PageInlineParser
 import cz.alldots.app.domain.PageMarkdown
 import cz.alldots.app.domain.PageWrite
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.WrittenFor
+import kotlinx.coroutines.withContext
 
 /**
  * A block as the server's summary of a page lists it: the [id] the subpage operations name, and what tells which block
@@ -109,8 +111,15 @@ interface NotePageRepository {
     suspend fun rename(pageItemId: String, title: String, over: String? = null): RepositoryResult<Unit>
 }
 
-/** Makes [write] while [author], who asked for it, is still signed in; it fails as unauthorized otherwise. */
+/**
+ * Makes [write] for [author], who asked for it: every request of it goes out only with their session ([WrittenFor]),
+ * and it fails as unauthorized, without beginning, when they are not signed in any more.
+ */
 suspend fun <T> NotePageRepository.writtenBy(
     author: String?,
     write: suspend () -> RepositoryResult<T>,
-): RepositoryResult<T> = if (author() == author) write() else RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
+): RepositoryResult<T> = if (author() == author) {
+    withContext(WrittenFor(author)) { write() }
+} else {
+    RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
+}

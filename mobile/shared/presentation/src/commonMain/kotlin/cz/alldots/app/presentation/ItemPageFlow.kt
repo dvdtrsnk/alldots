@@ -20,8 +20,8 @@ import kotlinx.coroutines.sync.withLock
  * refuses it, and is not overwritten.
  *
  * Saves run one after another in a scope of their own, which closing the ViewModel does not cancel; once it is closed
- * their answers change nothing. Only the answer of the last save given is shown. A save is made for the account
- * signed in when it was given, so one that waited while another person signed in is not written as theirs.
+ * their answers change nothing. Only the answer of the last save given is shown. A save is made for the account the
+ * screen belongs to, so one that waited, or was given, while another person is signed in is not written as theirs.
  */
 internal class ItemPageFlow(
     private val host: FlowHost<ItemState, ItemEffect>,
@@ -30,7 +30,7 @@ internal class ItemPageFlow(
     private val itemId: String,
 ) {
     private var job: Job? = null
-    private val writer = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val writer = host.scope.forLastingWrites()
     private val writing = Mutex()
 
     /** The saves that are not answered yet. */
@@ -99,7 +99,7 @@ internal class ItemPageFlow(
         }
     }
 
-    private fun save(draft: ItemAction.Page.Save, author: String? = writes.author()) {
+    private fun save(draft: ItemAction.Page.Save, author: String? = host.scope.accountOr(writes.author())) {
         unsent = null
         job?.cancel()
         saves++

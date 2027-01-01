@@ -88,7 +88,7 @@ internal class NotePageStore(
     /** Whether an edit, and not only its undo or redo, came since the last write. */
     private var edited = false
     private val writes = Mutex()
-    private val writer = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val writer = host.scope.forLastingWrites()
 
     /** The writes beside those of the blocks, such as the title. */
     val otherWrites = NoteOtherWrites(writer)
@@ -175,7 +175,7 @@ internal class NotePageStore(
     /** Notes who is typing. What is added to a text that was not written yet belongs to the author of that text. */
     private fun typed() {
         if (host.state.saving || refused != null || NoteDocument.markdown(blocks, origin) != saved) return
-        author = repositories.pages.author()
+        author = host.scope.accountOr(repositories.pages.author())
     }
 
     private fun show(next: List<NoteBlock>, isReplay: Boolean) {

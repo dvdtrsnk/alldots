@@ -160,14 +160,16 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
 
     private val habitsRepository = object : HabitsRepository {
         override suspend fun load(days: Int): RepositoryResult<Habits> {
+            heldBack()?.let { return it }
             habitReads += 1
             return onLoadHabits()
         }
 
         override suspend fun complete(seriesId: String, day: String): RepositoryResult<Unit> =
-            RepositoryResult.Content(Unit)
+            heldBack() ?: RepositoryResult.Content(Unit)
 
         override suspend fun setTracked(seriesId: String, tracked: Boolean): RepositoryResult<Unit> {
+            heldBack()?.let { return it }
             habitChanges += seriesId to tracked
             val result = onSetTracked(seriesId, tracked)
             if (result is RepositoryResult.Content) {
@@ -176,11 +178,12 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
             return result
         }
 
-        override suspend fun isTracked(seriesId: String): RepositoryResult<Boolean> = onIsTracked(seriesId)
+        override suspend fun isTracked(seriesId: String): RepositoryResult<Boolean> = heldBack() ?: onIsTracked(seriesId)
     }
 
     val attendanceRepository: EventAttendanceRepository = object : EventAttendanceRepository {
         override suspend fun attendance(eventId: String): RepositoryResult<EventAttendance> {
+            heldBack()?.let { return it }
             attendanceReads += eventId
             return onAttendance(eventId)
         }
@@ -190,6 +193,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
             answer: AttendanceAnswer,
             onlyOccurrence: Boolean,
         ): RepositoryResult<Unit> {
+            heldBack()?.let { return it }
             responses += Triple(eventId, answer, onlyOccurrence)
             return onRespond(eventId, answer, onlyOccurrence)
         }
@@ -201,6 +205,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
             onlyOccurrence: Boolean,
             mailboxId: String?,
         ): RepositoryResult<Unit> {
+            heldBack()?.let { return it }
             val call = InviteesCall(eventId, add, remove, onlyOccurrence, mailboxId)
             inviteeChanges += call
             return onChangeInvitees(call)
@@ -209,40 +214,46 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
 
     private val taskRepository = object : TaskRepository {
         override suspend fun tasks(scope: TaskScope): RepositoryResult<List<WorkItem>> {
+            heldBack()?.let { return it }
             scopes += scope
             return onTasks(scope)
         }
 
         override suspend fun create(task: NewTask): RepositoryResult<WorkItem> {
+            heldBack()?.let { return it }
             created += task
             return onCreate(task)
         }
     }
 
     val itemRepository = object : ItemRepository {
-        override suspend fun load(kind: ItemKind, id: String): RepositoryResult<WorkItem> = onLoad(kind, id)
+        override suspend fun load(kind: ItemKind, id: String): RepositoryResult<WorkItem> = heldBack() ?: onLoad(kind, id)
 
         override suspend fun update(
             item: WorkItem,
             change: ItemChange,
             over: ItemChange?,
         ): RepositoryResult<WorkItem> {
+            heldBack()?.let { return it }
             updatedOver += over
             updates += item to change
             return onUpdate(item, change)
         }
 
         override suspend fun delete(kind: ItemKind, id: String): RepositoryResult<Unit> {
+            heldBack()?.let { return it }
             deleted += id
             return onDelete(kind, id)
         }
 
         override suspend fun restore(id: String): RepositoryResult<Unit> {
+            heldBack()?.let { return it }
             restored += id
             return onRestore(id)
         }
 
         override suspend fun deleteFollowing(item: WorkItem): RepositoryResult<Unit> {
+            heldBack()?.let { return it }
             deletedFollowing += item
             return onDeleteFollowing(item)
         }
@@ -252,6 +263,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
             change: ItemChange,
             over: ItemChange?,
         ): RepositoryResult<WorkItem> {
+            heldBack()?.let { return it }
             updatedOver += over
             updatesFollowing += item to change
             return onUpdateFollowing(item, change)
@@ -262,22 +274,24 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
 
     private val catalogRepository = object : CatalogRepository {
         override suspend fun projects(): RepositoryResult<List<ProjectRef>> {
+            heldBack()?.let { return it }
             catalogCalls += 1
             return projectAnswer
         }
 
         override suspend fun projectTree(): RepositoryResult<ProjectTree> {
+            heldBack()?.let { return it }
             treeReads += 1
             return onProjectTree()
         }
 
-        override suspend fun people(): RepositoryResult<List<EntityRef>> = peopleAnswer
+        override suspend fun people(): RepositoryResult<List<EntityRef>> = heldBack() ?: peopleAnswer
     }
 
     /** The app modules the window reports as on; Habits is on unless a test switches it off. */
     val enabledAppModules = MutableStateFlow(setOf(AppModuleKey.HABITS))
     /** The undo center the ViewModels of [factory] store their changes in. */
-    val undo = UndoCenter()
+    val undo = UndoCenter { TestDevice.signedIn }
 
     fun factory(
         access: SpaceAccess? = null,

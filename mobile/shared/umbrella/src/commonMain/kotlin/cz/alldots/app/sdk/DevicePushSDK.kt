@@ -99,7 +99,8 @@ class DevicePushSDK(
 
     /** Keeps the appearance and layout preferences on the server and the device's copy in step. */
     val appPreferences: AppPreferencesSync =
-        AppPreferencesSyncFactory(HttpAppPreferencesRepository(api), appPreferencesStorage).appPreferencesSync()
+        AppPreferencesSyncFactory(HttpAppPreferencesRepository(api), appPreferencesStorage, api::account)
+            .appPreferencesSync()
 
     /** The alarms of the debug tool, which ring through the same [alarms], ledger and missions as the sleep alarms. */
     val debugAlarms: DebugAlarms = DebugAlarmsFactory(alarms, sleepAlarmLedger, wake).debugAlarms()

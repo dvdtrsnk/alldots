@@ -108,6 +108,7 @@ class FakeSharedCopies : SharedCopiesRepository {
         databaseKey: String,
         search: String,
     ): RepositoryResult<List<RelationTarget>> {
+        heldBack()?.let { return it }
         beforeAnswer("own:$databaseKey")
         searches += search
         ownFailure?.let { return RepositoryResult.Failure(it) }
@@ -115,11 +116,13 @@ class FakeSharedCopies : SharedCopiesRepository {
     }
 
     override suspend fun preview(projectId: String, itemId: String): RepositoryResult<CopyPreview> {
+        heldBack()?.let { return it }
         calls += "preview:$projectId:$itemId"
         return previewAnswer
     }
 
     override suspend fun bring(projectId: String, itemId: String): RepositoryResult<ItemAddress> {
+        heldBack()?.let { return it }
         asked("bring:$projectId:$itemId")
         return bringAnswer
     }
@@ -130,6 +133,7 @@ class FakeSharedCopies : SharedCopiesRepository {
         propertyKey: String,
         targetId: String,
     ): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         asked("linkOwn:$itemId:$propertyKey:$targetId")
         return RepositoryResult.Content(Unit)
     }
@@ -138,6 +142,7 @@ class FakeSharedCopies : SharedCopiesRepository {
     var createRefusal: cz.alldots.app.core.FailureKind? = null
 
     override suspend fun createRecord(title: String): RepositoryResult<CollectionItem> {
+        heldBack()?.let { return it }
         calls += "createRecord:$title"
         createRefusal?.let { return RepositoryResult.Failure(it) }
         records += 1
@@ -156,6 +161,7 @@ class FakeSharedCopies : SharedCopiesRepository {
         targetId: String,
         recordId: String,
     ): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         asked("takeOut:$spaceId:${item.itemId}:$propertyKey:$targetId:$recordId")
         return takeOutAnswer
     }

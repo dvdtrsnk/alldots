@@ -340,7 +340,7 @@ class HomeSDK(
     )
 
     /** What a shake of the phone takes back: the changes of tasks and the other screens of the window. */
-    val undo: UndoCenter = UndoCenter()
+    val undo: UndoCenter = UndoCenter(auth.api::account)
 
     private val changeMarks = SempChangeMarks()
 

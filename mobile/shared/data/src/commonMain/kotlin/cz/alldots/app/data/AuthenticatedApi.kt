@@ -11,6 +11,7 @@ import cz.alldots.app.domain.MovedItem
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.Tenant
+import cz.alldots.app.domain.WrittenForKey
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
@@ -28,6 +29,10 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 /**
  * The calls of a signed-in person: every request goes to the stored server with the stored token. A `401` means
  * the server no longer knows the session, so [onSessionRejected] runs once before the failure is returned.
+ *
+ * In a coroutine that works for an account ([cz.alldots.app.domain.WrittenFor]) a request goes out only with the
+ * session of that account. Once another one is signed in nothing is sent, queued or kept, [onSessionRejected] does not
+ * run, and the call fails as [FailureKind.UNAUTHORIZED] without a status ([isHeldBack]).
  *
  * Every successful write is announced on [changes], so that the open screens of the window load again
  * (docs/adr/2026-11-16-open-mobile-screens-reload-after-any-write-of-their-window.md): a request other than a `GET`,
@@ -114,29 +119,24 @@ class AuthenticatedApi(
     fun spaceEpoch(spaceId: String): Int = spaces.epochOf(spaceId)
 
     /**
-     * Sends what the offline layer keeps (the queued writes, the note pages and the Inbox captures), with the session
-     * signed in when each request goes out; a `401` signs the window out, as for [send].
+     * Sends what the offline layer keeps (the queued writes, the note pages and the Inbox captures), each request with
+     * the session of the account it waits for, and not at all once that account is not signed in any more; a `401`
+     * signs the window out, as for [send].
      */
     private val queueSender = object : QueueSender {
-        override fun account(): String? = storage.load()?.let(::accountKey)
+        override fun account(): String? = this@AuthenticatedApi.account()
 
         override fun session(): StoredSession? = storage.load()
 
-        override suspend fun send(request: ApiRequest): ApiResponse = sent(storage.load(), request)
+        override suspend fun send(account: String, request: ApiRequest): ApiResponse =
+            sent(account) { transmit(it, request) }
 
-        override suspend fun sendAs(account: String, request: ApiRequest): ApiResponse =
-            sent(storage.load()?.takeIf { accountKey(it) == account }, request)
+        override suspend fun upload(account: String, path: String, body: RawBody): ApiResponse =
+            sent(account) { client.upload(it.serverUrl, path, it.token, body, emptyList()) }
 
-        private suspend fun sent(session: StoredSession?, request: ApiRequest): ApiResponse {
-            if (session == null) return ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
-            val response = transmit(session, request)
-            if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
-            return response
-        }
-
-        override suspend fun upload(path: String, body: RawBody): ApiResponse {
-            val session = storage.load() ?: return ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
-            val response = client.upload(session.serverUrl, path, session.token, body, emptyList())
+        private suspend fun sent(account: String, request: suspend (StoredSession) -> ApiResponse): ApiResponse {
+            val session = storage.load()?.takeIf { accountKey(it) == account } ?: return refusalOf(null)
+            val response = request(session)
             if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
             return response
         }
@@ -292,7 +292,7 @@ class AuthenticatedApi(
         body: String? = null,
         requestTimeoutMillis: Long? = null,
     ): ApiResponse {
-        val stored = storage.load()
+        val stored = sessionOfCall()
         val session = stored.servedFor(spaceId, method, path) ?: return refusalOf(stored)
         val request = ApiRequest(
             method, path, query, body, requestTimeoutMillis = requestTimeoutMillis, space = spaceId,
@@ -322,8 +322,23 @@ class AuthenticatedApi(
      */
     val appModulesLoaded: Flow<Boolean> get() = loadedAppModules.known
 
-    /** The session the calls go out with, or `null` when nobody is signed in. */
+    /** The session signed in now, or `null` when nobody is. */
     fun session(): StoredSession? = storage.load()
+
+    /**
+     * Names the account signed in now, `null` when nobody is, as a [cz.alldots.app.domain.WrittenFor] names one.
+     * Signing in again gives another name, also to the same person.
+     */
+    fun account(): String? = storage.load()?.let(::accountKey)
+
+    /**
+     * The session a call of this coroutine goes out with: the one signed in, and `null` when it is not of the account
+     * the coroutine works for. A coroutine that works for nobody yet works for the account of this session from now on.
+     */
+    internal suspend fun sessionOfCall(): StoredSession? {
+        val session = storage.load() ?: return null
+        return session.takeIf { worksFor(accountKey(it)) }
+    }
 
     /**
      * Drops what the device kept of the databases an app module closes or reopens: the answers and the pages the
@@ -343,7 +358,7 @@ class AuthenticatedApi(
      * signs the window out, as for [send].
      */
     internal suspend fun readFromServer(path: String, requestTimeoutMillis: Long? = null): ApiResponse {
-        val stored = storage.load()
+        val stored = sessionOfCall()
         val session = stored.servedFor(spaceId, HttpMethod.Get, path) ?: return refusalOf(stored)
         val request = ApiRequest(HttpMethod.Get, path, requestTimeoutMillis = requestTimeoutMillis, space = spaceId)
         val response = transmit(session, request)
@@ -376,7 +391,7 @@ class AuthenticatedApi(
         readsOnly: Boolean = false,
         awaitsAnswer: Boolean = false,
     ): ApiResponse {
-        val stored = storage.load()
+        val stored = sessionOfCall()
         val session = stored.servedFor(spaceId, method, path) ?: return refusalOf(stored)
         val request = ApiRequest(
             method, path, query, body, extraHeaders, bodyContentType, requestTimeoutMillis, spaceId, shown, readsOnly,
@@ -457,7 +472,7 @@ class AuthenticatedApi(
      * kept and nothing announced. A `401` signs the window out, as for [send].
      */
     internal suspend fun exchange(request: ApiRequest): ApiResponse {
-        val session = storage.load() ?: return refusalOf(null)
+        val session = sessionOfCall() ?: return refusalOf(null)
         val response = transmit(session, request)
         if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
         return response
@@ -468,7 +483,7 @@ class AuthenticatedApi(
      * `404` of a space sets off, as it is asked while the list of the spaces is being read.
      */
     internal suspend fun whereIs(space: String, itemId: String, requestTimeoutMillis: Long? = null): ApiResponse {
-        val session = storage.load() ?: return refusalOf(null)
+        val session = sessionOfCall() ?: return refusalOf(null)
         val path = wirePath(space, "/api/items/${itemId.encodeURLPathPart()}")
         return client.send(
             session.serverUrl,
@@ -564,7 +579,7 @@ class AuthenticatedApi(
 
     /** Uploads [body] as the raw body of a `POST`; its media type is the `Content-Type` of the request. */
     suspend fun upload(path: String, body: RawBody, extraHeaders: List<Pair<String, String>>): ApiResponse {
-        val stored = storage.load()
+        val stored = sessionOfCall()
         val session = stored.servedFor(spaceId, HttpMethod.Post, path) ?: return refusalOf(stored)
         val request = ApiRequest(HttpMethod.Post, path, extraHeaders = extraHeaders, space = spaceId)
             .let { offline?.outgoing(session, it) ?: it }
@@ -595,7 +610,7 @@ class AuthenticatedApi(
 
     /** Reads the bytes at [path]; [maxBytes] and [requestTimeoutMillis] bound the read ([ApiClient.download]). */
     suspend fun download(path: String, maxBytes: Long? = null, requestTimeoutMillis: Long? = null): ApiBytesResponse {
-        val stored = storage.load()
+        val stored = sessionOfCall()
         val session = stored.servedFor(spaceId, HttpMethod.Get, path)
         if (session == null) {
             val refused = refusalOf(stored)
@@ -694,6 +709,20 @@ class AuthenticatedApi(
         }
     }
 }
+
+/**
+ * Whether nothing was sent, as the account the request was for is not the one signed in. It says nothing of the
+ * server, so it is asked before a missing status is taken for no answer.
+ */
+internal fun ApiResponse.isHeldBack(): Boolean =
+    this is ApiResponse.Failure && kind == FailureKind.UNAUTHORIZED && status == null
+
+/**
+ * Whether this coroutine works for [account]. One that works for nobody yet works for it from now on, and one that
+ * names no account works for whoever is signed in.
+ */
+internal suspend fun worksFor(account: String): Boolean =
+    currentCoroutineContext()[WrittenForKey]?.admits(account) != false
 
 private val ITEM_ITSELF = Regex("/api/items/([^/]+)")
 

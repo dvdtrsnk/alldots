@@ -14,7 +14,7 @@ import kotlin.test.assertTrue
 /** Undo and redo of the edits of an open editor, and the edits made as one. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class NoteEditorHistoryTest : NoteEditorTest() {
-    private val center = UndoCenter()
+    private val center = UndoCenter { TestDevice.signedIn }
     private var clock = 0L
 
     private fun TestScope.editor() = NoteEditorViewModel(

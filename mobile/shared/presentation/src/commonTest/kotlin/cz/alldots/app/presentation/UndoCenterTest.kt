@@ -14,7 +14,7 @@ import kotlin.test.assertEquals
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class UndoCenterTest : MainDispatcherTest() {
-    private val center = UndoCenter()
+    private val center = UndoCenter { TestDevice.signedIn }
     private val ran = mutableListOf<String>()
 
     private fun write(name: String, answer: RepositoryResult<Unit> = RepositoryResult.Content(Unit)): UndoWrite = {

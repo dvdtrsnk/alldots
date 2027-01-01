@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
 /** What the mail writes of a thread leave in the undo center. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class MailUndoTest : MainDispatcherTest() {
-    private val undo = UndoCenter()
+    private val undo = UndoCenter { TestDevice.signedIn }
 
     private fun factory(mail: ScriptedMailRepository) = MailViewModelFactory(
         mail,

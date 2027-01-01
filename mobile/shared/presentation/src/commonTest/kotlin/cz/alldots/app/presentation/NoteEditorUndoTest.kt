@@ -265,7 +265,7 @@ private val BESIDE = listOf(
 /** What the writes of the note editor leave in the undo center. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class NoteEditorUndoTest : NoteEditorTest() {
-    private val undo = UndoCenter()
+    private val undo = UndoCenter { TestDevice.signedIn }
 
     private fun noteViewModel() = NoteEditorViewModelFactory(pages, journal, undo = undo)
         .noteEditorViewModel(NoteEditorSource.Page("p1", titleEditable = true))
@@ -403,7 +403,7 @@ class NoteEditorUndoTest : NoteEditorTest() {
     @Test fun `undo and redo change only this person's blocks beside another member's`() = runTest(dispatcher) {
         BESIDE.forEach { case ->
             pages.put("p1", case.page)
-            val step = UndoCenter()
+            val step = UndoCenter { TestDevice.signedIn }
             NoteUndo(pages, step).written("p1", case.before, case.sent, pages.author())
 
             step.undo()

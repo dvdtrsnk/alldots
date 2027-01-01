@@ -23,6 +23,7 @@ private class ServerPreferences(var held: AppPreferences = AppPreferences(), var
     var throws: Exception? = null
 
     override suspend fun load(): RepositoryResult<AppPreferences> {
+        heldBack()?.let { return it }
         loads++
         return answer()
     }
@@ -31,6 +32,7 @@ private class ServerPreferences(var held: AppPreferences = AppPreferences(), var
         preferences: AppPreferences,
         fields: Set<AppPreferencesField>,
     ): RepositoryResult<AppPreferences> {
+        heldBack()?.let { return it }
         saves += fields
         if (!refuses) {
             for (field in fields) held = held.with(field, preferences)
@@ -56,7 +58,7 @@ private fun AppPreferences.with(field: AppPreferencesField, from: AppPreferences
 class AppPreferencesSyncTest : MainDispatcherTest() {
     private val storage = InMemoryAppPreferencesStorage()
     private val server = ServerPreferences()
-    private val sync = AppPreferencesSync(server, storage)
+    private val sync = AppPreferencesSync(server, storage) { TestDevice.signedIn }
 
     @Test
     fun aDeviceThatChangedNothingTakesWhatTheServerHolds() = runTest {

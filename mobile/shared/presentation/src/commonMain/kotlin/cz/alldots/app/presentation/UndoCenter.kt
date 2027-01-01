@@ -7,6 +7,8 @@ import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.WorkItem
+import cz.alldots.app.domain.WrittenFor
+import cz.alldots.app.domain.WrittenForKey
 import cz.alldots.app.domain.inverse
 import cz.alldots.app.domain.map
 import kotlinx.coroutines.CancellationException
@@ -14,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -47,18 +50,23 @@ enum class UndoKind {
 internal typealias UndoWrite = suspend () -> RepositoryResult<Unit>
 
 /**
- * The changes of the signed-in session that a shake of the phone (or ⌘Z) takes back, newest last, and the ones taken
- * back that can be repeated. A screen stores a change once the server has it, with the writes that undo and redo it;
- * the changes outlive the screen that made them, so they only touch repositories. A new change ends the redo of the
- * ones taken back.
+ * The changes that a shake of the phone (or ⌘Z) takes back, newest last, and the ones taken back that can be repeated.
+ * A screen stores a change once the server has it, with the writes that undo and redo it; the changes outlive the
+ * screen that made them, so they only touch repositories. A new change ends the redo of the ones taken back.
+ *
+ * Each change belongs to the account it was made for, and only that account, while [signedIn] names it, takes it back
+ * or repeats it: its writes go out with that session alone ([WrittenFor]). A change of another account is never told
+ * of; it is dropped when it is met.
  */
-class UndoCenter internal constructor(scopeOf: () -> CoroutineScope) {
+class UndoCenter internal constructor(private val signedIn: () -> String?, scopeOf: () -> CoroutineScope) {
 
-    constructor() : this({ CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) })
+    /** [signedIn] names the account signed in now as [WrittenFor] does, `null` when nobody is. */
+    constructor(signedIn: () -> String?) :
+        this(signedIn, { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) })
 
     private val scope by lazy(scopeOf)
 
-    private class Step(val kind: UndoKind, val undo: UndoWrite, val redo: UndoWrite)
+    private class Step(val account: String, val undo: UndoWrite, val redo: UndoWrite)
 
     private val undoable = ArrayDeque<Step>()
     private val redoable = ArrayDeque<Step>()
@@ -82,9 +90,20 @@ class UndoCenter internal constructor(scopeOf: () -> CoroutineScope) {
     /** Counts the undo and redo that finished, so a screen can read what they wrote. */
     internal val replays: StateFlow<Long> = mutableReplays.asStateFlow()
 
-    /** Stores a change and returns the [revision] it made. */
-    internal fun record(kind: UndoKind, undo: UndoWrite, redo: UndoWrite): Long {
-        undoable.addLast(Step(kind, undo, redo))
+    /**
+     * Stores a change of the account the coroutine works for, the one signed in when it works for nobody yet, and
+     * returns the [revision] it made; `null`, with nothing stored, when that account is not signed in any more.
+     */
+    internal suspend fun record(kind: UndoKind, undo: UndoWrite, redo: UndoWrite): Long? {
+        val now = signedIn()
+        val work = currentCoroutineContext()[WrittenForKey]
+        return recordFor(if (work == null) now else work.accountOr(now), kind, undo, redo)
+    }
+
+    /** [record] for a change that names its [account] itself. */
+    internal fun recordFor(account: String?, kind: UndoKind, undo: UndoWrite, redo: UndoWrite): Long? {
+        if (account == null || account != signedIn()) return null
+        undoable.addLast(Step(account, undo, redo))
         if (undoable.size > UNDO_LIMIT) undoable.removeFirst()
         redoable.clear()
         storedChanges += 1
@@ -104,23 +123,36 @@ class UndoCenter internal constructor(scopeOf: () -> CoroutineScope) {
 
     fun redo() = replay(back = false)
 
-    /** Takes the newest change of one stack and runs it, one at a time; a refused one is dropped, a lost link kept. */
+    /** The newest change in [changes] of [account], taken out with those of other accounts that were after it. */
+    private fun newest(changes: ArrayDeque<Step>, account: String?): Step? {
+        while (true) {
+            val step = changes.removeLastOrNull()
+            if (step == null || step.account == account) return step
+        }
+    }
+
+    /**
+     * Takes the newest change of one stack and runs it, one at a time; a refused one is dropped, a lost link kept. Who
+     * asked is signed in no more when the turn comes: nothing is taken back then, nor told of a change under way.
+     */
     private fun replay(back: Boolean) {
+        val account = signedIn()
         scope.launch {
             running.withLock {
-                val step = (if (back) undoable.removeLastOrNull() else redoable.removeLastOrNull()) ?: return@withLock
+                if (signedIn() != account) return@withLock
+                val step = newest(if (back) undoable else redoable, account) ?: return@withLock
                 bump()
                 val storedBefore = storedChanges
                 val session = sessions
                 val answer = try {
                     // The item of a step may have moved since it was stored: its reads go after it.
-                    withContext(FollowsMovedItems) { if (back) step.undo() else step.redo() }
+                    withContext(FollowsMovedItems + WrittenFor(account)) { if (back) step.undo() else step.redo() }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     RepositoryResult.Failure(FailureKind.UNAVAILABLE)
                 }
-                if (session != sessions) return@withLock
+                if (session != sessions || signedIn() != account) return@withLock
                 when (answer) {
                     // A change stored while an undo ran ends the redo of that undo.
                     is RepositoryResult.Content -> {
@@ -176,12 +208,12 @@ internal class ItemUndo(val items: ItemRepository, private val center: UndoCente
 
     fun restore(id: String): UndoWrite = { items.restore(id) }
 
-    fun record(kind: UndoKind, undo: UndoWrite, redo: UndoWrite) {
+    suspend fun record(kind: UndoKind, undo: UndoWrite, redo: UndoWrite) {
         center.record(kind, undo, redo)
     }
 
     /** Stores the change of [before] that [written] answered, when it has an inverse. */
-    fun edited(before: WorkItem, written: WorkItem, change: ItemChange, following: Boolean = false) {
+    suspend fun edited(before: WorkItem, written: WorkItem, change: ItemChange, following: Boolean = false) {
         val back = before.inverse(change) ?: return
         center.record(
             UndoKind.EDIT_ITEM,
@@ -191,7 +223,7 @@ internal class ItemUndo(val items: ItemRepository, private val center: UndoCente
     }
 
     /** Stores the delete of [item], which a restore takes back; an occurrence of a series has no row to restore. */
-    fun deleted(item: WorkItem) {
+    suspend fun deleted(item: WorkItem) {
         if (item.series != null) return
         center.record(UndoKind.DELETE_ITEM, undo = restore(item.id), redo = delete(item.kind, item.id))
     }

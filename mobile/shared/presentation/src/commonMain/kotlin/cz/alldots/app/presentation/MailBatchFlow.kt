@@ -91,7 +91,7 @@ internal class MailBatchFlow(
         threadIds: List<String>,
         write: suspend (String) -> MailWrite<*>,
         failed: (List<String>) -> Unit,
-        done: (List<String>) -> Unit,
+        done: suspend (List<String>) -> Unit,
     ) {
         if (threadIds.isEmpty()) return
         batches += 1

@@ -19,6 +19,7 @@ class FakeItemMoves : ItemMoveRepository {
         from: Tenant,
         projectId: String?,
     ): RepositoryResult<ItemMoveOutcome<ItemMovePreview>> {
+        heldBack()?.let { return it }
         calls += "preview $itemId $projectId"
         beforePreview(projectId)
         return RepositoryResult.Content(ItemMoveOutcome.Done(ItemMovePreview(true, null)))
@@ -30,6 +31,7 @@ class FakeItemMoves : ItemMoveRepository {
         projectId: String?,
         to: Tenant,
     ): RepositoryResult<ItemMoveOutcome<ItemMoveResult>> {
+        heldBack()?.let { return it }
         calls += "move $itemId $projectId $to"
         return RepositoryResult.Content(ItemMoveOutcome.Done(ItemMoveResult.Moved))
     }

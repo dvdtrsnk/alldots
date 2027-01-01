@@ -20,7 +20,7 @@ import kotlin.test.assertTrue
 /** Changes of several threads of the list at once. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class MailBatchTest : MainDispatcherTest() {
-    private val undo = UndoCenter()
+    private val undo = UndoCenter { TestDevice.signedIn }
     private val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 10)
 
     private fun viewModel(mail: ScriptedMailRepository, start: MailListStart = MailListStart()) = MailViewModelFactory(

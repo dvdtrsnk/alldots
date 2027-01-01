@@ -79,20 +79,21 @@ private class CaptureServer : QueueSender {
 
     override fun session(): StoredSession? = session
 
-    override suspend fun send(request: ApiRequest): ApiResponse = counted {
+    override suspend fun send(account: String, request: ApiRequest): ApiResponse = counted(account) {
         items += request
         log += "item ${request.idempotencyKey()}"
         item(request)
     }
 
-    override suspend fun upload(path: String, body: RawBody): ApiResponse = counted {
+    override suspend fun upload(account: String, path: String, body: RawBody): ApiResponse = counted(account) {
         assertEquals(INBOX_BLOBS_PATH, path)
         uploads += body
         log += "upload"
         blob(body)
     }
 
-    private suspend fun counted(answer: suspend () -> ApiResponse): ApiResponse {
+    private suspend fun counted(account: String, answer: suspend () -> ApiResponse): ApiResponse {
+        if (account != account()) return ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
         inFlight += 1
         mostInFlight = maxOf(mostInFlight, inFlight)
         return try {

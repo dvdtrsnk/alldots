@@ -141,7 +141,7 @@ internal class NoteSubpageFlow(
         val own = askedTitle ?: ownTitle()
         if (!host.state.titleEditable || title == own) return
         askedTitle = title
-        val author = pages.author()
+        val author = host.scope.accountOr(pages.author())
         store.otherWrites.launch {
             val before = ownTitle()
             val began = typedOver ?: own

@@ -640,7 +640,7 @@ class ItemViewModel internal constructor(
             update { it.copy(writeFailure = ItemWriteFailure(propertyKey, FailureKind.REJECTED)) }
         } else {
             val before = changes.mapValues { (key, _) -> current.item.values[key] }
-            val recorded: (Any?) -> Unit = {
+            val recorded: suspend (Any?) -> Unit = {
                 afterDone()
                 waiting.written(changes)
                 undo?.edited(current.database, itemId, before, changes)
@@ -734,7 +734,7 @@ class ItemViewModel internal constructor(
     private fun mutate(
         propertyKey: String?,
         choice: Boolean = false,
-        afterDone: (Any?) -> Unit = {},
+        afterDone: suspend (Any?) -> Unit = {},
         call: suspend () -> RepositoryResult<Any?>,
     ) {
         writeRuns = true

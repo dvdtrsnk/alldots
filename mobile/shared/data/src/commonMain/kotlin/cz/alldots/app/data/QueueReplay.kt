@@ -61,21 +61,19 @@ private const val IDEMPOTENCY_KEY_HEADER = "Idempotency-Key"
 private const val PATH_ITEM_SEGMENT = 3
 
 /**
- * Sends what the device keeps with the session signed in now: [session] is that session and [account] names it, both
- * `null` when there is none; [send] sends a request and [upload] sends [RawBody] as the raw body of a `POST`.
+ * Sends what the device keeps: [session] is the session signed in now and [account] names it, both `null` when there
+ * is none. [send] sends a request and [upload] sends [RawBody] as the raw body of a `POST`, each only with the session
+ * of the account it is called for: once that account is not signed in any more nothing goes out, and the answer is
+ * held back ([isHeldBack]).
  */
 internal interface QueueSender {
     fun account(): String?
 
     fun session(): StoredSession?
 
-    suspend fun send(request: ApiRequest): ApiResponse
+    suspend fun send(account: String, request: ApiRequest): ApiResponse
 
-    /** [send], but nothing goes out once another account than [account] is signed in. */
-    suspend fun sendAs(account: String, request: ApiRequest): ApiResponse =
-        if (account() == account) send(request) else ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
-
-    suspend fun upload(path: String, body: RawBody): ApiResponse
+    suspend fun upload(account: String, path: String, body: RawBody): ApiResponse
 }
 
 /** How many writes wait for the server and which the server refused, for the account signed in. */
@@ -416,13 +414,15 @@ private suspend fun OfflineStore.madeUp(
     return QueuedAnswers.answer(route, request, write.newId, write.queuedAt, kept, parseJsonObject(read?.body), earlier)
 }
 
-/** The write being replayed, the account whose queue holds it and the sender that sends it. */
+/** The write being replayed and the account whose queue holds it, with whose session alone [send] sends. */
 private class Replaying(
     val account: String,
     val write: QueuedWrite,
-    val sender: QueueSender,
+    private val sender: QueueSender,
     val ids: Map<String, String>,
 ) {
+    suspend fun send(request: ApiRequest): ApiResponse = sender.send(account, request)
+
     /** The write with the server's ids; one of a relation names the target its person saw, where that is known. */
     fun request(): ApiRequest {
         val request = write.toRequest().resolved(ids)
@@ -433,7 +433,7 @@ private class Replaying(
 }
 
 /**
- * Sends the queue of the account signed in, one write at a time and in order, for the whole process: [run] while a
+ * Sends the queue of the account signed in as a replay begins, one write at a time and in order, for the whole process: [run] while a
  * run is under way only asks it to run once more. Before a write is sent, every id the device made that the server
  * has answered is replaced by the server's id in its path, query and body; a write naming an id whose write was
  * dropped is dropped too. A write of a space is also compared with the item of the server ([ValueComparison]): when it
@@ -540,7 +540,7 @@ internal class QueueReplayer(
                 val goesOn = if (write.before != null && !request.isConditional()) {
                     readAndSend(replaying, request, answered = false)
                 } else {
-                    settle(replaying, request, sender.send(request), retried = false)
+                    settle(replaying, request, replaying.send(request), retried = false)
                 }
                 if (goesOn) unanswered.store(0) else waiters.releaseAll()
                 goesOn
@@ -588,7 +588,7 @@ internal class QueueReplayer(
      * to its own address.
      */
     private suspend fun readAndSend(replaying: Replaying, request: ApiRequest, answered: Boolean): Boolean {
-        val (reading, current) = ReadBack.read(replaying.sender, request)
+        val (reading, current) = ReadBack.read(request, replaying::send)
         val outcome = replayOutcome(reading, current, retried = true)
         // A read without an answer does not make the process offline when the change just answered: flipping the state
         // back and forth would start a replay at once each time the change is answered again.
@@ -615,7 +615,7 @@ internal class QueueReplayer(
             }
             resent != null -> {
                 val found = back.found(comparison)
-                settle(replaying, resent, replaying.sender.send(resent), retried = true, found, back.alone())
+                settle(replaying, resent, replaying.send(resent), retried = true, found, back.alone())
             }
             back.compared && outcome is ReplayOutcome.Refused -> drop(replaying, outcome.kind, current)
             else -> drop(replaying, FailureKind.REJECTED, null)
@@ -744,7 +744,10 @@ internal sealed interface ReplayOutcome {
     /** A server error or a throttle: it stays, counted, until it is dropped after [MAX_QUEUED_WRITE_ATTEMPTS]. */
     data object ServerError : Stays
 
-    /** The session was refused: nothing more is sent; the window forgets the session, and the queue with it. */
+    /**
+     * The session was refused, and the window forgets it and the queue with it, or the account of the queue is not
+     * signed in any more ([isHeldBack]): nothing more of this queue is sent.
+     */
     data object SessionRefused : Stays
 
     /** A `PATCH` against a version the item no longer has, or a write of a space against what it no longer holds. */
@@ -758,6 +761,7 @@ internal sealed interface ReplayOutcome {
 internal fun replayOutcome(request: ApiRequest, response: ApiResponse, retried: Boolean): ReplayOutcome = when {
     response is ApiResponse.Success -> ReplayOutcome.Done(response)
     response !is ApiResponse.Failure -> ReplayOutcome.Refused(FailureKind.INVALID_DATA)
+    response.isHeldBack() -> ReplayOutcome.SessionRefused
     // A read told that its item moved is asked again later; it is no failure of the server.
     response.status == null || response.itemMoved() != null -> ReplayOutcome.Unanswered
     response.kind == FailureKind.UNAVAILABLE -> ReplayOutcome.ServerError
@@ -875,14 +879,17 @@ private class ReadBack(
 
     companion object {
         /** The item [request] writes, read in the space it is in by the moves the server answers. */
-        suspend fun read(sender: QueueSender, request: ApiRequest): Pair<ApiRequest, ApiResponse> {
+        suspend fun read(
+            request: ApiRequest,
+            send: suspend (ApiRequest) -> ApiResponse,
+        ): Pair<ApiRequest, ApiResponse> {
             var reading = readingWrittenItem(request)
-            var current = sender.send(reading)
+            var current = send(reading)
             var followed = 0
             while (followed < MAX_FOLLOWED_MOVES) {
                 val moved = (current as? ApiResponse.Failure)?.itemMoved() ?: break
                 reading = reading.copy(space = moved.to.space)
-                current = sender.send(reading)
+                current = send(reading)
                 followed += 1
             }
             return reading to current

@@ -58,6 +58,7 @@ class WakeSettingsViewModelTest : MainDispatcherTest() {
         ),
         EditWakeSettings(repository, EditSleepSettings(repository)),
         changes,
+        signedIn = { TestDevice.signedIn },
     )
 
     @Test fun `the settings the device holds are the first state`() = runTest(dispatcher) {

@@ -24,12 +24,13 @@ internal class NoteUndo(private val pages: NotePageRepository, private val cente
     fun written(itemId: String, before: String, after: String, author: String?) {
         if (before == after) return
         val step = Step(itemId, before, after, author)
-        center.record(UndoKind.EDIT_NOTE, undo = step::undo, redo = step::redo)
+        center.recordFor(author, UndoKind.EDIT_NOTE, undo = step::undo, redo = step::redo)
     }
 
     /** Stores the new title [after] of a page called [before]; undo and redo leave a title given to it since. */
     fun renamed(itemId: String, before: String, after: String, author: String?) {
-        center.record(
+        center.recordFor(
+            author,
             UndoKind.EDIT_NOTE,
             undo = { pages.writtenBy(author) { pages.rename(itemId, before, over = after) } },
             redo = { pages.writtenBy(author) { pages.rename(itemId, after, over = before) } },

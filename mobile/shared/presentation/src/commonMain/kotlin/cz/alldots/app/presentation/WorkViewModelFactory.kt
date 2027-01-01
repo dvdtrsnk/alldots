@@ -59,7 +59,7 @@ class WorkViewModelFactory(
     details: DetailRepositories,
     serverChanges: Flow<Unit>,
     calendarChanges: CalendarChanges = CalendarChanges(),
-    undo: UndoCenter = UndoCenter(),
+    undo: UndoCenter,
     enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     access: SpaceAccess? = null,
     private val directory: SpaceDirectory? = null,

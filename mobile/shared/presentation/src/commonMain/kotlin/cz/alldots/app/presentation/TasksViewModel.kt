@@ -545,17 +545,19 @@ class TasksViewModel internal constructor(
                 update { shaped(it.copy(notice = kind)) }
             },
             done = {
-                deletedRevision = recordDelete(gone)
-                val deleted = DeletedTask(first.id, first.title, named.size)
-                update { it.copy(deleted = deleted) }
-                deletedOffer.start(deleted)
+                recordDelete(gone)?.let { revision ->
+                    deletedRevision = revision
+                    val deleted = DeletedTask(first.id, first.title, named.size)
+                    update { it.copy(deleted = deleted) }
+                    deletedOffer.start(deleted)
+                }
             },
         )
     }
 
-    /** Stores the delete of [tasks] as one step of the undo center and answers its revision. */
-    private fun recordDelete(tasks: List<WorkItem>): Long = if (tasks.isEmpty()) {
-        deletedRevision
+    /** Stores the delete of [tasks] as one step of the undo center and answers its revision, `null` for no step. */
+    private suspend fun recordDelete(tasks: List<WorkItem>): Long? = if (tasks.isEmpty()) {
+        null
     } else {
         dependencies.undo.record(
             UndoKind.DELETE_TASK,
@@ -570,8 +572,8 @@ class TasksViewModel internal constructor(
      */
     private fun serverWrite(
         call: suspend () -> RepositoryResult<Unit>,
-        failed: (FailureKind) -> Unit,
-        done: () -> Unit,
+        failed: suspend (FailureKind) -> Unit,
+        done: suspend () -> Unit,
     ) {
         pendingWrites += 1
         publishSaving()
@@ -697,7 +699,7 @@ class TasksViewModel internal constructor(
 
         fun write() = edits.forEach { write(it, this) }
 
-        fun settled(edit: TaskWrite, stored: Boolean) {
+        suspend fun settled(edit: TaskWrite, stored: Boolean) {
             val inverse = edit.inverse
             if (!stored) failed = true
             if (edit.change is ItemChange.Assignees) defaulted -= edit.task.id
