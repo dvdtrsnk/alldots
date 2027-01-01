@@ -1,1 +1,80 @@
-[]
+[
+  {
+    "file": "mobile/apple/Modules/Mac/MacSettings/Resources/Localizable.xcstrings",
+    "key": "shortcuts.action.closeWorkspace",
+    "language": "cs",
+    "reason": "A workspace of a Mac window: a set of tabs, nothing that is shared."
+  },
+  {
+    "file": "mobile/apple/Modules/Mac/MacSettings/Resources/Localizable.xcstrings",
+    "key": "shortcuts.action.newWorkspace",
+    "language": "cs",
+    "reason": "A workspace of a Mac window: a set of tabs, nothing that is shared."
+  },
+  {
+    "file": "mobile/apple/Modules/Mac/MacSettings/Resources/Localizable.xcstrings",
+    "key": "shortcuts.action.nextWorkspace",
+    "language": "cs",
+    "reason": "A workspace of a Mac window: a set of tabs, nothing that is shared."
+  },
+  {
+    "file": "mobile/apple/Modules/Mac/MacSettings/Resources/Localizable.xcstrings",
+    "key": "shortcuts.action.previousWorkspace",
+    "language": "cs",
+    "reason": "A workspace of a Mac window: a set of tabs, nothing that is shared."
+  },
+  {
+    "file": "mobile/apple/Modules/Mac/MacSettings/Resources/Localizable.xcstrings",
+    "key": "shortcuts.action.workspace %lld",
+    "language": "cs",
+    "reason": "A workspace of a Mac window: a set of tabs, nothing that is shared."
+  },
+  {
+    "file": "mobile/apple/Modules/Mac/MacSettings/Resources/Localizable.xcstrings",
+    "key": "shortcuts.section.workspaces",
+    "language": "cs",
+    "reason": "A workspace of a Mac window: a set of tabs, nothing that is shared."
+  },
+  {
+    "file": "mobile/apple/Modules/Mac/MacShell/Resources/Localizable.xcstrings",
+    "key": "workspace.close",
+    "language": "cs",
+    "reason": "A workspace of a Mac window: a set of tabs, nothing that is shared."
+  },
+  {
+    "file": "mobile/apple/Modules/Mac/MacShell/Resources/Localizable.xcstrings",
+    "key": "workspace.new",
+    "language": "cs",
+    "reason": "A workspace of a Mac window: a set of tabs, nothing that is shared."
+  },
+  {
+    "file": "mobile/apple/Modules/Mac/MacShell/Resources/Localizable.xcstrings",
+    "key": "workspace.toNewWindow",
+    "language": "cs",
+    "reason": "A workspace of a Mac window: a set of tabs, nothing that is shared."
+  },
+  {
+    "file": "mobile/apple/Projects/MacApp/Resources/Localizable.xcstrings",
+    "key": "menu.layout.closeWorkspace",
+    "language": "cs",
+    "reason": "A workspace of a Mac window: a set of tabs, nothing that is shared."
+  },
+  {
+    "file": "mobile/apple/Projects/MacApp/Resources/Localizable.xcstrings",
+    "key": "menu.layout.newWorkspace",
+    "language": "cs",
+    "reason": "A workspace of a Mac window: a set of tabs, nothing that is shared."
+  },
+  {
+    "file": "mobile/apple/Projects/MacApp/Resources/Localizable.xcstrings",
+    "key": "menu.layout.nextWorkspace",
+    "language": "cs",
+    "reason": "A workspace of a Mac window: a set of tabs, nothing that is shared."
+  },
+  {
+    "file": "mobile/apple/Projects/MacApp/Resources/Localizable.xcstrings",
+    "key": "menu.layout.previousWorkspace",
+    "language": "cs",
+    "reason": "A workspace of a Mac window: a set of tabs, nothing that is shared."
+  }
+]
