@@ -16,7 +16,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-val testSession = Session("https://s.example", SessionUser("u1", "a@b.cz", "cs", "member"))
+val testSession = Session("https://s.example", SessionUser("u1", "a@b.cz", "cs", "member"), signIn = 1)
 
 /**
  * Scripted auth: [signInAnswer] is what [signIn] returns and [passwordResetAnswer] what [resetPassword] returns, once
