@@ -28,6 +28,18 @@ final class InboxTextTests: XCTestCase {
         XCTAssertFalse(risks.contains { $0.text.hasPrefix("inbox.") })
     }
 
+    func testTheChatOfACardIsAboutTheInboxItemItWasMadeFrom() {
+        let capture = InboxCard(
+            id: "card", type: .task, origin: InboxOrigin(kind: .capture, itemId: "item"), quotes: ["Call", "Jana"]
+        )
+        let chip = InboxCardType.task.chipText
+        XCTAssertEqual(capture.sempTarget, SempTarget(kind: .inbox, title: "Call Jana", meta: chip, itemId: "item"))
+        for origin in [InboxOrigin(kind: .transcript), InboxOrigin(kind: .run), nil] {
+            let card = InboxCard(id: "card", type: .task, origin: origin)
+            XCTAssertEqual(card.sempTarget, SempTarget(kind: .inbox, title: chip, meta: chip, itemId: nil))
+        }
+    }
+
     func testAFieldTheAppDeclaresItselfIsLabelledByItsKeyAndAServerLabelWins() {
         XCTAssertEqual(InboxField(key: "who", type: .choice).title, "Person")
         XCTAssertEqual(InboxField(key: "name", type: .text, label: "Název").title, "Název")
