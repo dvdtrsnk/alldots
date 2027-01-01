@@ -17,7 +17,7 @@ class SessionViewModelTest : MainDispatcherTest() {
         assertEquals(SessionState(), vm.state.value)
         runCurrent()
         assertEquals(
-            SessionState(SessionPhase.SIGNED_IN, "a@b.cz", "member", "https://s.example", "first"),
+            SessionState(SessionPhase.SIGNED_IN, "a@b.cz", "member", "https://s.example", 1),
             vm.state.value,
         )
         assertEquals(1, auth.restores)
