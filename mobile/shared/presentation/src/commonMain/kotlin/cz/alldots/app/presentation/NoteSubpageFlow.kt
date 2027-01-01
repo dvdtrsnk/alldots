@@ -6,6 +6,7 @@ import cz.alldots.app.domain.note.NotePageBlock
 import cz.alldots.app.domain.note.NotePageRepository
 import cz.alldots.app.domain.note.NoteStructure
 import cz.alldots.app.domain.note.RestoreSubpages
+import cz.alldots.app.domain.note.writtenBy
 import cz.alldots.app.domain.then
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch

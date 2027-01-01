@@ -1,5 +1,6 @@
 package cz.alldots.app.domain.note
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.JournalPeriod
 import cz.alldots.app.domain.PageBlockType
 import cz.alldots.app.domain.PageDocument
@@ -107,3 +108,9 @@ interface NotePageRepository {
      */
     suspend fun rename(pageItemId: String, title: String, over: String? = null): RepositoryResult<Unit>
 }
+
+/** Makes [write] while [author], who asked for it, is still signed in; it fails as unauthorized otherwise. */
+suspend fun <T> NotePageRepository.writtenBy(
+    author: String?,
+    write: suspend () -> RepositoryResult<T>,
+): RepositoryResult<T> = if (author() == author) write() else RepositoryResult.Failure(FailureKind.UNAUTHORIZED)

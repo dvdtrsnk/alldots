@@ -8,6 +8,7 @@ import cz.alldots.app.domain.note.NoteDocument
 import cz.alldots.app.domain.note.NotePageRepository
 import cz.alldots.app.domain.note.NoteStep
 import cz.alldots.app.domain.note.RestoreSubpages
+import cz.alldots.app.domain.note.writtenBy
 import cz.alldots.app.domain.then
 
 /**

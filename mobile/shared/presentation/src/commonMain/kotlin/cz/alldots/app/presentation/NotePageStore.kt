@@ -8,6 +8,7 @@ import cz.alldots.app.domain.note.NoteDocument
 import cz.alldots.app.domain.note.NoteMerge
 import cz.alldots.app.domain.note.NoteRead
 import cz.alldots.app.domain.note.NoteSource
+import cz.alldots.app.domain.note.writtenBy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job

@@ -1,9 +1,7 @@
 package cz.alldots.app.presentation
 
-import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.JournalPeriod
 import cz.alldots.app.domain.JournalRepository
-import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.note.NotePageRepository
 import cz.alldots.app.domain.note.NotePathStep
 
@@ -19,12 +17,6 @@ internal data class NoteSnapshot(
 
 /** Where the note editor reads and writes pages. */
 internal data class NoteRepositories(val pages: NotePageRepository, val journal: JournalRepository)
-
-/** Makes [write] while [author], who asked for it, is still signed in; it fails as unauthorized otherwise. */
-internal suspend fun <T> NotePageRepository.writtenBy(
-    author: String?,
-    write: suspend () -> RepositoryResult<T>,
-): RepositoryResult<T> = if (author() == author) write() else RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
 
 /** Reads the note where it lives, without writing anything. */
 internal class NoteReads(private val source: NoteEditorSource, repositories: NoteRepositories) {
