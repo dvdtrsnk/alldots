@@ -16,7 +16,7 @@ sends its first request only after Stop. Bound to the account of its first reque
 sends the recording of one person with the session of the next, or sends nothing at all for the one who uses it now.
 A recording exists once, so refusing to send it is not enough.
 
-Two decisions stay accepted, and this one adds to both:
+Two decisions stay accepted. This one adds to both, with the exceptions named below:
 
 - [[2026-12-30-mobile-a-recording-outlives-an-event-that-moved-or-went]] says how the device keeps a recording of a
   shared project and hands it over.
@@ -32,10 +32,10 @@ account of the screen. In a shared project the upload waits for the name.
 
 **Who sends it.** Only a session of that person. Who is signed in is asked before each upload, a retry included, and
 again when one did not succeed. The session the recording began with is the same person, also when the device has no
-name for them. Another session is when the device has a name for both and the names are equal. An upload is the
-exception to the account of a screen: its requests, and the questions for the person's role while the recording is in
-hand, name the account of the session that was asked about. An upload under way is waited for, and one that succeeds is
-done whoever is signed in by then.
+name for them. Another session belongs to the same person only when the device has a name for both and the names are
+equal. An upload is the exception to the rule that a screen works for the account of its first request: its requests,
+and the questions for the person's role while the recording is in hand, name the account of the session that was asked
+about. An upload under way is waited for, and one that succeeds is done whoever is signed in by then.
 
 **What comes first.** While the screen is open, this question comes before the rules for a lost or read-only project
 and for an event that is gone: those are about the person of the recording, and the answers for anybody else say nothing
@@ -47,16 +47,14 @@ recorder ends and says that the recording belongs to the person who was signed i
 it, and that it is sent when they sign in there again. It names nobody. The Mac says the same and counts no upload.
 
 **It cannot be kept.** When the disk is full or the name is not known, the file stays in the recorder as a failed
-upload. Retry tries to keep it again and sends nothing while its person is not signed in, also where the project can
-only be read. A copy the device has, whose note it cannot rewrite, is left to the outbox as the screen goes.
+upload. Retry tries to keep it again and sends nothing while its person is not signed in. That is the exception to the
+rule that the recorder of a viewer drops `Retry`: where the project can only be read, a file whose person is not signed
+in can still be kept by it, and nothing else is retried. A copy the device has, whose note it cannot rewrite, is left to
+the outbox as the screen goes.
 
 **The session ends with the microphone open.** A recording of a shared project whose screen goes is kept for the one
 who started it, also when nobody or somebody else is signed in by then. The Mac is the exception: its one recording
 belongs to the app, which throws it away at the end of a session and says so.
-
-The recorder of a person's own things uses the outbox only for a recording whose person is not signed in. What becomes
-of its running recording, and of a stopped file, when the screen goes before the recorder found the person changed is
-not decided here.
 
 ## Consequences
 
