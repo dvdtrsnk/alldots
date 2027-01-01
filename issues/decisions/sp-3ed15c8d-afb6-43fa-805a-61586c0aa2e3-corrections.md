@@ -200,6 +200,20 @@ Exact changes:
 - Scope, *Out of scope*: ````` - Any change of code, tests, `docs/` or skills. The merge ````` became ````` - Any change of code, tests, `docs/` or skills, but for the repairs named under *Where the controller's orders went past this text*. The merge `````
 - Acceptance criteria, the second: ````` each direct merge of `develop` with its commit, its conflicts and its repairs, that all ````` became ````` each direct merge of `develop` with its commit, its conflicts and its repairs, each of the repairs without an issue named in the Task (#2820, #2823, #2824 and those inside #2799) with its finding, its proof, its pull request and merge commit, and who read it, that all `````
 
+## Blocked by the finding of the refuter of #2823 (2027-01-01, request 236)
+
+**Question.** A change that waits, or the later requests of a longer piece of work, go out with the session of the next person who signs in on the device. The queue, the captures and the undo do this in production too. Does this issue wait for the repair?
+
+**Rejected.** Naming it among the defects of `develop` that were found and not changed: in a shared project the next person may write in the same place, so the server accepts the change in the wrong name.
+
+**Decision.** By the controller; the owner was not asked. sp-51bfb0bf-3729-4d16-8d4d-4a57ba0e1d8a (36/36) repairs it, and this issue waits for it. The account of who wrote, audited and approved the records names it too, for the controller approved this one itself.
+
+Exact changes:
+
+- *Blocked by*: ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883, sp-d4cf0194-a2c9-4dbf-8855-082856a7db95, sp-0123fb6c-29a0-4f48-85df-d7ca8e6d451c, sp-5cb90e4c-37b1-4ac9-830b-e91900aa43f0, sp-46db8f9c-c0ae-4647-bd0c-0ce149c89407, sp-9b7721ae-22e3-4b5b-b54e-93f254668e65 ````` became ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883, sp-d4cf0194-a2c9-4dbf-8855-082856a7db95, sp-0123fb6c-29a0-4f48-85df-d7ca8e6d451c, sp-5cb90e4c-37b1-4ac9-830b-e91900aa43f0, sp-46db8f9c-c0ae-4647-bd0c-0ce149c89407, sp-9b7721ae-22e3-4b5b-b54e-93f254668e65, sp-51bfb0bf-3729-4d16-8d4d-4a57ba0e1d8a `````
+- Task, *Where the controller's orders went past this text*, *Who wrote, audited and approved the records*: ````` The controller left the approval of all of them to the spec desk, thr_i2njp3g943. ````` became ````` The controller left the approval of all of them but 13/36 to the spec desk, thr_i2njp3g943. `````
+- The same point, at its end: ````` written by the desk and checked by it in the code, without a second auditor. ````` became ````` written by the desk and checked by it in the code, without a second auditor. 13/36, found by the refuter of #2823 and read by this thread: written by the desk, audited by two independent agents, approved by the controller itself. `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
@@ -212,3 +226,4 @@ Actor of *What is walked again, and what the last pass reads*: the same, 2026-12
 Actor of *Blocked by the finding of the repeated trial*: the same, 2026-12-31.
 Actor of *A direct merge of `develop`, and what is read of it*: the same, 2027-01-01.
 Actor of *Repairs without an issue, and the other orders past the text*: the same, 2027-01-01.
+Actor of *Blocked by the finding of the refuter of #2823*: the same, 2027-01-01.
