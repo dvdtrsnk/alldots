@@ -2,10 +2,10 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// The editor of an item's page, shown in a sheet. It keeps the page it was opened with for as long as it is open, and
-/// owns its draft: a draft held by the view that presents the sheet
-/// re-renders that view, a row of the item's list, on every key, and the text view then gets a draft from before the
-/// keys still on their way and drops them.
+/// The editor of an item's page, shown in a sheet. It keeps the page it was opened with for as long as it is open and
+/// saves its draft against that page, so what was written elsewhere meanwhile is merged with it or refuses it, not
+/// overwritten. It owns its draft: a draft held by the view that presents the sheet re-renders that view, the item's
+/// screen, on every key, and the text view then gets a draft from before the keys still on their way and drops them.
 struct PageEditorSheet: View {
 
     // MARK: - Dependencies
