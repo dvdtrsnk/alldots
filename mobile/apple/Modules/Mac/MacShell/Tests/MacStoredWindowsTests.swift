@@ -1,4 +1,5 @@
 import CoreKit
+@testable import DesignSystem
 import Foundation
 import MacKit
 @testable import MacShell
