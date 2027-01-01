@@ -1278,7 +1278,8 @@ kept by `KeptForSignIn` with the name of the sign-in, as `AuthenticatedApi.accou
 also of the same person, and with nobody signed in they are empty and are dropped, whether or not the window learned
 that the session ended. A search, a chat and the bubble work with those of the sign-in they were opened in: once the
 window learned of its end they show none, and they add nothing to what the next one keeps. A message goes out without a
-reference staged in another sign-in.
+reference staged in another sign-in
+(`docs/adr/2027-01-01-mobile-what-a-window-remembers-belongs-to-one-sign-in.md`).
 
 The page of an item screen is saved as a note is (`OfflinePages`), with the version and the Markdown its draft was
 opened with, whatever the screen shows by then: a page changed elsewhere meanwhile is merged with the draft, and a save
