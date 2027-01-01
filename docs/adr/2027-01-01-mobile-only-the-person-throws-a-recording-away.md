@@ -74,6 +74,10 @@ with the file, and the server puts it where the event is. A page that was had is
 when its upload is refused. In the person's own tenant a gone event is left out and the file is uploaded without it. A
 retry starts with the event again.
 
+A take of a shared project that is to be the person's own, but whose hand-over the device could not write, stays with the
+open screen as a failed upload. The screen tries the hand-over once more as it goes, and then leaves the take to the
+outbox as one that is to be handed over.
+
 **The outbox** (`RecordingOutbox`) sends the kept takes of the person signed in, one after the other, each to where its
 note says and by the rules of `RecordingUpload`:
 

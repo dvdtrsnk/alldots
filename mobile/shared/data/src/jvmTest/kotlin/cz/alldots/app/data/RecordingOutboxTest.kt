@@ -462,6 +462,29 @@ class RecordingOutboxTest {
             }
         }
 
+    @Test fun `a take whose space ends while it is sent is decided by what became of the space`() = runTest {
+        val moved = """{"error":{"code":"item_moved","details":{"itemId":"$EVENT","spaceId":null}}}"""
+        val rows = mapOf(HttpStatusCode.NotFound to "{}" to null, HttpStatusCode.Gone to moved to EVENT)
+        for ((became, event) in rows) {
+            val device = device().apply { signIn("ann") }
+            device.learnsSpaces()
+            device.upload = {
+                if (it.space == null) {
+                    HttpStatusCode.Created to "{}"
+                } else {
+                    device.listsSpace = false
+                    device.project = became
+                    HttpStatusCode.NotFound to "{}"
+                }
+            }
+            device.take(inSpace = true).leave()
+            device.round()
+            val expected = listOf(SentTake("ann", SPACE_A, EVENT, "audio-1"), SentTake("ann", null, event, "audio-1"))
+            assertEquals(expected, device.sent, "$became")
+            assertEquals(0, device.kept(), "$became")
+        }
+    }
+
     @Test fun `a take of a space that cannot be made the person's own yet never goes to the space`() = runTest {
         val moved = """{"error":{"code":"item_moved","details":{"itemId":"$EVENT","spaceId":null}}}"""
         val rows = listOf<Triple<String, String?, Device.() -> Unit>>(
