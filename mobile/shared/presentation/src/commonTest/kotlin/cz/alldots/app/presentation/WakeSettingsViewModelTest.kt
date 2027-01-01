@@ -396,6 +396,38 @@ class WakeSettingsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a screen left open changes nothing for the next person`() = runTest(dispatcher) {
+        for (writes in listOf(false, true)) {
+            TestDevice.signedIn = "me"
+            val vm = viewModel()
+            val write = CompletableDeferred<Unit>()
+            if (writes) {
+                repository.gate = write
+                vm.onAction(WakeSettingsAction.AddCode("1"))
+                runCurrent()
+                // Waits for the write before it.
+                vm.onAction(WakeSettingsAction.AddCode("2"))
+            }
+            TestDevice.signedIn = "other"
+            val theirs = WakeSettings(requiresCode = true, codes = listOf("theirs"))
+            wake.changeSettings { theirs }
+            val written = repository.settingsWrites.size
+            if (writes) {
+                repository.gate = null
+                write.complete(Unit)
+            } else {
+                vm.onAction(WakeSettingsAction.AddCode("1"))
+            }
+            runCurrent()
+
+            assertEquals(WakeSettingsFailure.SAVE_FAILED, vm.state.value.failure, "a write ran: $writes")
+            assertFalse(vm.state.value.saving)
+            assertEquals(theirs, wake.settings.value, "a write ran: $writes")
+            assertEquals(written, repository.settingsWrites.size, "a write ran: $writes")
+            vm.close()
+        }
+    }
+
     @Test fun `what the device refused is the failure and the next change clears it`() = runTest(dispatcher) {
         val vm = viewModel()
         wake.changeSettings { WakeSettings(true, listOf("1")) }

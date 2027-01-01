@@ -10,6 +10,7 @@ import cz.alldots.app.domain.InboxCaptureFile
 import cz.alldots.app.domain.InboxCaptureSource
 import cz.alldots.app.domain.OfflineStatus
 import cz.alldots.app.domain.PageDocument
+import cz.alldots.app.domain.PageWrite
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SessionUser
 import cz.alldots.app.domain.WrittenFor
@@ -363,6 +364,34 @@ class ChangedAccountTest : QueueReplayFixture() {
         assertEquals(RepositoryResult.Failure(FailureKind.UNAUTHORIZED), read(A_SESSION))
         assertEquals(emptyList(), sent)
         assertEquals("B's page", assertIs<RepositoryResult.Content<PageDocument>>(read(B_SESSION)).value.markdown)
+    }
+
+    @Test fun `a page whose request is held back counts neither as read nor as waiting for the server`() = runTest {
+        val kept = KeptPage(ITEM, base = "Old", etag = "\"v1\"", local = null)
+        val heldBack = RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
+        // The text stays on the device for its writer, whom the answer tells that it was not written.
+        val refused = RepositoryResult.Content(PageWrite.Refused(FailureKind.UNAUTHORIZED))
+        val calls = listOf<Triple<String, RepositoryResult<*>, suspend (OfflineLayer) -> RepositoryResult<*>>>(
+            Triple("read", heldBack) { it.pages.read(ITEM, null) },
+            Triple("write", refused) { it.pages.write(ITEM, "New", "\"v1\"", "Old", null, accountKey(A_SESSION)) },
+        )
+        answer = { Served(200, "Theirs", etag = "\"v9\"") }
+        for ((name, expected, call) in calls) {
+            val layer = layer()
+            device(layer)
+            layer.signIn(A_SESSION, A_PERSON)
+            runCurrent()
+            layer.store.pages.keep(accountKey(A_SESSION), kept)
+            sent.clear()
+            // The account changes once the page was asked for with its own, before the request takes the session.
+            val first = storage.loads + 1
+            storage.afterLoad = { if (it == first) storage.save(B_SESSION) }
+
+            assertEquals(expected, call(layer), name)
+            assertEquals(emptyList(), sent, name)
+            assertEquals(false, layer.isOffline(), name)
+            storage.afterLoad = {}
+        }
     }
 }
 
