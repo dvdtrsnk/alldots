@@ -11,6 +11,7 @@ import { getAgentRunDetail } from "../agentRuns/agentRunDetail.js";
 import { createListAgentRunsRouteHandler } from "../agentRuns/agentRunsListRouteHandler.js";
 import { getAgentRun } from "../agentRuns/agentRunsStore.js";
 import type { AppModuleKey } from "../appModules/appModuleCatalog.js";
+import { listItemIdsInClosedScope } from "../appModules/closedItemPaths.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { withTransaction } from "../db/pool.js";
@@ -135,6 +136,16 @@ afterAll(async () => {
   await dataPool?.end();
   await adminPool?.end();
 });
+
+/** How many rows of `items` the scans of an `EXPLAIN (ANALYZE, FORMAT JSON)` plan read, those they filtered out too. */
+function itemsRowsRead(node: unknown): number {
+  if (Array.isArray(node)) return node.reduce<number>((sum, child) => sum + itemsRowsRead(child), 0);
+  if (typeof node !== "object" || node === null) return 0;
+  const record: Record<string, unknown> = Object.fromEntries(Object.entries(node));
+  const perLoop = Number(record["Actual Rows"]) + Number(record["Rows Removed by Filter"] ?? 0);
+  const own = record["Relation Name"] === "items" ? perLoop * Number(record["Actual Loops"]) : 0;
+  return own + itemsRowsRead(record.Plan) + itemsRowsRead(record.Plans);
+}
 
 const sorted = (ids: readonly string[]): string[] => [...ids].sort();
 const approvalIds = (...keys: ApprovalRequestKey[]): string[] => sorted(keys.map((key) => channels.approvals[key].id));
@@ -407,6 +418,48 @@ describe("the Inbox entries of a Journal day", () => {
       const text = `${document?.body ?? ""} ${document?.vector ?? ""}`.toLowerCase();
       for (const secret of [recipes.item.id, recipes.title]) expect(text).not.toContain(secret.toLowerCase());
     }
+  });
+});
+
+describe("the items above a subpage", () => {
+  it("are looked up by their id, not by reading the tenant's other items", async () => {
+    // Nothing hides the subpage, so the test of it has to finish every walk.
+    const [text, values] = await inTransaction(async (client) => {
+      const spy = vi.spyOn(client, "query");
+      try {
+        expect(await listItemIdsInClosedScope(client, [recipes.subpage.id], new Set([randomUUID()]))).toEqual(
+          new Set(),
+        );
+        return z.tuple([z.string(), z.array(z.unknown())]).parse(spy.mock.calls[0]);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+    const otherItems = 5_000;
+
+    const client = await adminPool.connect();
+    let plan: unknown;
+    try {
+      await client.query("BEGIN");
+      // Raw rows: the planner only has to see a tenant of many items, and the transaction is rolled back.
+      await client.query(
+        "INSERT INTO items (tenant_id, database_id, properties) SELECT $1, $2, '{}'::jsonb FROM generate_series(1, $3::int)",
+        [world.tenantId, world.people.id, otherItems],
+      );
+      await client.query("ANALYZE items");
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [world.tenantId]);
+      await client.query("SET LOCAL ROLE alldots_data");
+      // `text` is the captured production statement with its values bound as parameters; nothing is interpolated.
+      const { rows } = await client.query<{ "QUERY PLAN": unknown }>(`EXPLAIN (ANALYZE, FORMAT JSON) ${text}`, values);
+      plan = rows[0]?.["QUERY PLAN"];
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+
+    const read = itemsRowsRead(plan);
+    expect(read).toBeGreaterThan(0);
+    expect(read).toBeLessThan(otherItems);
   });
 });
 

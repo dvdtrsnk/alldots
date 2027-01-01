@@ -66,6 +66,9 @@ export function parentItemIdSql(expression: string): string {
  * database an item lies in, and so on up. The walk goes up through trashed items like live ones and stops at an item
  * with nothing above it, a missing ancestor or a cycle. `itemAlias` is a table alias written by the caller (`i`),
  * never a request value.
+ *
+ * The id of the item above is computed in a subquery that `OFFSET 0` keeps from being merged into the join: under
+ * row-level security the expression itself is no index condition, and each step would read every item of the tenant.
  */
 function itemAncestorWalkSql(itemAlias: string): string {
   return `WITH RECURSIVE walk(id, database_id, properties, depth, seen) AS (
@@ -74,11 +77,12 @@ function itemAncestorWalkSql(itemAlias: string): string {
       SELECT above.id, above.database_id, above.properties, walked.depth + 1, walked.seen || above.id
         FROM walk walked
         JOIN databases walked_database ON walked_database.id = walked.database_id
-        JOIN items above ON above.id = CASE
+       CROSS JOIN LATERAL (SELECT CASE
                WHEN walked_database.system AND walked_database.owner_module_id = ${sqlLiteral(PAGES_MODULE_ID)}
                THEN ${parentItemIdSql("walked.properties")}
                ELSE walked_database.parent_item_id
-             END
+             END AS id OFFSET 0) parent
+        JOIN items above ON above.id = parent.id
        WHERE walked.depth < ${MAX_ITEM_PATH_LENGTH} AND above.id <> ALL(walked.seen)
     )`;
 }
