@@ -3,14 +3,15 @@ import MacKit
 // MARK: - Reading
 extension MacWindowModel {
 
-    var activeIndex: Int { tabs.firstIndex { $0.id == activeTabId } ?? 0 }
-    var activeTab: MacTab { tabs[activeIndex] }
+    var activeIndex: Int { focusedPane.activeIndex }
+    var activeTab: MacTab { focusedPane.activeTab }
     var current: MacPageEntry { activeTab.pages.current }
     public var canGoBack: Bool { activeTab.pages.canGoBack }
     public var canGoForward: Bool { activeTab.pages.canGoForward }
     public var canReopen: Bool { !closed.isEmpty }
     public var isSempOpen: Bool { isPanelOpen }
     public var tabCount: Int { tabs.count }
+    public var workspaceCount: Int { workspaces.count }
     /// Whether something floats over the page: the search, the quick create panel, the choice of a parent or the
     /// sharing sheet.
     public var isCovered: Bool { isSearching || creating != nil || movingProjectId != nil || sharing != nil }
@@ -20,7 +21,15 @@ extension MacWindowModel {
     var isPanelAlone: Bool { showsOnePanel && isPanelOpen }
     /// The page of the active tab.
     public var pageContext: MacPageContext { current.context }
-    /// The pages in front, the one whose commands count first at the start.
+    /// The pages on screen: those of every pane and the Semp panel.
+    var visibleContexts: [MacPageContext] {
+        let paned = panes.flatMap { pane -> [MacPageEntry?] in
+            let isHidden = isPanelAlone && pane.id == focusedPaneId
+            return [isHidden ? nil : pane.activeTab.peek?.current, pane.activeTab.pages.current]
+        }
+        return (paned + [isPanelOpen ? panel?.current : nil]).compactMap { $0?.context }
+    }
+    /// The pages the person works in, the one whose commands count first at the start.
     public var frontContexts: [MacPageContext] {
         [shownPeek?.current, current, isPanelOpen ? panel?.current : nil].compactMap { $0?.context }
     }

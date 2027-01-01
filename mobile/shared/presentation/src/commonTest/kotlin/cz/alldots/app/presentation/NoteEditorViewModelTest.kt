@@ -245,6 +245,63 @@ class NoteEditorViewModelTest : NoteEditorTest() {
         vm.close()
     }
 
+    @Test fun `a change that waited is written for the account it was typed for`() = runTest(dispatcher) {
+        val vm = loaded()
+        val first = CompletableDeferred<Unit>().also { pages.replaceHold = it }
+        typed(vm, 1, "First")
+        vm.onAction(NoteEditorAction.SetRuns(vm.block(1).id, listOf(NoteEditorRun("Second"))))
+        vm.close()
+        pages.signedIn = "other"
+        first.complete(Unit)
+        settle()
+        assertEquals(listOf<String?>("me", "me"), pages.authors)
+    }
+
+    @Test fun `a Journal period gets no page once another account is signed in`() = runTest(dispatcher) {
+        journal.onPeriod = { content(periodPage(it, markdown = null, itemId = null)) }
+        val vm = loaded(NoteEditorSource.Journal(JournalPeriodKind.DAY, "2026-11-19"))
+        vm.onAction(NoteEditorAction.SetRuns(vm.block(0).id, listOf(NoteEditorRun("Mine"))))
+        pages.signedIn = "other"
+        settle()
+        assertEquals(emptyList(), journal.ensureCalls)
+        assertEquals(emptyList(), pages.authors)
+        assertEquals(FailureKind.UNAUTHORIZED, vm.state.value.problemFailure)
+        assertFalse(vm.state.value.saving)
+        vm.close()
+    }
+
+    @Test fun `an editor still open after a new sign-in writes for the new one`() = runTest(dispatcher) {
+        val vm = loaded()
+        typed(vm, 1, "First")
+        pages.signedIn = "me again"
+        typed(vm, 1, "Second")
+        assertEquals(listOf<String?>("me", "me again"), pages.authors)
+        vm.close()
+    }
+
+    @Test fun `a text that was not written stays its author's whoever types on`() = runTest(dispatcher) {
+        val vm = loaded()
+        pages.failing = "replace"
+        typed(vm, 1, "First")
+        pages.signedIn = "other"
+        typed(vm, 1, "First and more")
+        assertEquals(listOf<String?>("me", "me"), pages.authors)
+        vm.close()
+    }
+
+    @Test fun `a title that waited is not given for another account`() = runTest(dispatcher) {
+        val vm = loaded()
+        val first = CompletableDeferred<Unit>().also { pages.renameGate = it }
+        vm.onAction(NoteEditorAction.SetTitle("First"))
+        vm.onAction(NoteEditorAction.SetTitle("Second"))
+        runCurrent()
+        vm.close()
+        pages.signedIn = "other"
+        first.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("rename p1 First"), pages.calls.filter { it.startsWith("rename") })
+    }
+
     @Test fun `a Journal period without a page is created only by its first change`() = runTest(dispatcher) {
         journal.onPeriod = { content(periodPage(it, markdown = null, itemId = null)) }
         journal.onEnsure = {

@@ -49,7 +49,7 @@ function storedBlocks(doc: Y.Doc) {
 }
 
 /** No row locks; the delete hooks use `lockLiveChildPageIds`. */
-async function listLiveChildPageIds(
+export async function listLiveChildPageIds(
   client: PoolClient,
   pagesDatabaseId: string,
   parentItemIds: readonly string[],
@@ -81,6 +81,23 @@ export async function lockLiveChildPageIds(
     [pagesDatabaseId, parentItemId],
   );
   return rows.map((row) => row.id);
+}
+
+/** As `lockLiveChildPageIds`, with the pages of `namedPageIds` too, live or in the trash. */
+export async function lockLiveChildAndNamedPages(
+  client: PoolClient,
+  pagesDatabaseId: string,
+  parentItemId: string,
+  namedPageIds: readonly string[],
+): Promise<void> {
+  await client.query(
+    `SELECT id FROM items
+      WHERE database_id = $1
+        AND (id = ANY($3::uuid[]) OR (properties->>'parentItemId' = $2 AND deleted_at IS NULL))
+      ORDER BY id
+      FOR NO KEY UPDATE`,
+    [pagesDatabaseId, parentItemId, namedPageIds],
+  );
 }
 
 /** Locks in the same statement, so the matched epoch is still the row's epoch when the caller restores it. */

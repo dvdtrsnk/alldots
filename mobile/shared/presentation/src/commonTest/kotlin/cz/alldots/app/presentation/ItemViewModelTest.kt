@@ -109,7 +109,7 @@ class ItemViewModelTest : MainDispatcherTest() {
             state.fields.map { it.propertyKey },
         )
         assertEquals(listOf(RelatedView(FILES, "files", "Files", "doc", "#636366", 3)), state.related)
-        assertEquals(PageView(PageStatus.READY, "# Notes", null), state.page)
+        assertEquals(PageView(PageStatus.READY, "# Notes", null, "e7"), state.page)
         assertEquals(listOf("item:p1:company,people"), fake.calls)
         vm.close()
     }
@@ -435,35 +435,11 @@ class ItemViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `the page is saved with the etag it was read with and a failed save is an error`() = runTest(dispatcher) {
-        arrange()
-        val vm = open()
-        vm.onAction(ItemAction.Page.Save("# New"))
-        assertEquals(PageStatus.SAVING, vm.state.value.page.status)
-        runCurrent()
-        assertEquals(listOf(Triple("p1", "# New", "e0")), fake.pageReplacements)
-        assertEquals(PageView(PageStatus.READY, "saved", null), vm.state.value.page)
-        vm.onAction(ItemAction.Page.Save("# Again"))
-        runCurrent()
-        assertEquals("e1", fake.pageReplacements.last().third)
-        fake.replacePageAnswer = { failure(FailureKind.REJECTED) }
-        vm.onAction(ItemAction.Page.Save("# Stale"))
-        runCurrent()
-        assertEquals(PageView(PageStatus.ERROR, "saved", FailureKind.REJECTED), vm.state.value.page)
-        vm.onAction(ItemAction.Page.Reload)
-        runCurrent()
-        assertEquals(PageStatus.READY, vm.state.value.page.status)
-        vm.close()
-    }
-
-    @Test fun `a page that cannot be read is an error and cannot be saved over`() = runTest(dispatcher) {
+    @Test fun `a page that cannot be read is an error and reading it is tried again`() = runTest(dispatcher) {
         arrange()
         fake.pageAnswer = { failure(FailureKind.REJECTED) }
         val vm = open()
         assertEquals(PageView(PageStatus.ERROR, "", FailureKind.REJECTED), vm.state.value.page)
-        vm.onAction(ItemAction.Page.Save("x"))
-        runCurrent()
-        assertTrue(fake.pageReplacements.isEmpty())
         fake.pageAnswer = { throw IllegalStateException("boom") }
         vm.onAction(ItemAction.Page.Reload)
         runCurrent()

@@ -121,6 +121,7 @@ private extension MacSettingsView {
         case .projectInvitations: ProjectInvitationsPage(store: invitations)
         case .notifications: NotificationsPage(models: models).id(refusals)
         case .appearance: AppearancePage()
+        case .shortcuts: ShortcutsPage()
         case .modules: ModulesPage(store: modules) { selection = $0 }
         case .devices: DevicesPage(models: models)
         case .aiUsage: UsagePage(models: models)

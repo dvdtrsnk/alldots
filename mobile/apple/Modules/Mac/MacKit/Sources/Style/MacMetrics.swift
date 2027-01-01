@@ -5,6 +5,8 @@ public enum MacMetrics {
 
     // MARK: - Window
     public static let tabStripHeight: CGFloat = 42
+    /// The strip of the tabs of one pane, under that of the workspaces.
+    public static let paneBarHeight: CGFloat = 36
     public static let pageHeaderHeight: CGFloat = 40
 
     // MARK: - Rows
@@ -40,8 +42,10 @@ public enum MacMetrics {
         public static let small: CGFloat = 6
         /// A row of a list or of the sidebar.
         public static let row: CGFloat = 8
-        /// A card.
+        /// A thumbnail, a highlight, a notice or a drop mark that is not a card.
         public static let medium: CGFloat = 10
+        /// A card, and what shares its corner.
+        public static let card: CGFloat = 16
         /// A floating panel, a bar of more than one line, the slid-in sidebar.
         public static let large: CGFloat = 16
         /// The palette, quick create, move project, the sign-in card.

@@ -1,7 +1,7 @@
 import AppKit
 import CoreKit
 
-/// The name and the number of one day over its column, today's number white on a red disc.
+/// The name and the number of one day over its column, today's number white on a gold disc.
 final class TimelineHeaderDayView: NSView {
 
     // MARK: - Properties

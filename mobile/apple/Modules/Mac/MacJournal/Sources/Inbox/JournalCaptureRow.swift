@@ -61,12 +61,12 @@ private extension JournalCaptureRow {
         .macCard()
         .overlay {
             if isWriting, !isTargeted {
-                RoundedRectangle(cornerRadius: MacMetrics.Radius.medium)
+                RoundedRectangle(cornerRadius: MacMetrics.Radius.card)
                     .strokeBorder(Theme.Colors.appAccent.opacity(0.5), lineWidth: 2)
                     .allowsHitTesting(false)
             }
         }
-        .journalDropTarget(isTargeted, radius: MacMetrics.Radius.medium)
+        .journalDropTarget(isTargeted, radius: MacMetrics.Radius.card)
         .animation(MacMetrics.animation, value: isWriting)
         .animation(MacMetrics.animation, value: isTargeted)
         .contentShape(.rect)

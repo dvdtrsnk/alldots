@@ -80,7 +80,7 @@ struct SempSectionEditor: View {
         .padding(.vertical, 11)
         .sempCard()
         .overlay {
-            RoundedRectangle(cornerRadius: MacMetrics.Radius.medium)
+            RoundedRectangle(cornerRadius: MacMetrics.Radius.card)
                 .strokeBorder(Theme.Colors.appAccent.opacity(isFocused ? 0.5 : 0))
                 .allowsHitTesting(false)
         }

@@ -86,7 +86,7 @@ private struct SempSuggestionButton: View {
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 10)
-            .macRow(radius: MacMetrics.Radius.medium)
+            .macRow(radius: MacMetrics.Radius.card)
             .sempCard()
         }
         .buttonStyle(.plain)

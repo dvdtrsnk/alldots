@@ -73,11 +73,14 @@ internal class DeviceNotePages(private val server: SharedNoteServer, private val
         RepositoryResult.Content(PageDocument(local ?: base, "$version", onServer = base))
     }
 
+    override fun author(): String? = "me"
+
     override suspend fun replace(
         itemId: String,
         markdown: String,
         etag: String,
         base: String,
+        author: String?,
     ): RepositoryResult<PageWrite> = lock.withLock {
         val current = local ?: this.base
         val text = if (current == base) markdown else NoteMerge.merge(base, markdown, current)

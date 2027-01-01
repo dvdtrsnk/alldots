@@ -23,9 +23,9 @@ final class SharedItemMappingTests: XCTestCase {
         let pages: [(SharedSDK.PageStatus, CoreKit.PageStatus)] =
             [(.loading, .loading), (.ready, .ready), (.saving, .saving), (.conflict, .conflict), (.error, .error)]
         for (kotlin, native) in pages {
-            let page = SharedSDK.PageView(status: kotlin, markdown: "m", failure: .invalidData)
+            let page = SharedSDK.PageView(status: kotlin, markdown: "m", failure: .invalidData, version: "\"v1\"")
             let mapped = SharedItemScreenModel.page(page)
-            XCTAssertEqual(mapped, PageView(status: native, markdown: "m", failure: .invalidData))
+            XCTAssertEqual(mapped, PageView(status: native, markdown: "m", failure: .invalidData, version: "\"v1\""))
         }
         let previews: [(SharedSDK.PreviewStatus, CoreKit.PreviewStatus)] =
             [(.loading, .loading), (.ready, .ready), (.error, .error)]
@@ -171,7 +171,7 @@ final class SharedItemMappingTests: XCTestCase {
             header: nil,
             fields: [],
             related: [],
-            page: SharedSDK.PageView(status: .ready, markdown: "", failure: nil),
+            page: SharedSDK.PageView(status: .ready, markdown: "", failure: nil, version: ""),
             preview: nil,
             picker: nil,
             deletion: nil,
@@ -229,7 +229,7 @@ final class SharedItemMappingTests: XCTestCase {
             header: nil,
             fields: [],
             related: [],
-            page: SharedSDK.PageView(status: .loading, markdown: "", failure: nil),
+            page: SharedSDK.PageView(status: .loading, markdown: "", failure: nil, version: ""),
             preview: nil,
             picker: nil,
             deletion: nil,
@@ -378,7 +378,7 @@ private extension SharedItemMappingTests {
                     projectMail: nil
                 )
             ],
-            page: SharedSDK.PageView(status: .ready, markdown: "# Notes", failure: nil),
+            page: SharedSDK.PageView(status: .ready, markdown: "# Notes", failure: nil, version: ""),
             preview: SharedSDK.PreviewView(
                 blobId: "b",
                 filename: "a.pdf",

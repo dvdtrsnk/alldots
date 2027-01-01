@@ -58,4 +58,13 @@ describe("merging what one reply wrote to an item", () => {
   ])("drops the content of an entry when %s", (_case, writes) => {
     expect(mergeRecordedChanges(writes)[0]).not.toHaveProperty("edit");
   });
+
+  it("keeps the ids of what came along when what it held grows past the cap", () => {
+    const state = { properties: { body: "x".repeat(SEMP_EDIT_MAX_CHARS) }, blocks: [], links: [] };
+    const created = { properties: {}, blocks: [], links: [], brought: [{ itemId: ITEM, state }] };
+
+    const [merged] = mergeRecordedChanges([change("created", { edit: { created } })]);
+
+    expect(merged?.edit?.created).toEqual({ ...created, brought: [{ itemId: ITEM }] });
+  });
 });

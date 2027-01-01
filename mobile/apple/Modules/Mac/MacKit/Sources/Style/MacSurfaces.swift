@@ -5,7 +5,7 @@ import SwiftUI
 extension View {
 
     /// A card of the content: `floating`, a hairline, no shadow. The padding inside it is the caller's.
-    public func macCard(radius: CGFloat = MacMetrics.Radius.medium) -> some View {
+    public func macCard(radius: CGFloat = MacMetrics.Radius.card) -> some View {
         background(MacColors.floating, in: .rect(cornerRadius: radius))
             .macEdge(MacColors.separator, in: .rect(cornerRadius: radius))
     }

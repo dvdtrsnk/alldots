@@ -6,13 +6,13 @@ extension MacWindowModel {
 
     /// Whether `destination` names an item that is or may be a subpage, and is therefore opened here.
     func resolvesSubpage(_ destination: MacDestination, _ disposition: MacDisposition, in tabId: UUID) -> Bool {
-        let asked = tabs.first { $0.id == tabId }
+        let asked = tab(tabId)
         let page = asked?.pages.current.id
         let peek = asked?.peek?.current.id
         let replaces = disposition == .current || disposition == .peek
         let show: @MainActor (MacDestination) -> Void = { [weak self] resolved in
             guard let self else { return }
-            let tab = tabs.first { $0.id == tabId }
+            let tab = self.tab(tabId)
             // A link opened elsewhere takes no page's place, so it opens wherever its tab has gone meanwhile.
             if replaces, tab?.pages.current.id != page { return }
             // One for the peek does not open it again once the person closed it or went elsewhere in it.

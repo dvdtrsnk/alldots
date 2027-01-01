@@ -108,7 +108,11 @@ extension NoteEditor {
 
     /// Indents or outdents the chosen blocks with what is under them, as far as the shared outline lets them.
     func indent(by delta: Int) {
-        let ids = outline.shiftable(touchedBlockIds, by: delta)
+        indent(touchedBlockIds, by: delta)
+    }
+
+    func indent(_ blockIds: [String], by delta: Int) {
+        let ids = outline.shiftable(blockIds, by: delta)
         guard !ids.isEmpty else { return }
         send(.blocks(.shiftIndent(blockIds: ids, delta: delta)))
     }

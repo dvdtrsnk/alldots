@@ -1,5 +1,6 @@
 import AppKit
 import CoreKit
+import MacKit
 
 /// The time axis of the diary: rows of years, months and days that show one moment (`cursor`, in days since 1970) in
 /// their middles, each at its own scale, so a day sits under its month and the month under its year.
@@ -24,6 +25,8 @@ final class JournalAxisNSView: NSView {
     var onPageScroll: (NSEvent) -> Void = { _ in }
     /// The menu of a period.
     var menuForCell: (JournalAxisCell) -> NSMenu? = { _ in nil }
+    /// A move of the Vim cursor, which answers whether there was a period to go to.
+    var onVimMove: (MacVimDirection) -> Bool = { _ in false }
 
     // MARK: - Properties
     /// Moves to a period at once, without the animation.
@@ -209,6 +212,13 @@ final class JournalAxisNSView: NSView {
     override func accessibilityLabel() -> String? { String(localized: "journal.axis.label", bundle: .module) }
 
     override func accessibilityIdentifier() -> String { MacJournalIdentifiers.axis }
+}
+
+// MARK: - Protocol conformance
+extension JournalAxisNSView: MacVimScope {
+
+    /// `h` and `l` turn to the period beside, `k` and `j` go a level up and down until there is none.
+    func vimMove(_ direction: MacVimDirection) -> Bool { onVimMove(direction) }
 }
 
 /// One period of the axis for accessibility: its full name, whether it is selected, and a press that selects it.

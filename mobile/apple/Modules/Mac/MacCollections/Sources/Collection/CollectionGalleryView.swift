@@ -199,10 +199,10 @@ private extension GalleryTile {
             .padding(12)
         }
         .frame(maxWidth: .infinity, minHeight: 124, alignment: .topLeading)
-        .clipShape(.rect(cornerRadius: MacMetrics.Radius.medium))
-        .macRow(radius: MacMetrics.Radius.medium)
+        .clipShape(.rect(cornerRadius: MacMetrics.Radius.card))
+        .macRow(radius: MacMetrics.Radius.card)
         .macCard()
-        .keyboardRing(isShown: isCurrent, radius: MacMetrics.Radius.medium)
+        .keyboardRing(isShown: isCurrent, radius: MacMetrics.Radius.card)
     }
 
     func name(lineLimit: Int) -> some View {

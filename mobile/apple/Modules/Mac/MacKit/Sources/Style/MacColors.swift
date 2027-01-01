@@ -21,6 +21,8 @@ public enum MacColors {
     public static let actionBar = Color(light: 0xEFEDEA, dark: 0x323337)
     /// The fill of the selected day or period, which has white text: the accent, in dark deep enough for that text.
     public static let selection = Color(light: 0x164A78, dark: 0x4277AC)
+    /// The selected segment, neutral as the one of the iPhone's segmented control.
+    static let segment = Color(light: 0xFFFFFF, dark: 0x5A5A5F)
     /// A hairline between two surfaces.
     public static let separator = Color.primary.opacity(0.09)
     /// The text of an `NSTextView` or an `NSTextField`. Not `labelColor`: glass gives its AppKit views a vibrant

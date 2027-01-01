@@ -28,7 +28,7 @@ import { getSystemTimezone } from "../systemSettings.js";
 import type { PropertyRow } from "../types.js";
 import { inProjectTenant, listProjectTenants } from "./chatReach.js";
 import { parseStoredChanges } from "./sempChangeHistory.js";
-import { revertSempChange, type SempRevertContext } from "./sempChangeRevert.js";
+import { revertSempChange, type SempCameAlong, type SempRevertContext } from "./sempChangeRevert.js";
 import type { SempReplyChange } from "./sempReplyChanges.js";
 import { getSempCatalogs } from "./sempReplyErrors.js";
 import { buildReviewSegments, type SempReviewSegment } from "./sempReviewSegments.js";
@@ -274,7 +274,7 @@ export async function readSempChangeReview(
   return review;
 }
 
-type Outcome = "reverted" | "changedSince" | "notRevertible" | "refused";
+type Outcome = "reverted" | "cameAlong" | "inTrash" | "changedSince" | "notRevertible" | "refused";
 
 /** A refused write rolls back its own entry only, so the other entries of the reply are still undone. */
 async function revertInSavepoint(
@@ -288,6 +288,7 @@ async function revertInSavepoint(
     const complete = await withSavepoint(client, () => revertSempChange(client, { ...entry, edit }, context));
     // An item that moved or was deleted for good is left unmarked, for nothing of the change was undone.
     if (complete === "gone") return "refused";
+    if (complete === "cameAlong" || complete === "inTrash") return complete;
     return complete ? "reverted" : "changedSince";
   } catch (error) {
     if (!(error instanceof ChokePointError)) throw error;
@@ -310,6 +311,51 @@ function broughtByReply(entries: readonly SempReplyChange[]): Map<string, SempCr
   return states;
 }
 
+/** What came along with the created or restored items, as it was then. */
+function cameAlong(entries: readonly SempReplyChange[]): Map<string, SempCameAlong> {
+  return new Map(
+    entries.flatMap(({ change, edit }) =>
+      (edit?.created?.brought ?? []).map(
+        ({ itemId, state }) => [itemId, { state: state ?? null, copied: change === "created" }] as const,
+      ),
+    ),
+  );
+}
+
+/**
+ * The order of an undo: backwards, but what the reply wrote in items that came along with another one first, so that
+ * they hold what they came with when the undo of that other one looks at them. One with links keeps its place, as the
+ * order of links across items matters.
+ */
+function undoOrder(entries: readonly SempReplyChange[]): SempReplyChange[] {
+  const along = cameAlong(entries);
+  const isFirst = ({ itemId, change, edit }: SempReplyChange) =>
+    change === "updated" && along.has(itemId) && edit?.relations === undefined;
+  const backwards = [...entries].reverse();
+  return [...backwards.filter(isFirst), ...backwards.filter((entry) => !isFirst(entry))];
+}
+
+/** Whether the item came along with one whose undo is done. */
+function cameWithUndone(entries: readonly SempReplyChange[], { itemId, spaceId }: SempReplyChange): boolean {
+  return entries.some(
+    (other) =>
+      other.spaceId === spaceId &&
+      other.revertedAt !== undefined &&
+      other.revertConflict === undefined &&
+      other.edit?.created?.brought?.some((item) => item.itemId === itemId),
+  );
+}
+
+/** Whether the item of an entry is in the trash now. */
+async function isInTrash(pool: Pool, home: PoolClient, entry: SempReplyChange, userId: string): Promise<boolean> {
+  const read = async (client: PoolClient) => {
+    const [item] = await getItemsByIdsIncludingDeleted(client, [entry.itemId]);
+    return item !== undefined && item.deletedAt !== null;
+  };
+  if (entry.spaceId === undefined) return withSavepoint(home, () => read(home));
+  return (await inEntryTenant(pool, userId, entry.spaceId, false, () => withTransaction(pool, read))) ?? false;
+}
+
 async function revertEntry(
   pool: Pool,
   home: PoolClient,
@@ -326,12 +372,13 @@ async function revertEntry(
           .filter((other) => other.edit?.relations?.some((link) => link.op === "put" && link.targetItemId === itemId))
           .map((other) => other.itemId),
       ),
-    createdByReply: new Map(
+    madeByReply: new Map(
       entries
-        .filter((other) => other.change === "created" && other.spaceId === entry.spaceId)
+        .filter(({ change, spaceId }) => (change === "created" || change === "restored") && spaceId === entry.spaceId)
         .map((other) => [other.itemId, other]),
     ),
     broughtByReply: broughtByReply(entries.filter((other) => other.spaceId === entry.spaceId)),
+    cameAlong: cameAlong(entries.filter((other) => other.spaceId === entry.spaceId)),
   };
   if (entry.spaceId === undefined) return revertInSavepoint(home, entry, context);
   const outcome = await inEntryTenant(pool, userId, entry.spaceId, true, () =>
@@ -352,7 +399,8 @@ function resultOf(entries: readonly SempReplyChange[], fallback: string): SempRe
 }
 
 /**
- * Undoes everything the reply changed, in reverse order. The message row lock makes a repeated or concurrent call find
+ * Undoes everything the reply changed: backwards, but for what `undoOrder` puts first and for what is found in the trash,
+ * which is tried again at the end. The message row lock makes a repeated or concurrent call find
  * the entries already marked and answer what the first one did. An entry with no inverse is reported and left unmarked.
  * A failure part way keeps the marks of what was undone before it, some of it committed in a shared project, and then
  * fails the call.
@@ -366,7 +414,9 @@ export async function revertSempReply(pool: Pool, userId: string, messageId: str
     const revertedAt = new Date().toISOString();
     const skipped: SempRevertResult["conflicts"] = [];
     let wrote = false;
-    for (const entry of [...entries].reverse()) {
+    const order = undoOrder(entries);
+    const inTrash = new Set<SempReplyChange>();
+    for (const entry of order) {
       if (entry.revertedAt !== undefined) continue;
       let outcome: Outcome;
       try {
@@ -379,9 +429,28 @@ export async function revertSempReply(pool: Pool, userId: string, messageId: str
         skipped.push({ itemId: entry.itemId, reason: outcome });
         continue;
       }
+      if (outcome === "inTrash" && !inTrash.has(entry)) {
+        // The undo of the deletion that took it there comes later and may bring it back, also what the reply made.
+        inTrash.add(entry);
+        order.push(entry);
+        continue;
+      }
       wrote = true;
       entry.revertedAt = revertedAt;
-      if (outcome === "changedSince") entry.revertConflict = "changedSince";
+      const undone = outcome === "reverted" || (outcome === "inTrash" && entry.change !== "updated");
+      if (!undone) entry.revertConflict = "changedSince";
+    }
+    // What came along was in the trash or not there before the reply, so it is undone once it is in the trash. That can
+    // take a later call, when the undo of the item it came with was refused in an earlier one.
+    for (const entry of entries) {
+      if (failure || entry.revertConflict === undefined || !cameWithUndone(entries, entry)) continue;
+      try {
+        if (!(await isInTrash(pool, client, entry, userId))) continue;
+        delete entry.revertConflict;
+        wrote = true;
+      } catch (error) {
+        failure = { error };
+      }
     }
     if (wrote) {
       const updated = await client.query(

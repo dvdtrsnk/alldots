@@ -16,6 +16,7 @@ import cz.alldots.app.domain.FacetResult
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.FilterTree
 import cz.alldots.app.domain.PageContent
+import cz.alldots.app.domain.PageWrite
 import cz.alldots.app.domain.ProjectMoveOutcome
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.PropertyOption
@@ -271,9 +272,14 @@ class FakeCollections : CollectionReads, CollectionWrites {
     var setRelationAnswer: suspend () -> RepositoryResult<Unit> = { RepositoryResult.Content(Unit) }
     var moveProjectAnswer: suspend () -> RepositoryResult<ProjectMoveOutcome> =
         { RepositoryResult.Content(ProjectMoveOutcome.Moved) }
-    var replacePageAnswer: suspend () -> RepositoryResult<PageContent> = {
-        RepositoryResult.Content(PageContent("saved", "e1"))
+    var replacePageAnswer: suspend () -> RepositoryResult<PageWrite> = {
+        RepositoryResult.Content(PageWrite.Saved("e1"))
     }
+    override var keepsPages = false
+
+    /** The account signed in, and the author each page replacement named. */
+    var signedIn: String? = "me"
+    val pageAuthors = mutableListOf<String?>()
     var uploadAnswer: suspend () -> RepositoryResult<CollectionItem> = { RepositoryResult.Content(fileItem("f", "F")) }
     var addOptionAnswer: suspend (String) -> RepositoryResult<PropertyOption> =
         { label -> RepositoryResult.Content(PropertyOption(label.lowercase(), label, null)) }
@@ -292,7 +298,8 @@ class FakeCollections : CollectionReads, CollectionWrites {
     val updates = mutableListOf<Triple<String, String, Map<String, FieldValue?>>>()
     val creates = mutableListOf<Triple<String, String, Pair<String, String>?>>()
     val uploads = mutableListOf<Triple<String, String, Pair<String, String>?>>()
-    val pageReplacements = mutableListOf<Triple<String, String, String>>()
+    /** Each write of a page as its item, Markdown, version and base. */
+    val pageReplacements = mutableListOf<List<String>>()
     var itemReads = 0
 
     override suspend fun schema() = schemaAnswer()
@@ -430,8 +437,17 @@ class FakeCollections : CollectionReads, CollectionWrites {
         return removeOptionAnswer(key)
     }
 
-    override suspend fun replacePage(itemId: String, markdown: String, etag: String): RepositoryResult<PageContent> {
-        pageReplacements += Triple(itemId, markdown, etag)
+    override fun author(): String? = signedIn
+
+    override suspend fun replacePage(
+        itemId: String,
+        markdown: String,
+        etag: String,
+        base: String,
+        author: String?,
+    ): RepositoryResult<PageWrite> {
+        pageReplacements += listOf(itemId, markdown, etag, base)
+        pageAuthors += author
         return replacePageAnswer()
     }
 

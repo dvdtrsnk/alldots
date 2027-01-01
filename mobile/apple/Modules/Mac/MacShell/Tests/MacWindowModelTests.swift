@@ -268,7 +268,7 @@ final class MacWindowModelTests: XCTestCase {
         let window = window(.inbox)
         XCTAssertEqual(offered(window), [.close, .duplicate, .pin])
         window.newTab(.trash)
-        XCTAssertEqual(offered(window), [.close, .closeOthers, .duplicate, .pin, .toNewWindow])
+        XCTAssertEqual(offered(window), [.close, .closeOthers, .duplicate, .pin, .toSplit, .toNewWindow])
         window.selectTab(number: 1)
         XCTAssertEqual(offered(window), MacTabCommand.Kind.allCases)
         window.activeTabCommands.first { $0.id == .closeRight }?.run()

@@ -8,14 +8,12 @@ import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.PROJECT_PARENT_KEY
-import cz.alldots.app.domain.PageContent
+import cz.alldots.app.domain.PageWrite
 import cz.alldots.app.domain.ProjectMoveOutcome
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.PropertyOption
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.ShownTarget
-import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.encodeURLPathPart
 import kotlinx.serialization.json.JsonNull
@@ -26,9 +24,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 
-/** The media type `PUT /api/items/:id/page.md` accepts; the server refuses any other. */
-private val MARKDOWN = ContentType.parse("text/markdown; charset=utf-8")
-
 /** The writes of the generic item API over the signed-in person's [api]; [reads] holds the schema they decode by. */
 @Suppress("TooManyFunctions") // Each write of the generic item API is a function.
 class HttpCollectionWrites internal constructor(
@@ -37,6 +32,9 @@ class HttpCollectionWrites internal constructor(
     private val today: () -> String,
 ) : CollectionWrites {
     constructor(api: AuthenticatedApi, reads: CollectionReads) : this(api, reads, ::localToday)
+
+    /** A page of an item is written as a note page is. */
+    private val pages = HttpJournalRepository(api)
 
     /** Waits for the server, at most [QUEUED_WRITE_WAIT], as the page of what is created is opened with its id. */
     override suspend fun create(
@@ -177,21 +175,17 @@ class HttpCollectionWrites internal constructor(
     override suspend fun removeOption(property: CollectionProperty, key: String): RepositoryResult<Unit> =
         api.send(HttpMethod.Delete, optionPath(property, key)).ignoreBody()
 
-    override suspend fun replacePage(itemId: String, markdown: String, etag: String): RepositoryResult<PageContent> {
-        val response = api.send(
-            HttpMethod.Put,
-            "${itemPath(itemId)}/page.md",
-            body = markdown,
-            extraHeaders = listOf(HttpHeaders.IfMatch to "\"$etag\""),
-            bodyContentType = MARKDOWN,
-        )
-        return when (response) {
-            is ApiResponse.Failure -> RepositoryResult.Failure(response.kind)
-            is ApiResponse.Success -> response.etag?.trim('"')
-                ?.let { RepositoryResult.Content(PageContent(markdown, it)) }
-                ?: RepositoryResult.Failure(FailureKind.INVALID_DATA)
-        }
-    }
+    override val keepsPages: Boolean get() = api.offline?.pages != null
+
+    override fun author(): String? = pages.author()
+
+    override suspend fun replacePage(
+        itemId: String,
+        markdown: String,
+        etag: String,
+        base: String,
+        author: String?,
+    ): RepositoryResult<PageWrite> = pages.replacePage(itemId, markdown, etag, base, author)
 
     override suspend fun upload(
         filename: String,

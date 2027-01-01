@@ -132,7 +132,7 @@ private struct BoardCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
-            .macRow(radius: MacMetrics.Radius.medium)
+            .macRow(radius: MacMetrics.Radius.card)
             .macCard()
         }
         .buttonStyle(.plain)

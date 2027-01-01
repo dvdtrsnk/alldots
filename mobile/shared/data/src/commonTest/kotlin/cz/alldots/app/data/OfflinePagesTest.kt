@@ -66,15 +66,20 @@ private class PageServer : QueueSender {
 
     fun etag(itemId: String) = "\"v${versions[itemId] ?: 0}\""
 
-    override fun account(): String = accountKey(PAGE_SESSION)
+    /** The session signed in; every request is recorded with it in [sentBy]. */
+    var signedIn: StoredSession? = PAGE_SESSION
+    val sentBy = mutableListOf<StoredSession?>()
 
-    override fun session(): StoredSession = PAGE_SESSION
+    override fun account(): String? = signedIn?.let(::accountKey)
+
+    override fun session(): StoredSession? = signedIn
 
     override suspend fun upload(path: String, body: RawBody): ApiResponse = error("No note page uploads")
 
     override suspend fun send(request: ApiRequest): ApiResponse {
         val itemId = request.path.removePrefix("/api/items/").removeSuffix("/page.md")
         sent += "${request.method.value} $itemId"
+        sentBy += signedIn
         val script = scripted[sent.size]
         val refused = refusing
         if (request.method == HttpMethod.Get) gate?.await()
@@ -697,6 +702,62 @@ class OfflinePagesTest {
         assertNull(layer.pages.periodItemId(DAY_PATH))
         assertEquals("Diary offline\n\nFrom the Mac", layer.pages.read(itemId, null).content().markdown)
         assertEquals(listOf(itemId, "server-day"), told)
+    }
+
+    /** Signing in again gives a new session, also to the same person on the same device. */
+    @Test fun `a write that waited while the session changed reaches neither the pages nor the server of the next`() =
+        runTest {
+            val layer = layer()
+            val gate = CompletableDeferred<Unit>().also { server.gate = it }
+            val read = async { layer.pages.read("p1", null) }
+            runCurrent()
+            val write = async { layer.pages.write("p1", "Mine", "\"v1\"", PLAN, null) }
+            runCurrent()
+
+            val next = StoredSession("https://s.example", "tok-2")
+            server.signedIn = null
+            layer.store.clear()
+            server.signedIn = next
+            gate.complete(Unit)
+            read.await()
+
+            assertEquals(FailureKind.UNAUTHORIZED, write.await().failure())
+            assertEquals(listOf("GET p1"), server.sent)
+            assertTrue(layer.store.pages.waiting(accountKey(next)).isEmpty())
+            assertEquals(PLAN, layer.pages.read("p1", null).content().markdown)
+        }
+
+    @Test fun `a write that waited is made when its session is still signed in`() = runTest {
+        val layer = layer()
+        val gate = CompletableDeferred<Unit>().also { server.gate = it }
+        val read = async { layer.pages.read("p1", null) }
+        runCurrent()
+        val write = async { layer.pages.write("p1", "Mine", "\"v1\"", PLAN, null) }
+        gate.complete(Unit)
+        read.await()
+        assertEquals(PageWrite.Saved("\"v2\""), write.await().content())
+        assertEquals("Mine", server.pages["p1"])
+    }
+
+    @Test fun `a write under way sends nothing more once the session changed`() = runTest {
+        val layer = layer()
+        layer.pages.read("p1", null)
+        server.put("p1", "$PLAN\n\nTheirs")
+        val gate = CompletableDeferred<Unit>().also { server.putGate = it }
+        val write = async { layer.pages.write("p1", "# Mine", "\"v1\"", PLAN, null) }
+        runCurrent()
+
+        val next = StoredSession("https://s.example", "tok-2")
+        server.signedIn = null
+        layer.store.clear()
+        server.signedIn = next
+        gate.complete(Unit)
+
+        assertIs<RepositoryResult.Failure>(write.await())
+        assertEquals(listOf("GET p1", "PUT p1"), server.sent)
+        assertEquals(listOf<StoredSession?>(PAGE_SESSION, PAGE_SESSION), server.sentBy)
+        assertTrue(layer.store.pages.waiting(accountKey(next)).isEmpty())
+        assertEquals("$PLAN\n\nTheirs", server.pages["p1"])
     }
 
     private val account = accountKey(PAGE_SESSION)

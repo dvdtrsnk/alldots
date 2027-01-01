@@ -14,7 +14,7 @@ import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.FilterTree
 import cz.alldots.app.domain.PROJECTS_DATABASE_KEY
-import cz.alldots.app.domain.PageContent
+import cz.alldots.app.domain.PageWrite
 import cz.alldots.app.domain.PlaceChange
 import cz.alldots.app.domain.ProjectMoveOutcome
 import cz.alldots.app.domain.PropertyKind
@@ -382,8 +382,17 @@ class MergedCollectionWrites(
         }
     }
 
-    override suspend fun replacePage(itemId: String, markdown: String, etag: String): RepositoryResult<PageContent> =
-        writesOf(itemId).replacePage(itemId, markdown, etag)
+    override val keepsPages: Boolean get() = writes(own).keepsPages
+
+    override fun author(): String? = writes(own).author()
+
+    override suspend fun replacePage(
+        itemId: String,
+        markdown: String,
+        etag: String,
+        base: String,
+        author: String?,
+    ): RepositoryResult<PageWrite> = writesOf(itemId).replacePage(itemId, markdown, etag, base, author)
 
     override suspend fun upload(
         filename: String,

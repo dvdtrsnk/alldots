@@ -71,6 +71,10 @@ internal interface QueueSender {
 
     suspend fun send(request: ApiRequest): ApiResponse
 
+    /** [send], but nothing goes out once another account than [account] is signed in. */
+    suspend fun sendAs(account: String, request: ApiRequest): ApiResponse =
+        if (account() == account) send(request) else ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
+
     suspend fun upload(path: String, body: RawBody): ApiResponse
 }
 
