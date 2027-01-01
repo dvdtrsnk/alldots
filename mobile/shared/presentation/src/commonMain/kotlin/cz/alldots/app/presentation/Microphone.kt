@@ -22,9 +22,7 @@ class Microphone(private val device: AudioRecorder) {
     internal fun open(): Recording? {
         if (isTaken) return null
         val recording = Recording()
-        if (!device.start(recording::endedByDevice)) return null
-        current = recording
-        return recording
+        return recording.takeIf { device.start(it::endedByDevice) }?.also { current = it }
     }
 
     internal fun importFile(path: String): CapturedAudio? = device.importFile(path)

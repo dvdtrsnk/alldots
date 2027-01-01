@@ -135,8 +135,7 @@ class RecorderViewModel internal constructor(
         // Retrying a recording whose person is not signed in keeps it on the device, which takes no right to write.
         val keeps = action == RecorderAction.Retry && kept != null && (away || !person.sessionGoesOn())
         if (action.ignoredBy(this, readOnly && !keeps)) return
-        // The app leaves a recording, not the person.
-        if (action != RecorderAction.Leave) forgetInterruption()
+        forgetInterruption(action)
         when (action) {
             RecorderAction.Start -> start()
             RecorderAction.Pause -> setPaused(true)
@@ -200,8 +199,9 @@ class RecorderViewModel internal constructor(
     /** The device ended the running or paused recording by itself. */
     private fun interrupted() = stop(byDevice = true)
 
-    private fun forgetInterruption() {
-        if (!wasInterrupted) return
+    /** The person did something since. It is the app that leaves a recording. */
+    private fun forgetInterruption(action: RecorderAction) {
+        if (!wasInterrupted || action == RecorderAction.Leave) return
         wasInterrupted = false
         update { it }
     }
