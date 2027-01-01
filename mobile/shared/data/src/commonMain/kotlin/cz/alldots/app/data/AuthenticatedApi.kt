@@ -28,7 +28,8 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /**
  * The calls of a signed-in person: every request goes to the stored server with the stored token. A `401` means
- * the server no longer knows the session, so [onSessionRejected] runs once before the failure is returned.
+ * the server no longer knows the session the request went out with, so [onSessionRejected] runs once with that session
+ * before the failure is returned. Another one may be stored by then; what the refusal ends is decided there.
  *
  * In a coroutine that works for an account ([cz.alldots.app.domain.WrittenFor]) a request goes out only with the
  * session of that account. Once another one is signed in nothing is sent, queued or kept, [onSessionRejected] does not
@@ -78,7 +79,7 @@ class AuthenticatedApi(
     val changes: ItemChanges = ItemChanges(),
     internal val offline: OfflineLayer? = null,
     takesOverSender: Boolean = true,
-    private val onSessionRejected: suspend () -> Unit,
+    private val onSessionRejected: suspend (StoredSession) -> Unit,
 ) {
     /** The api this one was made from by [inSpace], whose app modules, switches and spaces list it shares. */
     private var root: AuthenticatedApi? = null
@@ -121,7 +122,7 @@ class AuthenticatedApi(
     /**
      * Sends what the offline layer keeps (the queued writes, the note pages and the Inbox captures), each request with
      * the session of the account it waits for, and not at all once that account is not signed in any more; a `401`
-     * signs the window out, as for [send].
+     * refuses that session, as for [send].
      */
     private val queueSender = object : QueueSender {
         override fun account(): String? = this@AuthenticatedApi.account()
@@ -137,7 +138,7 @@ class AuthenticatedApi(
         private suspend fun sent(account: String, request: suspend (StoredSession) -> ApiResponse): ApiResponse {
             val session = storage.load()?.takeIf { accountKey(it) == account } ?: return refusalOf(null)
             val response = request(session)
-            if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
+            if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected(session)
             return response
         }
     }
@@ -283,7 +284,7 @@ class AuthenticatedApi(
 
     /**
      * Sends a read and keeps what the server answers as any read does, without answering from what is kept. A `401`
-     * signs the window out, as for [send].
+     * refuses the session it was sent with, as for [send].
      */
     internal suspend fun readKept(
         path: String,
@@ -298,7 +299,7 @@ class AuthenticatedApi(
             method, path, query, body, requestTimeoutMillis = requestTimeoutMillis, space = spaceId,
         )
         val response = offline?.readKept(session, request) { transmit(session, it) } ?: transmit(session, request)
-        if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
+        if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected(session)
         return response
     }
 
@@ -355,14 +356,14 @@ class AuthenticatedApi(
      * Reads [path] from the server whatever the offline layer keeps for it, and does not tell the layer what came
      * back: the caller does that once it has applied what the answer means for what is kept. [requestTimeoutMillis]
      * bounds the read ([ApiClient.send]); one that is not answered in time fails as any read with no answer. A `401`
-     * signs the window out, as for [send].
+     * refuses the session it was sent with, as for [send].
      */
     internal suspend fun readFromServer(path: String, requestTimeoutMillis: Long? = null): ApiResponse {
         val stored = sessionOfCall()
         val session = stored.servedFor(spaceId, HttpMethod.Get, path) ?: return refusalOf(stored)
         val request = ApiRequest(HttpMethod.Get, path, requestTimeoutMillis = requestTimeoutMillis, space = spaceId)
         val response = transmit(session, request)
-        if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
+        if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected(session)
         return response
     }
 
@@ -408,7 +409,7 @@ class AuthenticatedApi(
             else -> dispatch(session, request)
         }
         val response = followed(session, request, answered)
-        if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
+        if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected(session)
         if (response is ApiResponse.Success) {
             if (OfflineRoutes.switchesAppModule(method, path)) {
                 loadedAppModules.learn(accountKey(session), response, appModulesSwitched())
@@ -469,12 +470,12 @@ class AuthenticatedApi(
 
     /**
      * Sends [request] with the stored session and answers the server's own answer: the layer is not asked, nothing is
-     * kept and nothing announced. A `401` signs the window out, as for [send].
+     * kept and nothing announced. A `401` refuses the session it was sent with, as for [send].
      */
     internal suspend fun exchange(request: ApiRequest): ApiResponse {
         val session = sessionOfCall() ?: return refusalOf(null)
         val response = transmit(session, request)
-        if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
+        if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected(session)
         return response
     }
 
@@ -586,7 +587,7 @@ class AuthenticatedApi(
         val known = moves.known()
         val response = client.upload(session.serverUrl, request.wirePath, session.token, body, request.extraHeaders)
         heed(session, request, response, known)
-        if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
+        if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected(session)
         if (response is ApiResponse.Success) {
             if (OfflineRoutes.changesKept(HttpMethod.Post, path)) offline?.wrote()
             if (announces(HttpMethod.Post, path)) changes.announce()
@@ -622,7 +623,7 @@ class AuthenticatedApi(
         if (response is ApiBytesResponse.Failure && session == storage.load()) {
             spaces.refreshAfter(response.status, spaceId)
         }
-        if (response is ApiBytesResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
+        if (response is ApiBytesResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected(session)
         return response
     }
 
@@ -642,7 +643,8 @@ class AuthenticatedApi(
     /**
      * Opens the WebSocket [path] with the stored session and runs [session] on it (see [ApiClient.openSocket]), and
      * returns how it ended. It returns `null`, and nothing should reconnect, when nobody is signed in (nothing is
-     * opened) or when the server refused the session; then [onSessionRejected] has run, as for a `401` of [send].
+     * opened) or when the server refused the session the socket was opened with; then [onSessionRejected] has run with it,
+     * as for a `401` of [send].
      * The server refuses it by closing the socket with [SESSION_REVOKED_CLOSE_CODE], or by answering the handshake
      * with `401`. A failed handshake does not say which status it got on every engine, so after one the session is
      * checked with `GET /api/auth/session`, whose `401` is the refusal.
@@ -656,19 +658,24 @@ class AuthenticatedApi(
         }
         val rejected = when {
             end is SocketEnd.Closed && end.code == SESSION_REVOKED_CLOSE_CODE -> {
-                onSessionRejected()
+                onSessionRejected(stored)
                 true
             }
-            end is SocketEnd.Failed && !opened -> sessionRefused()
+            end is SocketEnd.Failed && !opened -> sessionRefused(stored)
             else -> false
         }
         return end.takeUnless { rejected }
     }
 
-    /** Whether the session check answers `401`; [send] has then run [onSessionRejected]. */
-    private suspend fun sessionRefused(): Boolean {
-        val check = send(HttpMethod.Get, SESSION_PATH)
-        return check is ApiResponse.Failure && check.status == UNAUTHORIZED_STATUS
+    /**
+     * Whether the session check answers `401` to [session], which then is refused ([onSessionRejected]). It asks with
+     * [session] also when another one is stored by now, whose answer would say nothing of the one the socket had.
+     */
+    private suspend fun sessionRefused(session: StoredSession): Boolean {
+        val check = dispatch(session, ApiRequest(HttpMethod.Get, SESSION_PATH))
+        val refused = check is ApiResponse.Failure && check.status == UNAUTHORIZED_STATUS
+        if (refused) onSessionRejected(session)
+        return refused
     }
 
     internal companion object {

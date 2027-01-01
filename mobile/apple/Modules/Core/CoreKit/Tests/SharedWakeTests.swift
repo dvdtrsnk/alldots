@@ -254,7 +254,8 @@ private extension SharedWakeTests {
             sleepAlarms: push.sleepAlarms,
             debugAlarms: push.debugAlarms,
             serverEnvironments: SharedSDK.InMemoryServerEnvironmentStorage(),
-            previewServerUrl: nil
+            previewServerUrl: nil,
+            endsRefusedSession: true
         )
     }
 

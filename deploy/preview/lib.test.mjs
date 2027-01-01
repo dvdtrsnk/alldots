@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
   buildVersion,
+  fileDigestsOf,
   freePort,
+  isSchemaSource,
   labelFor,
   parseTitlePrefix,
+  planDatabase,
   renamedTitle,
   selectExpired,
   slugFromTitle,
@@ -92,5 +97,107 @@ describe("selectExpired", () => {
   it("keeps a preview whose archive time cannot be read", () => {
     const broken = { archivedAt: new Map([["odd", "not a date"]]), live: new Set() };
     assert.deepEqual(selectExpired(["odd"], broken, now, 6 * hour), []);
+  });
+});
+
+describe("planDatabase", () => {
+  const files = {
+    "calendar/calendarModuleManifest.ts": "export default {};",
+    "calendar/i18n/en.json": '{"label":"Day","seed.calendars.work.name":"Work"}',
+    "db/migrations/0001_baseline.sql": "CREATE TABLE items ();",
+    "journal/i18n/en.json": '{"journalWeeklyCleanup.task":"Tidy","journalWeeklyCleanup.duplicatesHeading":"Twice"}',
+    "seed/i18n/en.json": '{"label":"Name"}',
+    "seed/seedSystem.ts": "export {};",
+  };
+  const sourcesOf = (changes = {}) =>
+    Object.entries({ ...files, ...changes })
+      .filter(([relative, text]) => text !== null && isSchemaSource(relative))
+      .map(([relative, text]) => ({ relative, content: Buffer.from(text) }));
+  const made = { ...planDatabase(false, { digest: null }, sourcesOf()).digests };
+  /** The digest as the manager wrote it before it kept one for each file. */
+  const oldDigest = (sources) => {
+    const hash = createHash("sha256");
+    for (const { relative, content } of sources) {
+      hash.update(relative);
+      hash.update(content);
+    }
+    return hash.digest("hex");
+  };
+
+  const ordinary = {
+    "a label of a module": { "calendar/i18n/en.json": '{"label":"Days","seed.calendars.work.name":"Work"}' },
+    "a label of the seed's own catalog": { "seed/i18n/en.json": '{"label":"Title"}' },
+    "a label beside the word of the Journal": {
+      "journal/i18n/en.json":
+        '{"journalWeeklyCleanup.task":"Tidy","journalWeeklyCleanup.duplicatesHeading":"Duplicates"}',
+    },
+    "the order of the keys": { "calendar/i18n/en.json": '{"seed.calendars.work.name":"Work","label":"Day"}' },
+    "a file that is no source": { "calendar/calendarStore.ts": "export {};" },
+    "a new catalog without a word of the seed": { "recipes/i18n/en.json": '{"label":"Recipe"}' },
+  };
+  for (const [name, changes] of Object.entries(ordinary)) {
+    it(`keeps the database and its digest when only ${name} changed`, () => {
+      const plan = planDatabase(true, made, sourcesOf(changes));
+      assert.equal(plan.keep, true);
+      assert.deepEqual(plan.digests, made);
+    });
+  }
+
+  const seeded = {
+    "a seed. key": { "calendar/i18n/en.json": '{"label":"Day","seed.calendars.work.name":"Job"}' },
+    "the task of the weekly Journal cleanup": {
+      "journal/i18n/en.json": '{"journalWeeklyCleanup.task":"Clean","journalWeeklyCleanup.duplicatesHeading":"Twice"}',
+    },
+    "a migration": { "db/migrations/0001_baseline.sql": "CREATE TABLE things ();" },
+    "a seed file": { "seed/seedSystem.ts": "export const a = 1;" },
+    "a manifest": { "calendar/calendarModuleManifest.ts": "export default { id: 1 };" },
+    "a file that is new": { "seed/seedMore.ts": "export {};" },
+    "a file that is gone": { "seed/seedSystem.ts": null },
+    "two files": { "seed/seedSystem.ts": "export const a = 1;", "db/migrations/0001_baseline.sql": "SELECT 1;" },
+  };
+  for (const [name, changes] of Object.entries(seeded)) {
+    it(`makes the database again and names exactly the files when ${name} changed`, () => {
+      const plan = planDatabase(true, made, sourcesOf(changes));
+      assert.equal(plan.keep, false);
+      assert.notEqual(plan.digests.digest, made.digest);
+      assert.equal(plan.reason, `recreating the database: changed ${Object.keys(changes).sort().join(", ")}`);
+    });
+  }
+
+  it("keeps the database of an entry with only the old digest when nothing changed, and gives it the new digests", () => {
+    const plan = planDatabase(true, { digest: oldDigest(sourcesOf()) }, sourcesOf());
+    assert.equal(plan.keep, true);
+    assert.deepEqual(plan.digests, made);
+  });
+
+  it("says that the files are not known when the old digest does not fit", () => {
+    const plan = planDatabase(true, { digest: oldDigest(sourcesOf()) }, sourcesOf(seeded["a seed file"]));
+    assert.equal(plan.keep, false);
+    assert.match(plan.reason, /which files is not known/);
+  });
+
+  it("does not trust file digests an older manager left beside its own digest", () => {
+    const other = sourcesOf(seeded["a seed file"]);
+    const entry = { digest: oldDigest(other), fileDigests: made.fileDigests };
+    assert.equal(planDatabase(true, entry, sourcesOf()).keep, false);
+    assert.equal(planDatabase(true, entry, other).keep, true);
+  });
+
+  it("makes a database again that no finished run is recorded for, and one that is missing", () => {
+    assert.match(planDatabase(true, { digest: null }, sourcesOf()).reason, /no finished run/);
+    assert.equal(planDatabase(false, made, sourcesOf()).reason, "creating the database");
+  });
+});
+
+describe("the catalogs of the repository", () => {
+  it("count with the words the seed writes", () => {
+    const src = new URL("../../backend/packages/data/src/", import.meta.url);
+    const catalogs = ["calendar", "inbox", "journal", "seed", "sleep"].map((module) => `${module}/i18n/en.json`);
+    assert.ok(catalogs.every(isSchemaSource));
+    const sources = catalogs.map((relative) => ({ relative, content: readFileSync(new URL(relative, src)) }));
+    assert.deepEqual(
+      Object.keys(fileDigestsOf(sources)),
+      catalogs.filter((relative) => relative !== "seed/i18n/en.json"),
+    );
   });
 });

@@ -52,7 +52,9 @@ public final class SharedAppBlockingPauses: AppPauseBackend {
                 serverEnvironments: DefaultsServerEnvironmentStorage(),
                 previewServerUrl: PreviewConfiguration.current.map { built in
                     { @Sendable in (PreviewConfiguration.reachable ?? built).serverURL }
-                }
+                },
+                // It has no directories to clear, so the next refusal in a window ends the session.
+                endsRefusedSession: false
             ).appBlocking
         }
     }

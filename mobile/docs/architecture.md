@@ -572,7 +572,9 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
   their end even when the screen that signed out is already closed.
 - Session change: `AppNotifications.signedOut()` removes the scheduled and delivered notifications, the
   badge, the sleep and task alarms, the device's copy of the preferences and of the Sleep Focus switch, and a
-  tapped notification that waits. The removal is one task of `AppNotifications`, not of the sign-in screen that asks
+  tapped notification that waits. It keeps the latest sign-in a window reported
+  (`SessionUser.signIn` counts them): a window that still shows an older one removes nothing, and what it reports of a
+  sign-in that ended or was replaced changes nothing. A window that showed nobody removes only what no window shows. The removal is one task of `AppNotifications`, not of the sign-in screen that asks
   for it, so signing in at once does not cancel it; it first ends the run of the ended session. No reconcile
   runs while nobody is signed in, and the first reconcile of the next session waits for a removal in progress. A
   signed-in scene reports the person it shows (`signedIn(as:)`, `AppNotifications.account(of:)`); the device
@@ -654,7 +656,8 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
 
 Each window follows what the server changes through one `WS /api/sync` connection,
 `SyncSocket` (`shared/data`), on the window's `AuthenticatedApi`: the stored server and
-bearer token, and a close with 4401 signs the window out as a `401` does. It reconnects
+bearer token, and a close with 4401 refuses the session it was opened with as a `401` does (below, "A refusal ends
+only its own session"). It reconnects
 after a drop with the web client's backoff (1 s floor, ceiling doubling to 30 s,
 jittered) and raises every topic once after each successful connect. `item` and
 `relation` frames raise the `SyncTopic` of their database's canonical key (read on each connect, below):
@@ -898,7 +901,7 @@ switched-off app module (an upload of a recording while Transcripts is off), rea
 as `UNAUTHORIZED` (`ApiResponse.Failure.closedByAppModule`, applied by `ApiClient.send` and `ApiClient.upload`), so the
 recorder says that the thing no longer exists and not that the person is signed out. The failure keeps its status `403`
 and its body, which the queue replay and the offline layer key on, and every other `403` and every `401` keep their
-kind; only a `401` ends the session
+kind; only a `401` ends a session
 (`docs/adr/2026-12-13-mobile-a-403-app-module-disabled-reads-as-not-found.md`). The status of Semp reads its report
 again, quietly, on every change event of its window (`reloadOnChanges`), so the transcription problem, the count, the
 failing service and the resolved rows leave an open status when Transcripts goes off and return when it is on; a
@@ -1261,6 +1264,19 @@ in: nothing is sent, queued or kept, and the call fails as `UNAUTHORIZED` withou
 offline nor as a refusal. `viewModelScope` of every `ScreenViewModel` carries one that its first request settles; the
 pages and the undo center name theirs. Every sign-in is an account of its own
 (`docs/adr/2027-01-01-mobile-a-write-goes-out-only-for-the-account-that-made-it.md`).
+
+**A refusal ends only its own session.** A `401` ends only the session it was given for: `AuthenticatedApi` hands
+`onSessionRejected` the session the request went out with, or the socket was opened with. `HttpAuthRepository` drops
+what the device keeps only when that session is the one stored now. When it is not, but the window still shows it, as
+a second window of the iPad does after a sign-out in the first, the window is signed out and then reads what is stored
+now; what the device keeps stays. Every other refusal is only the answer of its call, as every `401` is in the SDKs
+that have no window (`DevicePushSDK`, `InboxCaptureSDK`, and the `HomeSDK` of the app-blocking pauses, made with
+`endsRefusedSession: false`). Comparing, storing and ending the session, the clearing included, happens in one step of
+the process (`StoredSessionStep`), since each window has a storage object of its own over the one stored session: a
+sign-in waits until what was kept for the session before is removed, and for no request. `SessionState.signIn` numbers
+the sign-ins of the process, so that the iPhone and iPad app makes its tabs, and with them the socket, anew for each, after it cleared
+up after the last one (`SessionGate`), also when no signed-out state was seen between them
+(`docs/adr/2027-01-01-mobile-a-refusal-ends-only-the-session-it-was-given-for.md`).
 
 The page of an item screen is saved as a note is (`OfflinePages`), with the version and the Markdown its draft was
 opened with, whatever the screen shows by then: a page changed elsewhere meanwhile is merged with the draft, and a save
