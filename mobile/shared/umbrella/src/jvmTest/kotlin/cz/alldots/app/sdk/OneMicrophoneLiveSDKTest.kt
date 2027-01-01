@@ -226,6 +226,8 @@ class OneMicrophoneLiveSDKTest {
                     val first = recorder(ours)
                     val second = recorder(Place.EVENT)
                     first.send(RecorderAction.Start)
+                    // A screen that goes before the name of the person was read has nobody to keep the recording for.
+                    delay(SETTLE_MILLIS)
                     assertEquals(REFUSED, second.send(RecorderAction.Start), label)
                     val ofTheFirst = when (end) {
                         End.STOP -> ours.holds("audio-1").also { first.send(RecorderAction.Stop) }

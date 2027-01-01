@@ -19,7 +19,7 @@ one to a place, or keeps it for a person, it does not belong to.
 Three decisions stay accepted, and this one adds to them:
 
 - [[2026-11-16-recording-and-playback-use-avfoundation-behind-kotlin-facing-ports]] puts the microphone behind the port
-  `AudioRecorder`.
+  `AudioRecorder`. `HomeSDK` takes the owner of the microphone described below in place of that adapter.
 - [[2026-12-30-mobile-a-recording-outlives-an-event-that-moved-or-went]] says that the microphone and the speaker are
   the window's. That holds for the speaker only.
 - [[2027-01-01-mobile-a-recording-belongs-to-the-person-who-started-it]] says whose a recording is, and what becomes of
@@ -28,8 +28,8 @@ Three decisions stay accepted, and this one adds to them:
 ## Decision
 
 **One owner of the microphone.** `Microphone` in `:shared:presentation` is the only caller of `AudioRecorder`. The
-process has one, over one `DeviceAudioRecorder`; `DeviceServices` holds it, and every `HomeSDK` is given it and passes
-it to the recorders of every tenant. Opening it answers a recording, and pausing, resuming, ending, throwing away, the
+process has one over its one `DeviceAudioRecorder`; `DeviceServices` holds it, and the `HomeSDK` of every window is given
+it and passes it to the recorders of every tenant. An SDK without screens has one that never opens. Opening it answers a recording, and pausing, resuming, ending, throwing away, the
 clock and the loudness are calls on that recording. Once it ended they do nothing. Nothing acts on "whatever the
 microphone holds". The owner knows no recorder, so it keeps none alive; a question for the permission keeps its
 recorder until it is answered.

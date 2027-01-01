@@ -142,7 +142,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * and when the connection comes back. `null` keeps nothing and every request goes to the server
  * (docs/adr/2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect.md).
  * [device] is recorded by the server at sign-in. [microphone] is the one owner of the
- * device's microphone, the same object for every SDK of the process, and [player] the speaker; the defaults have
+ * device's microphone, the same object for every window of the process, and [player] the speaker; the defaults have
  * neither. [pushSubscriptions] holds the id of this device's push
  * subscription, which [DevicePushSDK] registers; signing out revokes it before the server ends the session. [wake]
  * and [sleepAlarms] are the process's wake missions and sleep alarm sync of that [DevicePushSDK], which the sleep

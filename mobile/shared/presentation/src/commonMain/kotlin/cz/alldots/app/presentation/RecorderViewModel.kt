@@ -164,8 +164,8 @@ class RecorderViewModel internal constructor(
         val owner = TakePerson(signedIn, viewModelScope, before = person)
         val recording = if (owner.isSomebody) microphone.open() else null
         if (recording == null) return fail(RecorderProblem.START_FAILED)
-        take.begin(recording)
         person = owner
+        take.begin(recording)
         kept = null
         owed = false
         away = false
