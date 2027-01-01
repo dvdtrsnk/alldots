@@ -5,7 +5,6 @@ import cz.alldots.app.core.WakeSettings
 import cz.alldots.app.domain.EditWakeSettings
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.WakeCodes
-import cz.alldots.app.domain.WrittenForKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -84,9 +83,9 @@ sealed interface WakeSettingsAction {
  * after it, together. Closing the screen while the settings are being written or the alarms changed ends that run, and
  * the next sync of the sleep alarms picks it up.
  *
- * This device's copy is that of the person signed in, whom [signedIn] names. The screen belongs to who is signed in as
- * it opens, before it sends anything: left open after they signed out, it changes nothing of the copy, neither for a
- * change nor to take one back.
+ * This device's copy is that of the person signed in, whom [signedIn] names. A change shows in it before any request, so
+ * the screen remembers who opened it: left open after they signed out, it takes no change, and alters nothing of the
+ * copy for one that was under way, neither to keep it nor to take it back.
  */
 class WakeSettingsViewModel internal constructor(
     private val wake: WakeMissions,
@@ -95,6 +94,9 @@ class WakeSettingsViewModel internal constructor(
     private val changes: Flow<Unit> = emptyFlow(),
     private val signedIn: () -> String?,
 ) : ScreenViewModel<WakeSettingsState, WakeSettingsAction, Nothing>(stateOf(wake.settings.value, null)) {
+    /** The account signed in as this screen opened, `null` when nobody was. */
+    private val opener = signedIn()
+
     /** What the person wants the server to hold, while a change is waiting for its write or being written. */
     private var wanted: WakeSettings? = null
 
@@ -108,7 +110,6 @@ class WakeSettingsViewModel internal constructor(
     private var loadWaits = false
 
     init {
-        signedIn()?.let { viewModelScope.coroutineContext[WrittenForKey]?.admits(it) }
         wake.settings
             .onEach { settings -> update { stateOf(settings, it.failure, it.loaded, it.saving) } }
             .launchIn(viewModelScope)
@@ -233,11 +234,8 @@ class WakeSettingsViewModel internal constructor(
         }
     }
 
-    /** Whether the account this screen belongs to is the one signed in, whose settings this device holds. */
-    private fun ownsDevice(): Boolean {
-        val now = signedIn()
-        return viewModelScope.accountOr(now) == now
-    }
+    /** Whether who opened this screen is still signed in, so that this device holds their settings. */
+    private fun ownsDevice(): Boolean = signedIn() == opener
 
     /** Writes what is wanted until nothing newer is waiting; false when a write failed. */
     private suspend fun writeWanted(): Boolean {

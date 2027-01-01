@@ -1244,8 +1244,8 @@ A waiting change, a capture, an undo and the work of a screen go out only with t
 to. A request names that account, with `WrittenFor` in its coroutine context or, for what the queue and the captures
 send, as an argument of `QueueSender`, and `AuthenticatedApi` holds it back once another person, or nobody, is signed
 in: nothing is sent, queued or kept, and the call fails as `UNAUTHORIZED` without a status, which counts neither as
-offline nor as a refusal. `viewModelScope` of every `ScreenViewModel` carries one that its first request settles, and
-the wake settings as they open; the pages and the undo center name theirs. Every sign-in is an account of its own
+offline nor as a refusal. `viewModelScope` of every `ScreenViewModel` carries one that its first request settles; the
+pages and the undo center name theirs. Every sign-in is an account of its own
 (`docs/adr/2027-01-01-mobile-a-write-goes-out-only-for-the-account-that-made-it.md`).
 
 The page of an item screen is saved as a note is (`OfflinePages`), with the version and the Markdown its draft was

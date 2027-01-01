@@ -62,8 +62,8 @@ device kept.
 - While the note editor stays open, it still shows the text, and its save fails. An item's page shows the failure, and
   the draft is gone once the save, or trying it again, is refused for the account.
 - A screen that was open before a person signed out and in again has to be opened anew before it can write.
-- A screen that sent no request before the change of person belongs to the next one. The wake settings, which change the
-  device before they send, belong to the account signed in as they open.
+- A screen that sent no request before the change of person belongs to the next one. The wake settings change the
+  device before they send, so they also remember who opened them and take no change once that account is not signed in.
 - Work that starts its own coroutines outside `viewModelScope` has to hand the element on, or it goes out for whoever
   is signed in.
 
