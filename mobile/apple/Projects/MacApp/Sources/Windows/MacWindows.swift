@@ -235,9 +235,9 @@ private extension MacWindows {
         guard let shell else {
             settings?.close()
             settingsSelection.page = .profile
-            // Before the windows, whose closing has the shell look for what the stored ones name.
-            storedWindows.clear()
             for main in mains { main.content.empty() }
+            // Also when the session ended while the app was not running and no shell was made.
+            storedWindows.clear()
             return frontChanged()
         }
         for main in mains { fill(main, shell: shell) }

@@ -196,6 +196,8 @@ public final class MacShellModel: ObservableObject {
 
     /// Forgets what the shell kept of the person who signed out.
     public func forgetPerson() {
+        // Before the recents, whose clearing has the names told that are still kept.
+        storedWindows.clear()
         recents.clear()
         MacOwnDepartures.shared.clear()
     }

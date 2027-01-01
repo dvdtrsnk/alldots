@@ -28,6 +28,8 @@ final class MacStoredWindowsTests: MacFollowTestCase {
         window.newTab(note)
         window.current.context.describe(title: "Cottage note", icon: nil)
         close(window)
+        // Only the stored window tells which project the list is of.
+        shell.recents.clear()
 
         lost.send("s")
         try await wait { !text.contains("Cottage") }
@@ -94,9 +96,19 @@ final class MacStoredWindowsTests: MacFollowTestCase {
         XCTAssertEqual(lost.namedItems, [SpaceItem(spaceId: "t", itemId: "o")])
     }
 
+    func testSigningOutWithoutAWindowLeavesNoNameKept() {
+        close(named(note, "Secret"))
+        XCTAssertEqual(lost.namedItems, [SpaceItem(spaceId: "s", itemId: "n")])
+
+        shell.forgetPerson()
+
+        XCTAssertEqual(lost.namedItems, [])
+        XCTAssertEqual(text, "")
+    }
+
     // MARK: - Moved
     func testAMovedPageIsInItsNewPlaceUnderItsOldName() async throws {
-        let window = named(.note(itemId: "n"), "Trip")
+        let window = named(.note(itemId: "n", trail: ["Above"]), "Trip")
         show(.note(itemId: "m"), "Mine", in: window)
         show(.note(itemId: "n"), "Trip", in: window)
         close(window)
@@ -175,7 +187,7 @@ final class MacStoredWindowsTests: MacFollowTestCase {
 
         moved("n", nil, "s")
         try await wait { window.current.destination == note }
-        XCTAssertFalse(shell.recents.pages.map(\.destination).contains(own))
+        XCTAssertEqual(shell.recents.pages.map(\.destination), [note])
     }
 
     // MARK: - Values
