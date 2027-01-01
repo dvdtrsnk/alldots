@@ -79,8 +79,8 @@ class ProfileViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `the changes that wait for the server are counted as they change`() = runTest(dispatcher) {
-        val status = MutableStateFlow(OfflineStatus(offline = true, waiting = 2, failed = 0))
+    @Test fun `the changes a sign-out would delete are counted and the captures are not`() = runTest(dispatcher) {
+        val status = MutableStateFlow(OfflineStatus(offline = true, waiting = 1, failed = 0, lostOnSignOut = 2))
         val source = object : OfflineStatusSource {
             override val status = status
             override suspend fun forgetFailures() = Unit
@@ -91,7 +91,11 @@ class ProfileViewModelTest : MainDispatcherTest() {
             .profileViewModel()
         runCurrent()
         assertEquals(2, vm.state.value.unsentChanges)
-        status.value = OfflineStatus(offline = false, waiting = 0, failed = 0)
+        // A capture waits, which stays on the device.
+        status.value = status.value.copy(waiting = 2)
+        runCurrent()
+        assertEquals(2, vm.state.value.unsentChanges)
+        status.value = OfflineStatus(offline = false, waiting = 1, failed = 0)
         runCurrent()
         assertEquals(0, vm.state.value.unsentChanges)
         vm.close()

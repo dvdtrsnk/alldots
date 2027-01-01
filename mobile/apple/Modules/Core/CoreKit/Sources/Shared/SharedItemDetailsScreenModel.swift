@@ -72,6 +72,7 @@ extension SharedItemDetailsScreenModel {
         mapped.takesHabitSwitch = state.takesHabitSwitch
         mapped.offersReminder = state.offersReminder
         mapped.move = CoreKit.ItemMoveView(state.move)
+        mapped.storedId = state.storedId
         return mapped
     }
 

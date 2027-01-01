@@ -163,7 +163,7 @@ internal fun keptSpaceOf(key: String): String? =
  * captures wait in their own outbox ([captures], docs/adr/2026-11-27-inbox-captures-wait-in-a-device-outbox-that-
  * outlives-the-session.md), which sends them when one is added, when the server is reached again or the socket
  * connects, and when a window starts. [status] tells whether the process is offline and how many changes of the
- * account signed in wait, the captures of its person included, or were refused.
+ * account signed in wait, the captures of its person included, or were refused, and how many a sign-out would delete.
  */
 @Suppress("TooManyFunctions") // The one entry of the offline layer for every read, write and change.
 class OfflineLayer internal constructor(
@@ -211,10 +211,16 @@ class OfflineLayer internal constructor(
 
     /**
      * Whether the process is offline, and what the queue of the account signed in and the captures of its person
-     * hold, as they change.
+     * hold, as they change. What a sign-out deletes ([clear]) is the queue and the pages with an unsent text, not the
+     * captures.
      */
     override val status: Flow<OfflineStatus> =
-        combine(state.connectivity.offlineChanges, writes.status, captures.waiting) { offline, queue, captured ->
+        combine(
+            state.connectivity.offlineChanges,
+            writes.status,
+            captures.waiting,
+            store.pages.unsent,
+        ) { offline, queue, captured, pages ->
             val refused = queue.failures.map { failure ->
                 RefusedChange(
                     failure.id,
@@ -227,7 +233,13 @@ class OfflineLayer internal constructor(
                     canRetry = failure.write != null,
                 )
             }
-            OfflineStatus(offline, queue.waiting + captured, refused.size, refused)
+            OfflineStatus(
+                offline,
+                waiting = queue.waiting + captured,
+                failed = refused.size,
+                refused,
+                lostOnSignOut = queue.waiting + pages,
+            )
         }.distinctUntilChanged()
 
     /**

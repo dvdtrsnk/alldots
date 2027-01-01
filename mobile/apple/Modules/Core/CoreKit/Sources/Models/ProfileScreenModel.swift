@@ -74,7 +74,7 @@ public struct ProfileState: Equatable, Sendable {
     public var localeSaving: Bool
     public var resetPhase: ProfileResetPhase
     public var writeFailure: Failed?
-    /// The changes the device made that have not reached the server yet, which signing out drops.
+    /// What signing out would delete: the changes in the queue and the pages with a text the server does not hold.
     public var unsentChanges: Int
 
     public init(
