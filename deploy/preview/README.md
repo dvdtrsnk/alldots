@@ -20,8 +20,12 @@ node deploy/preview/preview.mjs install-gc [--hours 6]
 3. Starts the one persistent Postgres cluster of all previews on `127.0.0.1:54329` (the binaries of the
    `embedded-postgres` package, copied into the state directory, so the cluster survives the worktree).
 4. Creates the thread's database, runs the baseline migrations, sets the runtime roles' passwords, seeds and verifies
-   the tenancy. When the digest of the baseline migrations, the seed and the module manifests differs from the one the
-   database was made from, the database is created again, because a seeded database is never brought up to date.
+   the tenancy. When the baseline migrations, the seed, a module manifest or a translation the seed writes into the
+   database differs from what the database was made from, the database is created again, **with everything entered in it
+   lost**, because a seeded database is never brought up to date. `up` names the changed files before it drops the
+   database. Of a translation catalog only the keys the seed writes count: those under `seed.` and
+   `journalWeeklyCleanup.task` (`isSeededKey` in `lib.mjs`; a seed that writes another catalog word adds its key there).
+   Any other translation keeps the database.
 5. Starts `services/alldots-api` on a free port from 4100 to 4199 as `alldots_data`, with `ALLDOTS_TENANT_SCOPE=strict`
    like production, and waits for `/healthz`. The AI gateway, the agents worker and the transcriber are not started;
    no mailbox is connected, so nothing syncs.
@@ -35,7 +39,7 @@ It prints one JSON line: the thread, label, version (`0.1.0-T12-slug`), URL, the
 ## State
 
 `~/Library/Application Support/alldots-preview/` (override with `ALLDOTS_PREVIEW_STATE_DIR`): `registry.json` (mode
-0600, holds the passwords and tokens), `pgbin/`, `pgdata/`, `files/<thread>/` and `logs/`. Nothing in it is read by the
+0600, holds the passwords and tokens, and the digest of each file a database was made from), `pgbin/`, `pgdata/`, `files/<thread>/` and `logs/`. Nothing in it is read by the
 repository's code.
 
 ## Retiring previews

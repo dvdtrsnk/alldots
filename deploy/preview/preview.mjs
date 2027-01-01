@@ -13,7 +13,7 @@
  * printed except the preview user's own sign-in, which the build needs.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
   chmodSync,
   closeSync,
@@ -33,8 +33,10 @@ import { fileURLToPath } from "node:url";
 import {
   buildVersion,
   freePort,
+  isSchemaSource,
   labelFor,
   parseTitlePrefix,
+  planDatabase,
   renamedTitle,
   selectExpired,
   slugFromTitle,
@@ -265,42 +267,23 @@ async function databaseExists(worktree, registry, database) {
   }
 }
 
-/** The files that decide what a database is made of: the baseline migrations, the seed and the module manifests. */
+/** Every file that can decide what a database is made of, in full; `planDatabase` says what of them counts. */
 function schemaSources(worktree) {
   const src = path.join(worktree, "backend", "packages", "data", "src");
   const found = [];
   const walk = (dir) => {
     for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       const file = path.join(dir, entry.name);
+      const relative = path.relative(src, file);
       if (entry.isDirectory()) {
         if (entry.name !== "__tests__" && entry.name !== "node_modules") walk(file);
-      } else if (isSchemaSource(path.relative(src, file))) {
-        found.push(file);
+      } else if (isSchemaSource(relative)) {
+        found.push({ relative, content: readFileSync(file) });
       }
     }
   };
   walk(src);
   return found;
-}
-
-function isSchemaSource(relative) {
-  if (relative.startsWith(`db${path.sep}migrations${path.sep}`)) return true;
-  if (relative.startsWith(`seed${path.sep}`)) return relative.endsWith(".ts") || relative.endsWith(".json");
-  return relative.endsWith("Manifest.ts") || (relative.includes(`${path.sep}i18n${path.sep}`) && relative.endsWith(".json"));
-}
-
-/**
- * A digest of what a database is made from: when it changes the database was made from other migrations, another seed
- * or other module manifests, and a seeded database is never brought up to date, so the preview makes it again.
- */
-function baselineDigest(worktree) {
-  const src = path.join(worktree, "backend", "packages", "data", "src");
-  const hash = createHash("sha256");
-  for (const file of schemaSources(worktree)) {
-    hash.update(path.relative(src, file));
-    hash.update(readFileSync(file));
-  }
-  return hash.digest("hex");
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -535,12 +518,16 @@ async function up(args) {
     serveOffLegacy(entry.httpsPort);
     delete entry.httpsPort;
 
-    const digest = baselineDigest(worktree);
-    const databaseReady = await databaseExists(worktree, registry, entry.database);
-    if (!databaseReady || entry.digest !== digest) {
-      log(databaseReady ? "the schema changed; recreating the database" : "creating the database");
+    const exists = await databaseExists(worktree, registry, entry.database);
+    const plan = planDatabase(exists, entry, schemaSources(worktree));
+    if (!plan.keep) {
+      log(plan.reason);
       stopBackend(entry);
       entry.pid = null;
+      // Stored before the drop: a run that fails from here on leaves no digest that fits a half-made database.
+      entry.digest = null;
+      delete entry.fileDigests;
+      saveRegistry(registry);
       await dropDatabase(worktree, registry, entry.database);
       const client = await adminClient(worktree, registry);
       try {
@@ -562,9 +549,9 @@ async function up(args) {
       }
       runOrFail(process.execPath, [cli("runSeedCli.js")], { cwd: backend, env });
       runOrFail(process.execPath, [cli("verifyTenancyCli.js")], { cwd: backend, env });
-      entry.digest = digest;
       entry.userCreated = false;
     }
+    Object.assign(entry, plan.digests);
 
     stopBackend(entry);
     startBackend(registry, entry, worktree);
