@@ -23,7 +23,9 @@ extension ItemDetailsPage {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacTasksIdentifiers.detailsNote)
     }
-    /// The page of a task, which an event shows as its second side. An occurrence that is not stored has none yet.
+
+    /// The page of a task, which an event shows as its second side. An occurrence that is not stored has none yet. The
+    /// editor reads the person's role itself: made anew for another role, it would drop the notice of a refused write.
     @ViewBuilder var taskPageSection: some View {
         if !isEvent, let storedId = state.storedId {
             VStack(alignment: .leading, spacing: 0) {
@@ -34,8 +36,7 @@ extension ItemDetailsPage {
                     title: state.title,
                     placeholder: String(localized: "details.taskPage.placeholder", bundle: .module),
                     minHeight: 90,
-                    showsHandles: showsNoteHandles,
-                    readOnly: state.readOnly
+                    showsHandles: showsNoteHandles
                 )
             }
             .padding(.top, 20)

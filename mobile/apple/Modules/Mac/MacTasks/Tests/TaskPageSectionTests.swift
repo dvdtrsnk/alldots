@@ -17,6 +17,8 @@ final class TaskPageSectionTests: XCTestCase {
     private var windows: [NSWindow] = []
     /// The pages asked for, each with the tenant whose models were asked.
     private var asked: [Asked] = []
+    /// Whether the editor of a page is told that the person only reads the space.
+    private var isReader = false
     /// The note editor made last for a page.
     private var pageModel = TaskPageSectionTests.note(page)
 
@@ -76,27 +78,52 @@ final class TaskPageSectionTests: XCTestCase {
     func testThePageOfASharedTaskIsOfItsSpaceAndTakesTypingOnlyFromOneWhoMayWrite() async throws {
         for readOnly in [false, true] {
             asked = []
+            isReader = readOnly
             let window = try show(details(storedId: "t1", readOnly: readOnly), spaceId: "s")
             let page = try await text(Self.page, in: window)
             XCTAssertEqual(asked, [Asked(itemId: "t1", spaceId: "s")])
             XCTAssertEqual(page.isEditable, !readOnly)
-
-            let before = pageModel.actions.count
-            window.makeFirstResponder(page)
-            page.insertText("x", replacementRange: NSRange(location: 0, length: 0))
-            let typed = pageModel.actions.dropFirst(before).contains { if case .typing = $0 { true } else { false } }
-            XCTAssertEqual(typed, !readOnly)
-            XCTAssertEqual(page.string.hasPrefix("x"), !readOnly)
+            XCTAssertEqual(type(into: page), !readOnly)
         }
+    }
+
+    func testAPersonWhoBecomesAReaderKeepsTheNoticeOnThePageAndWritesNoMore() async throws {
+        let model = details(storedId: "t1")
+        let window = try show(model, spaceId: "s")
+        let page = try await text(Self.page, in: window)
+
+        var note = pageModel.state
+        note.readOnly = true
+        note.problem = .failed(.rejected)
+        pageModel.publish(note)
+        var state = model.state
+        state.readOnly = true
+        model.publish(state)
+        for _ in 0..<300 where page.isEditable { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(100))
+
+        XCTAssertEqual(asked, [Asked(itemId: "t1", spaceId: "s")], "The editor was made anew")
+        let shown = try await text(Self.page, in: window)
+        XCTAssertTrue(shown === page)
+        XCTAssertFalse(type(into: page))
+    }
+
+    /// Types into `page` and tells whether its model got it.
+    private func type(into page: NSTextView) -> Bool {
+        let before = pageModel.actions.count
+        page.window?.makeFirstResponder(page)
+        page.insertText("x", replacementRange: NSRange(location: 0, length: 0))
+        return pageModel.actions.dropFirst(before).contains { if case .typing = $0 { true } else { false } }
     }
 }
 
 // MARK: - Fixtures
 private extension TaskPageSectionTests {
 
-    static func note(_ text: String) -> ScriptedNoteEditorScreenModel {
+    static func note(_ text: String, readOnly: Bool = false) -> ScriptedNoteEditorScreenModel {
         ScriptedNoteEditorScreenModel(state: NoteEditorState(
-            phase: .content, blocks: [NoteEditorBlock(id: "a", type: .text, runs: [NoteEditorRun(text)])], maxIndent: 5
+            phase: .content, blocks: [NoteEditorBlock(id: "a", type: .text, runs: [NoteEditorRun(text)])], maxIndent: 5,
+            readOnly: readOnly
         ))
     }
 
@@ -144,7 +171,7 @@ private extension TaskPageSectionTests {
         guard case .page(let itemId, let titleEditable) = source else { return Self.note(Self.description) }
         XCTAssertFalse(titleEditable)
         asked.append(Asked(itemId: itemId, spaceId: spaceId))
-        pageModel = Self.note(Self.page)
+        pageModel = Self.note(Self.page, readOnly: isReader)
         return pageModel
     }
 
