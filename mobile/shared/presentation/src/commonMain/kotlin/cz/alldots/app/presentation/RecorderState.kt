@@ -27,7 +27,8 @@ enum class RecorderProblem {
  * last, from `0.0` to `1.0`; [failure] is why an upload failed, when [problem] is [RecorderProblem.UPLOAD_FAILED].
  * [ownPlace] says that the person can only read the space now and the recording goes to their own recordings; the
  * recorder is idle then, until the next action that changes it. [keptForItsPerson] says, in the same way, that the
- * person who was signed in when the recording began is not any more, and that the device keeps it for them.
+ * device keeps the recording for the person who was signed in when it began, and that the session of then is over; after
+ * [RecorderAction.Leave] that holds also when the same person signed in again meanwhile.
  */
 data class RecorderState(
     val phase: RecorderPhase = RecorderPhase.IDLE,

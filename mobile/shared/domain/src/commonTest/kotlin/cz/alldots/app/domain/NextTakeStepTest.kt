@@ -46,6 +46,12 @@ class NextTakeStepTest {
         }
     }
 
+    @Test fun `a take of a space that ended is the person's own but while nobody can say what became of it`() {
+        assertEquals(EndedSpaceTake.STAYS, takeOfEndedSpace(lost = null))
+        assertEquals(EndedSpaceTake.OWN, takeOfEndedSpace(lost = true))
+        assertEquals(EndedSpaceTake.OWN_WITH_ITS_EVENT, takeOfEndedSpace(lost = false))
+    }
+
     @Test fun `a take left by its screen stays where it was made but for the reasons to make it the own one`() {
         // In this order: in a space, running, owed, session goes on, the space takes it no more.
         val rows = listOf(

@@ -23,6 +23,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
 import kotlin.test.Test
@@ -85,11 +86,19 @@ class RecordingOutboxTest {
 
         /** Whether the note of a take can be written again; the take itself always can. */
         var rewrites = true
+
+        /** Runs as a round writes the note of a take that has none, which is while it reads the directory. */
+        var onRepair: () -> Unit = {}
+
+        /** Runs as the list of spaces is answered. */
+        var onSpaces: () -> Unit = {}
         private val outbox = RecordingOutbox(
             layer,
             test.backgroundScope,
             writeNote = { path, text ->
-                (rewrites || !File(path).exists()) && writeCacheFile(path, text)
+                val isNew = !File(path).exists()
+                if (isNew) onRepair()
+                (rewrites || isNew) && writeCacheFile(path, text)
             },
             now = { now },
         )
@@ -100,6 +109,7 @@ class RecordingOutboxTest {
             val inSpace = path != asked
             val space = """{"id":"$SPACE_A","role":"$role","timezone":"UTC","locale":"en",""" +
                 """"project":{"id":"$EVENT","name":"S"}}"""
+            if (asked == "/api/spaces") onSpaces()
             val (status, body) = when {
                 asked == "/api/spaces" -> HttpStatusCode.OK to """{"spaces":[${if (listsSpace) space else ""}]}"""
                 path == CREATE_EVENT ->
@@ -167,6 +177,13 @@ class RecordingOutboxTest {
         fun restarted() = Device(test, directory).also { next -> storage.load()?.let(next.storage::save) }
 
         fun kept() = File(directory, "recordings").walkTopDown().count { it.extension == "bin" }
+
+        /** Leaves the take with these [bytes] without its note, as an app that ended while keeping it does. */
+        fun deleteNote(bytes: String) {
+            val bin = File(directory, "recordings").walkTopDown()
+                .single { it.extension == "bin" && it.readText().endsWith(bytes) }
+            assertTrue(File(bin.path.removeSuffix("bin") + "json").delete())
+        }
 
         fun note() = File(directory, "recordings").walkTopDown().single { it.extension == "json" }.readText()
     }
@@ -440,6 +457,65 @@ class RecordingOutboxTest {
                 }
             }
         }
+
+    @Test fun `a take of a space that cannot be made the person's own yet never goes to the space`() = runTest {
+        val moved = """{"error":{"code":"item_moved","details":{"itemId":"$EVENT","spaceId":null}}}"""
+        val rows = listOf<Triple<String, String?, Device.() -> Unit>>(
+            Triple("viewer", null) { role = "viewer" },
+            Triple("lost", null) { listsSpace = false },
+            Triple("came back", EVENT) {
+                listsSpace = false
+                project = HttpStatusCode.Gone to moved
+            },
+        )
+        for ((cause, event, happens) in rows) {
+            val device = device().apply { signIn("ann") }
+            device.learnsSpaces()
+            device.take(inSpace = true).leave()
+            device.rewrites = false
+            device.happens()
+            device.round()
+            // The person may write in the space again before the disk takes the note.
+            device.role = "editor"
+            device.listsSpace = true
+            device.round()
+            assertEquals(emptyList<SentTake>(), device.sent, cause)
+            device.rewrites = true
+            device.round()
+            assertEquals(listOf(SentTake("ann", null, event, "audio-1")), device.sent, cause)
+            assertEquals(0, device.kept(), cause)
+        }
+    }
+
+    @Test fun `a take its screen lets go of while a round reads the directory does not go to the space`() = runTest {
+        val device = device().apply { signIn("ann") }
+        device.take(inSpace = true).leave()
+        val held = device.take(inSpace = true)
+        // The round decides the space, and only the listing before it sends finds the first take without a note.
+        device.onSpaces = {
+            device.onSpaces = {}
+            device.deleteNote("audio-1")
+            device.onRepair = {
+                device.onRepair = {}
+                held.handOverLater()
+            }
+        }
+        device.round()
+        val expected = setOf(SentTake("ann", SPACE_A, EVENT, "audio-1"), SentTake("ann", null, null, "audio-2"))
+        assertEquals(expected, device.sent.toSet())
+        assertEquals(2, device.sent.size)
+        assertEquals(0, device.kept())
+    }
+
+    @Test fun `a take held as the directory was listed is not answered although its screen let go of it since`() {
+        val files = KeptRecordingFiles(newTestDirectory(), Json, ::writeCacheFile)
+        for (id in listOf("held", "free")) {
+            val note = RecordingNote(1, id, SPACE_A, EVENT, null, "a.m4a", "audio/mp4", "2026-10-16T10:00:00Z")
+            assertTrue(files.add("ann", note, byteArrayOf(1)))
+        }
+        assertEquals(listOf("free"), files.list("ann") { setOf("held") }.map { it.id })
+        assertEquals(2, files.list("ann") { emptySet() }.size)
+    }
 
     @Test fun `a take whose event is gone and whose note cannot be written does not go to the space again`() = runTest {
         val device = device().apply { signIn("ann") }

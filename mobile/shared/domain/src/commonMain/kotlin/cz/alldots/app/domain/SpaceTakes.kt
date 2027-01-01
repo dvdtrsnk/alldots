@@ -42,9 +42,32 @@ interface SpaceTakes : TakeKeeper {
 
 /**
  * Whether a take of a shared space is the person's own from now on: they [lost] the space, or can only read it
- * ([readOnly]). The one rule for a take whose screen is open and for one an earlier run left.
+ * ([readOnly]). The one rule for a take whose screen is open and for one the device sends while the space goes on; what
+ * the device holds of a space that ended follows [takeOfEndedSpace].
  */
 fun takeLeavesSpace(lost: Boolean, readOnly: Boolean): Boolean = lost || readOnly
+
+/** What becomes of a take that waits on the device when its shared space has ended. */
+enum class EndedSpaceTake {
+    /** It waits until somebody can say what became of the space. */
+    STAYS,
+
+    /** It is the person's own, without its event. */
+    OWN,
+
+    /** It is the person's own, with the event of the same id, which came back to them too. */
+    OWN_WITH_ITS_EVENT,
+}
+
+/**
+ * The one rule for a take that no screen holds and whose space ended: the person [lost] the space, or its shared
+ * project came back to them (`false`); `null` while nobody can say.
+ */
+fun takeOfEndedSpace(lost: Boolean?): EndedSpaceTake = when (lost) {
+    null -> EndedSpaceTake.STAYS
+    true -> EndedSpaceTake.OWN
+    false -> EndedSpaceTake.OWN_WITH_ITS_EVENT
+}
 
 /**
  * Where a take in hand of an open screen is: the microphone is open, its file is on its way, or its file is here, about
@@ -120,7 +143,9 @@ interface KeptTake {
 
     /**
      * Makes it the person's own, sent to their own recordings without its event from now on. `false` when the device
-     * could not write that, which changes nothing: the take stays as it was kept.
+     * could not write that for a take of a shared space, which changes nothing: the take stays as it was kept. A take
+     * that is theirs already answers `true` also then: the device drops its event in a later round, and forgets to when
+     * the app ends before that.
      */
     fun handOver(): Boolean
 

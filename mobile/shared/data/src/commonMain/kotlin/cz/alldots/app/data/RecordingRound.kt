@@ -2,9 +2,11 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.domain.EndedSpaceTake
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.WrittenFor
 import cz.alldots.app.domain.takeLeavesSpace
+import cz.alldots.app.domain.takeOfEndedSpace
 import kotlinx.coroutines.withContext
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -17,14 +19,24 @@ internal class TakesOnDevice(val offline: OfflineLayer, val files: KeptRecording
     /** The takes screens of this process hold: their screen decides them, not a round. */
     val held = AtomicReference<Set<String>>(emptySet())
 
-    /** The takes that are the person's own though their note could not be written so: a round does it in any role. */
-    val owed = AtomicReference<Set<String>>(emptySet())
+    /**
+     * The takes that are the person's own though their note could not be written so, each with the note it is to have: a
+     * round writes it in any role.
+     */
+    val owed = AtomicReference<Map<String, RecordingNote>>(emptyMap())
 
     /**
      * The spaces, each with the person, that were found to have ended. Naming one to [SpaceMembership.refresh] again
      * would end it once more, which signals a change and so starts the next round at once.
      */
     val ended = AtomicReference<Set<Pair<String, String>>>(emptySet())
+
+    /** Writes [note] of [owner] as [own], one of the person's own, or remembers that it is to be; whether it did. */
+    fun makeOwn(owner: String, note: RecordingNote, own: RecordingNote = note.ofOwn()): Boolean {
+        val written = files.write(owner, own)
+        owed.change { if (written) it - note.id else it + (note.id to own) }
+        return written
+    }
 }
 
 /**
@@ -47,13 +59,12 @@ internal class RecordingRound(
         withContext(WrittenFor(accountKey(session))) { send(writable) }
     }
 
-    /** The takes that may be sent now: no screen of this process holds them, and no refusal is recent. */
-    private fun due(): List<RecordingNote> {
-        val listed = files.list(owner) { device.held.load() }
-        // Asked after the listing, so a take a screen of this process made is never taken for an earlier run's.
-        val open = device.held.load()
-        return listed.filter { it.id !in open && isDue(it.nextAttemptAt, now()) }
-    }
+    /**
+     * The takes that may be sent now: no screen of this process holds them, and no refusal is recent. Ask for the
+     * [TakesOnDevice.owed] ones only after this, as a screen names one there before it lets go of it.
+     */
+    private fun due(): List<RecordingNote> =
+        files.list(owner) { device.held.load() }.filter { isDue(it.nextAttemptAt, now()) }
 
     /** Whether the event of this take is one the device made and the server does not know yet. */
     private suspend fun RecordingNote.waitsForItsEvent(): Boolean =
@@ -61,8 +72,10 @@ internal class RecordingRound(
 
     /** Decides the takes of spaces, and answers the spaces whose takes are to be sent there. */
     private suspend fun decide(): Set<String> {
-        val (own, others) = due().partition { it.id in device.owed.load() }
-        own.forEach { note -> if (files.write(owner, note.ofOwn())) device.owed.change { it - note.id } }
+        val due = due()
+        val owed = device.owed.load()
+        val (own, others) = due.partition { it.id in owed }
+        own.forEach { device.makeOwn(owner, it, owed.getValue(it.id)) }
         val writable = mutableSetOf<String>()
         for ((space, notes) in others.filter { !it.waitsForItsEvent() }.groupBy { it.space }) {
             val settled = if (space == null) Settled.DECIDED else settle(space, notes)
@@ -106,21 +119,23 @@ internal class RecordingRound(
         return when {
             role == null -> Settled.DECIDED
             takeLeavesSpace(lost = false, readOnly = role == SpaceRole.VIEWER) -> {
-                notes.forEach { files.write(owner, it.ofOwn()) }
+                notes.forEach { device.makeOwn(owner, it) }
                 Settled.DECIDED
             }
             else -> Settled.WRITABLE
         }
     }
 
-    /** A take of a lost space is the person's own, and so is one whose shared project came back, with its event. */
     private suspend fun settleEnded(space: String, notes: List<RecordingNote>): Settled {
         val lost = isLost(api, space, notes)
         // Another person may have signed in while the list or the project was read.
         if (api.session() != session) return Settled.UNREADABLE
         device.ended.change { it + (owner to space) }
-        // While nobody can say what became of the space, its takes stay.
-        if (lost != null) notes.forEach { files.write(owner, it.ofOwn(it.eventId.takeUnless { lost })) }
+        when (takeOfEndedSpace(lost)) {
+            EndedSpaceTake.STAYS -> Unit
+            EndedSpaceTake.OWN -> notes.forEach { device.makeOwn(owner, it) }
+            EndedSpaceTake.OWN_WITH_ITS_EVENT -> notes.forEach { device.makeOwn(owner, it, it.ofOwn(it.eventId)) }
+        }
         return Settled.DECIDED
     }
 
@@ -134,10 +149,11 @@ internal class RecordingRound(
      * out, which ends the round.
      */
     private suspend fun send(writable: Set<String>) {
-        val own = device.owed.load()
-        val notes = due()
-            .map { if (it.space == null && it.id in own) it.ofOwn() else it }
-            .filter { it.space == null || (it.space in writable && it.id !in own) }
+        val due = due()
+        val owed = device.owed.load()
+        val notes = due
+            .map { if (it.space == null) owed[it.id] ?: it else it }
+            .filter { it.space == null || (it.space in writable && it.id !in owed) }
         for (note in notes) {
             if (!note.waitsForItsEvent() && !goesOnAfter(note)) break
         }
@@ -149,9 +165,7 @@ internal class RecordingRound(
         val answer = sendKeptTake(api, note, bytes)
         when (answer) {
             KeptTakeAnswer.ON_SERVER -> files.delete(owner, note.id)
-            KeptTakeAnswer.OWN_FROM_NOW -> {
-                if (!files.write(owner, note.ofOwn())) device.owed.change { it + note.id } else again()
-            }
+            KeptTakeAnswer.OWN_FROM_NOW -> if (device.makeOwn(owner, note)) again()
             KeptTakeAnswer.SPACE_ENDED -> again()
             // One whose note cannot be written is only sent again sooner.
             KeptTakeAnswer.REFUSED ->
@@ -180,14 +194,6 @@ private suspend fun isLost(api: AuthenticatedApi, space: String, notes: List<Rec
                 else -> null
             }
         }
-    }
-}
-
-@OptIn(ExperimentalAtomicApi::class)
-internal fun <T> AtomicReference<Set<T>>.change(to: (Set<T>) -> Set<T>) {
-    while (true) {
-        val current = load()
-        if (compareAndSet(current, to(current))) break
     }
 }
 

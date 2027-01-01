@@ -117,14 +117,14 @@ class RecordingOutbox internal constructor(
         override fun handOver(): Boolean {
             val written = note == note.ofOwn() || files.write(owner, note.ofOwn())
             val isOwn = written || note.space == null
-            if (isOwn && !written) device.owed.change { it + note.id }
+            if (isOwn && !written) device.owed.change { it + (note.id to note.ofOwn()) }
             if (isOwn) giveUp()
             return isOwn
         }
 
         override fun handOverLater() {
             // Owed before it is given up, so that a round that no longer sees it as a screen's sees it as owed.
-            device.owed.change { it + note.id }
+            device.owed.change { it + (note.id to note.ofOwn()) }
             giveUp()
         }
 

@@ -512,7 +512,7 @@ class RecorderPersonTest : MainDispatcherTest() {
     @Test fun `a recorder told to leave closes the microphone and says who the device keeps it for`() =
         eachPlace { place ->
             for (at in At.entries) {
-                for (next in listOf("me", "other", null)) {
+                for (next in listOf("me", "me-again", "other", null)) {
                     val label = "$place $at $next"
                     val window = windowAt(place, at)
                     TestDevice.signedIn = next

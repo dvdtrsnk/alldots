@@ -56,8 +56,8 @@ take away (`RecorderAction.Discard`). A screen that goes deletes nothing the dev
 | on its way or failed | left to the outbox with its event | left to the outbox with its project and event, unless a rule below makes it the person's own |
 
 `RecorderAction.Leave` does the same at once for a recorder that has no screen or is still held by one. The state then
-says `keptForItsPerson` when the device has the take for somebody who is not signed in, a failed upload when it could not
-be kept, and a failed capture when the microphone left no file. The Mac's `TakeCenter` sends it at the end of a session
+says `keptForItsPerson` when the device has the take and the session it began with is over, a failed upload when it could
+not be kept, and a failed capture when the microphone left no file. The Mac's `TakeCenter` sends it at the end of a session
 and tells what the state says, once. Nothing asks before the app closes a screen by itself.
 
 **When a take of a shared project becomes the person's own.** Asked in this order, the note then loses the space and the
@@ -98,8 +98,9 @@ note says and by the rules of `RecordingUpload`:
   space's path. The speaker is the window's.
 - `AuthenticatedApi.playbackSource(path)` puts the path of the tenant into the playback URL; no repository builds one.
 - `RecordingsViewModel` and `TranscriptViewModel` carry `readOnly`, kept from the space's `SpaceAccess`. The recorder of
-  a viewer drops `Start`, `Retry` and `Import`, keeps `Stop`, so a take they have goes on, and lets them throw a take
-  away; a transcript drops naming a speaker, taking up an action item and taking one back. A write refused as read-only
+  a viewer drops `Start`, `Retry` and `Import`, but for a `Retry` that keeps a file whose person is not signed in
+  ([[2027-01-01-mobile-a-recording-belongs-to-the-person-who-started-it]]), keeps `Stop`, so a take they have goes on,
+  and lets them throw a take away; a transcript drops naming a speaker, taking up an action item and taking one back. A write refused as read-only
   turns the screens read-only.
 - The app treats Transcripts as on in a space.
 - Native screens decide nothing: a viewer has no recorder, import, assign hint or action button, and a recorder that
