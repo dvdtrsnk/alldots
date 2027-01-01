@@ -170,6 +170,22 @@ Exact changes:
 
 - *Blocked by*: ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883, sp-d4cf0194-a2c9-4dbf-8855-082856a7db95, sp-0123fb6c-29a0-4f48-85df-d7ca8e6d451c, sp-5cb90e4c-37b1-4ac9-830b-e91900aa43f0, sp-46db8f9c-c0ae-4647-bd0c-0ce149c89407 ````` became ````` **Blocked by:** sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d, sp-67069851-d27d-47bf-bc7d-8823a0b392a8, sp-4a347fd9-ddb0-417a-87fb-cedca2eb148b, sp-b154e0b2-cc0b-4bd6-9c8a-43e098fe02fb, sp-187a0565-650a-40b2-8609-6a6476b14883, sp-d4cf0194-a2c9-4dbf-8855-082856a7db95, sp-0123fb6c-29a0-4f48-85df-d7ca8e6d451c, sp-5cb90e4c-37b1-4ac9-830b-e91900aa43f0, sp-46db8f9c-c0ae-4647-bd0c-0ce149c89407, sp-9b7721ae-22e3-4b5b-b54e-93f254668e65 `````
 
+## A direct merge of `develop`, and what is read of it (2027-01-01, request 234)
+
+**Question.** `develop` moved once more before this issue ended, by #2803, #2814 and #2821. By the controller's order `caf5ae999` brought it in as one merge commit without a pull request of its own, with two conflicts and one repair in `MacMoves`. Step 2 asked for a pull request, step 3 for a reading of all changed code, and the Mac was in use when its steps were to be walked. What holds?
+
+**Rejected.** *A pull request for the merge*: its difference would be that of `develop`, thousands of lines that were reviewed there, and the few lines the merge decided would be lost in it. *Reading the code of `develop` as the program's own*: it passed its own review; what nobody has looked at is how the two work together. *Waiting for the Mac without an end*: what was not walked can be said.
+
+**Decision.** By the controller; the owner was not asked. Such a merge may be one direct commit, on the controller's order only, when its conflicts and repairs are named in the decision record and in the text of #2798, whose difference holds them. The checks and the review see it there, after it is on the branch and before the final pull request is ready for the owner. What came from `develop` is read for its interplay with the program only. Steps of the Mac app that could not be walked are named in the summary with the reason.
+
+Exact changes:
+
+- Task, step 2: ````` into `feature/shared-spaces` in a pull request of its own, through the same checks. When it changed ````` became ````` into `feature/shared-spaces` in a pull request of its own, through the same checks. When all changes a merge brings in were reviewed in their pull requests into `develop`, the controller, and nobody else, may order it as one direct merge commit into `feature/shared-spaces`, with its conflict resolutions and repairs. That is the one exception to the landing terms of *Execution* and to the pull request the Delivery process of the program epic asks for. The final pull request is not ready for the owner before its checks and its review are green on a state that holds this commit. For such a commit this issue's decision record and the text of the final pull request, #2798, name its commit, each file that conflicted with how it was resolved, and every repair made in it. These are in the difference that pull request shows, so they are reviewed there, and its checks run on the merged state. When it changed `````
+- Task, step 2, at its end: ````` on named tests and on the reading of step 3, and the summary says so. ````` became ````` on named tests and on the reading of step 3, and the summary says so. When the Mac is not free for the steps of the Mac app before this issue ends, they do not stop it: the summary says what was not walked there and why. `````
+- Task, step 3: ````` All other changed code is read, deleted code included. A repair ````` became ````` All other changed code is read, deleted code included. Code that came from `develop` through its own reviewed pull requests is read only for its interplay with the program: whether the two together leak, lose something or break a role. A repair `````
+- Acceptance criteria, the second: ````` each with its build and what was seen, that all changed code but the bodies of tests was read, deleted code included, and the sentence ````` became ````` each with its build and what was seen, each direct merge of `develop` with its commit, its conflicts and its repairs, that all changed code but the bodies of tests was read, deleted code included, and the code that came from `develop` for its interplay with the program, and the sentence `````
+- Acceptance criteria, the third: ````` It says what of a merge of `develop` was walked again by hand, and that ````` became ````` It says what of a merge of `develop` was walked again by hand, what was not walked on the Mac and why, and that `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
@@ -180,3 +196,4 @@ Actor of *Blocked by two more findings of the last pass*: the same, 2026-12-31.
 Actor of *Blocked by the last two findings of the last pass*: the same, 2026-12-31.
 Actor of *What is walked again, and what the last pass reads*: the same, 2026-12-31.
 Actor of *Blocked by the finding of the repeated trial*: the same, 2026-12-31.
+Actor of *A direct merge of `develop`, and what is read of it*: the same, 2027-01-01.
