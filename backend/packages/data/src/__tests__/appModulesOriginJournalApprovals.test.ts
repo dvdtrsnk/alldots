@@ -421,21 +421,33 @@ describe("the Inbox entries of a Journal day", () => {
   });
 });
 
-describe("the items above a subpage", () => {
-  it("are looked up by their id, not by reading the tenant's other items", async () => {
-    // Nothing hides the subpage, so the test of it has to finish every walk.
+describe("the test of whether an app module hides an item", () => {
+  const OTHER_ITEMS = 5_000;
+
+  // No app module hides anything here, so each test has to finish every walk. Postgres 18 finds the named item of a
+  // request by its id even when the ids are an `IN` list read from the payload; Postgres 16, which production runs,
+  // reads the whole tenant for that.
+  it.each<{ name: string; send: (client: PoolClient) => Promise<unknown>; answer: unknown }>([
+    {
+      name: "a subpage and the items above it",
+      send: (client) => listItemIdsInClosedScope(client, [recipes.subpage.id], new Set([randomUUID()])),
+      answer: new Set(),
+    },
+    {
+      name: "the items the pending approval requests name",
+      send: (client) => countPendingApprovalRequests(client, { ownerUserId: world.userId, sourceKinds: null }),
+      answer: 1 + HIDDEN_APPROVALS.length,
+    },
+  ])("looks up $name by id, not by reading the tenant's other items", async ({ send, answer }) => {
     const [text, values] = await inTransaction(async (client) => {
       const spy = vi.spyOn(client, "query");
       try {
-        expect(await listItemIdsInClosedScope(client, [recipes.subpage.id], new Set([randomUUID()]))).toEqual(
-          new Set(),
-        );
+        expect(await send(client)).toEqual(answer);
         return z.tuple([z.string(), z.array(z.unknown())]).parse(spy.mock.calls[0]);
       } finally {
         spy.mockRestore();
       }
     });
-    const otherItems = 5_000;
 
     const client = await adminPool.connect();
     let plan: unknown;
@@ -444,7 +456,7 @@ describe("the items above a subpage", () => {
       // Raw rows: the planner only has to see a tenant of many items, and the transaction is rolled back.
       await client.query(
         "INSERT INTO items (tenant_id, database_id, properties) SELECT $1, $2, '{}'::jsonb FROM generate_series(1, $3::int)",
-        [world.tenantId, world.people.id, otherItems],
+        [world.tenantId, world.people.id, OTHER_ITEMS],
       );
       await client.query("ANALYZE items");
       await client.query("SELECT set_config('app.tenant_id', $1, true)", [world.tenantId]);
@@ -459,7 +471,7 @@ describe("the items above a subpage", () => {
 
     const read = itemsRowsRead(plan);
     expect(read).toBeGreaterThan(0);
-    expect(read).toBeLessThan(otherItems);
+    expect(read).toBeLessThan(OTHER_ITEMS);
   });
 });
 
