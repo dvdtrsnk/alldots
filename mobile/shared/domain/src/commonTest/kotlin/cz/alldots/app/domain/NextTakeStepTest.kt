@@ -3,7 +3,7 @@ package cz.alldots.app.domain
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** The states of a take of an open screen and what becomes of it in each. */
+/** The states of a take and what becomes of it in each, while its screen is open and as it goes. */
 class NextTakeStepTest {
     private class Row(
         val moment: TakeMoment,
@@ -43,6 +43,22 @@ class NextTakeStepTest {
                 val step = nextTakeStep(row.moment, here, row.lost, row.readOnly, row.eventGone)
                 assertEquals(expected, step, "$label here=$here")
             }
+        }
+    }
+
+    @Test fun `a take left by its screen stays where it was made but for the reasons to make it the own one`() {
+        // In this order: in a space, running, owed, session goes on, the space takes it no more.
+        val rows = listOf(
+            listOf(false, true, false, true, false) to false,
+            listOf(true, true, false, true, false) to true,
+            listOf(true, false, false, true, false) to false,
+            listOf(false, false, true, false, false) to true,
+            listOf(true, false, true, true, false) to true,
+            listOf(true, false, false, true, true) to true,
+            listOf(true, false, false, false, true) to false,
+        )
+        for ((case, isOwn) in rows) {
+            assertEquals(isOwn, leftTakeIsOwn(case[0], case[1], case[2], case[3], case[4]), "$case")
         }
     }
 }

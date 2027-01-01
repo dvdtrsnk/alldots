@@ -10,8 +10,8 @@ private const val NOTE_BYTES = ".bin"
 private const val HEADER_END = '\n'.code.toByte()
 
 /**
- * One take as `<id>.json` holds it, its bytes being in `<id>.bin` beside it. [space] and [eventId] are those it was made
- * at; a take with no [space] is the person's own and is sent to their own recordings.
+ * One take as `<id>.json` holds it, its bytes being in `<id>.bin` beside it. [space] and [eventId] are those it is sent
+ * to; a take with no [space] is the person's own and is sent to their own recordings.
  */
 @Serializable
 internal data class RecordingNote(
@@ -24,6 +24,8 @@ internal data class RecordingNote(
     val fileName: String,
     val mimeType: String,
     val recordedAt: String,
+    /** When a take the server refused may be sent next, `null` for one it did not refuse. */
+    val nextAttemptAt: String? = null,
 )
 
 /**

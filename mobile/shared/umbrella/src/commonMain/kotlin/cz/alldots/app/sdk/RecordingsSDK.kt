@@ -64,7 +64,7 @@ class RecordingsSDK internal constructor(private val factory: RecordingsViewMode
                     api.switchedOffAppModules,
                     shared.catalog,
                     shared.moves,
-                    outbox?.ownTakes(api),
+                    outbox?.ownTakes(),
                 ),
             )
         }

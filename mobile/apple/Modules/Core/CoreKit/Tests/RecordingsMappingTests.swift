@@ -157,6 +157,7 @@ final class RecordingsMappingTests: XCTestCase {
         XCTAssertTrue(SharedRecorderScreenModel.action(.resume) is SharedSDK.RecorderActionResume)
         XCTAssertTrue(SharedRecorderScreenModel.action(.stop) is SharedSDK.RecorderActionStop)
         XCTAssertTrue(SharedRecorderScreenModel.action(.discard) is SharedSDK.RecorderActionDiscard)
+        XCTAssertTrue(SharedRecorderScreenModel.action(.leave) is SharedSDK.RecorderActionLeave)
         XCTAssertTrue(SharedRecorderScreenModel.action(.retry) is SharedSDK.RecorderActionRetry)
         let imported = SharedRecorderScreenModel.action(.importFile(path: "/a.m4a")) as? SharedSDK.RecorderActionImport
         XCTAssertEqual(imported?.path, "/a.m4a")

@@ -31,6 +31,7 @@ enum TakePurpose: Equatable {
 /// One recording on its way, from the first second to the server.
 struct Take: Equatable {
 
+    let id = UUID()
     let purpose: TakePurpose
     let store: RecorderStore
 
@@ -40,8 +41,8 @@ struct Take: Equatable {
 /// The one recording in hand. The Mac has one microphone and any number of windows, tabs and panels, and closing any
 /// of them must not end a recording, so the recorder belongs to the app and not to a page: a page starts it here and
 /// shows it, and while no page does, `TakeWindow` floats over the screen with its controls. It ends when it reached
-/// the server or was thrown away, and with the session of the person. Before the app quits or the person signs out it
-/// asks what becomes of the recording (`MacWorkKeeping`).
+/// the server or was thrown away, and with the session of the person, when this Mac keeps it for them. Before the app
+/// quits or the person signs out it asks what becomes of the recording (`MacWorkKeeping`).
 @MainActor
 final class TakeCenter: ObservableObject {
 
@@ -58,6 +59,8 @@ final class TakeCenter: ObservableObject {
     private var tasks: [Task<Void, Never>] = []
     private var observations: Set<AnyCancellable> = []
     private lazy var window = TakeWindow(center: self)
+    /// The recording last said to be kept for its person, by its `Take.id`.
+    private var keptTold: UUID?
     private let openWork: MacOpenWork
     /// Asks the person about the recording, and tells that one was lost with the session.
     let ask: @MainActor (TakeQuestion) async -> TakeQuestion.Answer
@@ -150,20 +153,18 @@ private extension TakeCenter {
         // upload it reached the server, unless the state says where it went instead, and otherwise it was thrown away.
         var last = RecorderPhase.idle
         var told = false
-        var toldKept = false
         take.store.$state.sink { [weak self] state in
             let isOver = state.phase == .idle && last != .idle
             let isUploaded = isOver && last == .uploading && !state.ownPlace && !state.keptForItsPerson
             let isHandedOver = state.ownPlace && !told
             told = state.ownPlace
-            let isKept = state.keptForItsPerson && !toldKept
-            toldKept = state.keptForItsPerson
+            let isKept = state.keptForItsPerson
             last = state.phase
             // The publisher sends before the store holds the new state.
             Task { @MainActor in
                 if isOver { self?.finish(take, isUploaded: isUploaded) } else { self?.placeWindow() }
                 if isHandedOver { self?.tellOwnPlace() }
-                if isKept { self?.tellKept() }
+                if isKept { self?.tellOnceKept(take) }
             }
         }
         .store(in: &observations)
@@ -181,14 +182,12 @@ private extension TakeCenter {
         if isUploaded { uploads += 1 }
     }
 
-    /// Lets go of the recorder. What it still does ends at once: a view that shows it can hold it for longer.
+    /// Throws away what the recorder still has and lets go of it. What it does ends at once: a view that shows it can
+    /// hold it for longer.
     func end() {
-        tasks.forEach { $0.cancel() }
-        tasks = []
-        observations = []
-        take?.store.send(.discard)
-        take = nil
-        placeWindow()
+        let ended = take
+        letGo()
+        ended?.store.send(.discard)
     }
 
     func placeWindow() {
@@ -198,8 +197,24 @@ private extension TakeCenter {
     }
 }
 
-// MARK: - Loss
+// MARK: - End
 extension TakeCenter {
+
+    /// Lets go of the recorder, which keeps what it was told last.
+    func letGo() {
+        tasks.forEach { $0.cancel() }
+        tasks = []
+        observations = []
+        take = nil
+        placeWindow()
+    }
+
+    /// Says that this Mac keeps the recording `kept` for its person, unless that was said already.
+    func tellOnceKept(_ kept: Take) {
+        guard keptTold != kept.id else { return }
+        keptTold = kept.id
+        tellKept()
+    }
 
     /// Says that the recording goes to the person's own recordings, as they can only read the project now.
     static func showOwnPlace() {
@@ -208,11 +223,14 @@ extension TakeCenter {
         alert.runModal()
     }
 
-    /// Says that the recording waits on this Mac for the person who was signed in when it began.
+    /// Says that the recording waits on this Mac for the person who was signed in when it began, once the sign-out it
+    /// happens in is over.
     static func showKept() {
-        let alert = NSAlert()
-        alert.messageText = String(localized: "recorder.keptForItsPerson", bundle: .module)
-        alert.runModal()
+        Task { @MainActor in
+            let alert = NSAlert()
+            alert.messageText = String(localized: "recorder.keptForItsPerson", bundle: .module)
+            alert.runModal()
+        }
     }
 
     /// Says that the recording went with the session, once the sign-out it happens in is over.

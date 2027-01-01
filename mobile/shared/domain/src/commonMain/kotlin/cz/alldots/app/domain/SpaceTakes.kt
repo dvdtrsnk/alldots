@@ -15,9 +15,9 @@ class SignedInPerson(val account: String, private val readName: suspend () -> St
 /** The device as the place of recordings that are not on the server. */
 fun interface TakeKeeper {
     /**
-     * Keeps a copy of the file of [audio] on the device for the person named [person] ([SignedInPerson.name]), whoever is
-     * signed in. [eventId] is the event of a shared space it was made at; the person's own things keep none. `null`
-     * when it cannot be kept, as the disk is full.
+     * Keeps a copy of the file of [audio] on the device for the person named [person] ([SignedInPerson.name]), whoever
+     * is signed in, with the event [eventId] it was made at. The caller holds it until it is done with it
+     * ([KeptTake]), and nothing else sends it before. `null` when it cannot be kept, as the disk is full.
      */
     fun keep(audio: CapturedAudio, eventId: String?, person: String): KeptTake?
 }
@@ -93,23 +93,40 @@ fun nextTakeStep(
     }
 }
 
-/** One take the device keeps. */
+/**
+ * Whether a take in hand becomes the person's own as its screen goes; any other is left to the device as one of the
+ * place and the event it was made at. The one rule for a screen that goes, whoever closed it.
+ *
+ * A take of a shared space ([inSpace]) whose microphone was still open ([running]) does, as does one that was to be
+ * the person's own already ([owed]: its person was found not to be signed in, or its event is gone), and one the space
+ * takes no more ([leavesSpace], [takeLeavesSpace]). The last is known of the person of the take only while the session
+ * it began with goes on ([sessionGoesOn]); after that the device asks for it again once they are signed in.
+ */
+fun leftTakeIsOwn(
+    inSpace: Boolean,
+    running: Boolean,
+    owed: Boolean,
+    sessionGoesOn: Boolean,
+    leavesSpace: Boolean,
+): Boolean = (inSpace && running) || owed || (sessionGoesOn && leavesSpace)
+
+/** One take the device keeps, held by the screen it was made in until one of these calls ends that. */
 interface KeptTake {
     /** The server has it, or the person threw it away: it goes from the device. */
     fun drop()
 
-    /** The person left the screen that had it: it goes from the device, unless they are signed out by then. */
+    /** The screen is gone: the device sends it to where it was made, as soon as it can. */
     fun leave()
 
     /**
-     * Makes it the person's own, sent to their own recordings from now on. `false` when the device could not write
-     * that, which changes nothing: the take stays as it was kept.
+     * Makes it the person's own, sent to their own recordings without its event from now on. `false` when the device
+     * could not write that, which changes nothing: the take stays as it was kept.
      */
     fun handOver(): Boolean
 
     /**
      * The screen is done with a take that is to be handed over and could not be: each later round of this process tries
-     * again, and none decides it by the role. An app that ends before one succeeds forgets that.
+     * again, and none sends it to the space meanwhile. An app that ends before one succeeds forgets that.
      */
     fun handOverLater()
 }

@@ -23,6 +23,12 @@ internal suspend fun AuthenticatedApi.lastingId(id: String): String {
     return offline?.store?.queue?.state(account)?.ids?.get(id) ?: id
 }
 
+/** [reference] with every id the device made that the server answered replaced by the server's id. */
+internal suspend fun AuthenticatedApi.withServerIds(reference: String): String {
+    val account = session()?.let(::accountKey) ?: return reference
+    return offline?.store?.queue?.state(account)?.let { reference.swapped(it.ids) } ?: reference
+}
+
 /** [lastingId] for the screens, which compare on the device an id they were opened with. */
 val AuthenticatedApi.lastingIds: LastingIds get() = LastingIds { lastingId(it) }
 
@@ -40,6 +46,13 @@ internal fun ApiRequest.resolved(ids: Map<String, String>): ApiRequest {
 /** [this] values by property key with every id of [ids] in them replaced by the server's id. */
 internal fun Map<String, JsonElement>.resolvedValues(ids: Map<String, String>): Map<String, JsonElement> =
     if (ids.isEmpty()) this else mapValues { (_, value) -> ApiJson.parseToJsonElement(value.toString().swapped(ids)) }
+
+/**
+ * Whether the creation of what [reference] names still waits for the server: an item by the id the device made for it,
+ * or a day of a series made on the device.
+ */
+internal suspend fun OfflineLayer.creationWaits(account: String, reference: String): Boolean =
+    store.queue.state(account)?.writes.orEmpty().any { write -> write.newId != null && write.newId in reference }
 
 private fun String.swapped(ids: Map<String, String>): String =
     ids.entries.fold(this) { text, (local, server) -> text.replace(local, server) }

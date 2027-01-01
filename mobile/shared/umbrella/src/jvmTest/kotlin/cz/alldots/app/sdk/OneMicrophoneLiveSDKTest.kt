@@ -252,7 +252,7 @@ class OneMicrophoneLiveSDKTest {
                         }
                         End.CLOSED -> {
                             main { first.close() }
-                            Place.OWN.holds("audio-2").takeIf { ours.inProject }
+                            Place.OWN.holds("audio-2")
                         }
                         End.LOST -> {
                             losesProject()
