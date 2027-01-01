@@ -564,9 +564,9 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
   their end even when the screen that signed out is already closed.
 - Session change: `AppNotifications.signedOut()` removes the scheduled and delivered notifications, the
   badge, the sleep and task alarms, the device's copy of the preferences and of the Sleep Focus switch, and a
-  tapped notification that waits. It keeps the newest sign-in a window reported:
-  a window that still shows an older one, or showed none, removes nothing, and what it reports of a sign-in that ended
-  or was replaced changes nothing. The removal is one task of `AppNotifications`, not of the sign-in screen that asks
+  tapped notification that waits. It keeps the latest sign-in a window reported
+  (`SessionUser.signIn` counts them): a window that still shows an older one removes nothing, and what it reports of a
+  sign-in that ended or was replaced changes nothing. A window that showed nobody removes only what no window shows. The removal is one task of `AppNotifications`, not of the sign-in screen that asks
   for it, so signing in at once does not cancel it; it first ends the run of the ended session. No reconcile
   runs while nobody is signed in, and the first reconcile of the next session waits for a removal in progress. A
   signed-in scene reports the person it shows (`signedIn(as:)`, `AppNotifications.account(of:)`); the device
@@ -1259,8 +1259,8 @@ now; what the device keeps stays. Every other refusal is only the answer of its 
 that have no window (`DevicePushSDK`, `InboxCaptureSDK`, and the `HomeSDK` of the app-blocking pauses, made with
 `endsRefusedSession: false`). Comparing, storing and ending the session, the clearing included, happens in one step of
 the process (`StoredSessionStep`), since each window has a storage object of its own over the one stored session: a
-sign-in waits until what was kept for the session before is removed, and for no request. `SessionState.signIn` names
-the sign-in, so that the iPhone and iPad app makes its tabs, and with them the socket, anew for each, after it cleared
+sign-in waits until what was kept for the session before is removed, and for no request. `SessionState.signIn` numbers
+the sign-ins of the process, so that the iPhone and iPad app makes its tabs, and with them the socket, anew for each, after it cleared
 up after the last one (`SessionGate`), also when no signed-out state was seen between them
 (`docs/adr/2027-01-01-mobile-a-refusal-ends-only-the-session-it-was-given-for.md`).
 

@@ -13,7 +13,9 @@ struct NotificationUpkeep: ViewModifier {
     /// The person the scene is signed in as, in `AppNotifications.account(of:)`'s terms.
     let account: String
     /// The sign-in the scene shows.
-    let signIn: String
+    let signIn: Int
+    /// Stands for the scene while it shows its tabs; it goes with them, also when the window is closed.
+    @State private var scene = NSObject()
     @Environment(\.scenePhase)
     private var scenePhase
 
@@ -21,7 +23,7 @@ struct NotificationUpkeep: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onChange(of: scenePhase, initial: true) { _, phase in
-                notifications?.signedIn(as: account, signIn: signIn)
+                notifications?.signedIn(as: account, signIn: signIn, scene: scene)
                 guard phase == .active else { return }
                 SleepModeOffRunner.run()
                 notifications?.reconcile()
@@ -29,7 +31,7 @@ struct NotificationUpkeep: ViewModifier {
             }
             // The server tells another e-mail for the session than the device kept.
             .onChange(of: account) { _, account in
-                notifications?.signedIn(as: account, signIn: signIn)
+                notifications?.signedIn(as: account, signIn: signIn, scene: scene)
                 notifications?.reconcile()
             }
     }

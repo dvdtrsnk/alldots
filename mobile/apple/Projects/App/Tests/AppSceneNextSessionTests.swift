@@ -58,7 +58,7 @@ final class AppSceneNextSessionTests: XCTestCase {
     func testTheNextSignInIsSetUpAnewWithoutASignedOutStateBetween() async throws {
         for next in ["a@b.cz", "c@d.cz"] {
             let models = SignedInModels()
-            let session = ScriptedSessionScreenModel(state: Self.signedIn("a@b.cz", signIn: "first"))
+            let session = ScriptedSessionScreenModel(state: Self.signedIn("a@b.cz", signIn: 1))
             models.scriptedSession = session
             let (notifications, service, _) = AppNotificationsTests.make(authorized: true)
             let window = try SceneWindow(closedAfter: self)
@@ -70,7 +70,7 @@ final class AppSceneNextSessionTests: XCTestCase {
             XCTAssertEqual(models.liveUpdateCalls, [true])
             scene.sempChat.present(.approvals)
 
-            session.publish(Self.signedIn(next, signIn: "second"))
+            session.publish(Self.signedIn(next, signIn: 2))
 
             try await eventually { models.liveUpdateCalls.count == 3 }
             XCTAssertEqual(models.liveUpdateCalls, [true, false, true], "The socket must start anew for \(next)")
@@ -103,7 +103,7 @@ final class AppSceneNextSessionTests: XCTestCase {
 // MARK: - Helpers
 private extension AppSceneNextSessionTests {
 
-    static func signedIn(_ email: String, signIn: String = "") -> SessionState {
+    static func signedIn(_ email: String, signIn: Int = 0) -> SessionState {
         .signedIn(SessionUser(email: email, role: "member", serverUrl: "https://s.example", signIn: signIn))
     }
 

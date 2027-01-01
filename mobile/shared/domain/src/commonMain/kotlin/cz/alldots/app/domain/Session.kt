@@ -13,10 +13,10 @@ data class SessionUser(
 )
 
 /**
- * A signed-in session: the server it belongs to and the person it belongs to. [signIn] names the sign-in, and another
- * one has another name, also when the same person signs in again.
+ * A signed-in session: the server it belongs to and the person it belongs to. [signIn] is the number of the
+ * sign-in in this process: a later one has a higher number, also when the same person signs in again.
  */
-data class Session(val serverUrl: String, val user: SessionUser, val signIn: String)
+data class Session(val serverUrl: String, val user: SessionUser, val signIn: Int)
 
 /** Whether this device holds a usable session. [Restoring] lasts until the stored session was checked. */
 sealed interface SessionStatus {

@@ -10,16 +10,17 @@ public enum SessionState: Equatable, Sendable {
     case unreachable
 }
 
-/// Who is signed in and where. `signIn` names the sign-in: another one has another name, also when the same person
-/// signs in again, so that the screens of the session before are told apart from those of the next.
+/// Who is signed in and where. `signIn` is the number of the sign-in in this process: a later one has a higher number,
+/// also when the same person signs in again, so that the screens of the session before are told apart from those of the
+/// next.
 public struct SessionUser: Equatable, Sendable {
 
     public let email: String
     public let role: String
     public let serverUrl: String
-    public let signIn: String
+    public let signIn: Int
 
-    public init(email: String, role: String, serverUrl: String, signIn: String = "") {
+    public init(email: String, role: String, serverUrl: String, signIn: Int = 0) {
         self.email = email
         self.role = role
         self.serverUrl = serverUrl

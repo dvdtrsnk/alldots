@@ -24,8 +24,9 @@ window. A refusal is also how a window learns that its person signed out in anot
   and then reads what is stored now, as a restore does.
 - The comparison, the storing and the ending, with the clearing that belongs to it, are one step of the process. A
   sign-in waits for it. No request is sent in it.
-- The session state names the sign-in. The iPhone and iPad app makes its tabs anew for each name, after it cleared up
-  after the one before, because the stream of states keeps only the newest and a signed-out state can be skipped.
+- The session state numbers the sign-ins of the process. The iPhone and iPad app makes its tabs anew for each, after
+  it cleared up after the one before, because the stream of states keeps only the newest and a signed-out state can be
+  skipped. The numbers also tell a window that shows an older sign-in from one that shows the latest.
 - An SDK without a window, which has nothing to clear or show, ends no session.
 
 ## Alternatives

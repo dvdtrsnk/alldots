@@ -25,9 +25,9 @@ final class SharedMappingTests: XCTestCase {
         XCTAssertEqual(SharedSessionScreenModel.state(sessionState(.unreachable)), .unreachable)
         XCTAssertEqual(
             SharedSessionScreenModel.state(
-                sessionState(.signedIn, email: "a@b.cz", role: "admin", serverUrl: "https://s.example", signIn: "s1")
+                sessionState(.signedIn, email: "a@b.cz", role: "admin", serverUrl: "https://s.example", signIn: 1)
             ),
-            .signedIn(SessionUser(email: "a@b.cz", role: "admin", serverUrl: "https://s.example", signIn: "s1"))
+            .signedIn(SessionUser(email: "a@b.cz", role: "admin", serverUrl: "https://s.example", signIn: 1))
         )
     }
 
@@ -35,9 +35,9 @@ final class SharedMappingTests: XCTestCase {
     func testSessionSignedInDefaultsTheRoleAndWithoutAnAccountIsSignedOut() {
         XCTAssertEqual(
             SharedSessionScreenModel.state(
-                sessionState(.signedIn, email: "a@b.cz", serverUrl: "https://s.example", signIn: "s1")
+                sessionState(.signedIn, email: "a@b.cz", serverUrl: "https://s.example", signIn: 1)
             ),
-            .signedIn(SessionUser(email: "a@b.cz", role: "member", serverUrl: "https://s.example", signIn: "s1"))
+            .signedIn(SessionUser(email: "a@b.cz", role: "member", serverUrl: "https://s.example", signIn: 1))
         )
         XCTAssertEqual(SharedSessionScreenModel.state(sessionState(.signedIn)), .signedOut)
         XCTAssertEqual(SharedSessionScreenModel.state(sessionState(.signedIn, email: "a@b.cz")), .signedOut)
@@ -156,9 +156,15 @@ final class SharedMappingTests: XCTestCase {
         email: String? = nil,
         role: String? = nil,
         serverUrl: String? = nil,
-        signIn: String? = nil
+        signIn: Int32? = nil
     ) -> SharedSDK.SessionState {
-        SharedSDK.SessionState(phase: phase, email: email, role: role, serverUrl: serverUrl, signIn: signIn)
+        SharedSDK.SessionState(
+            phase: phase,
+            email: email,
+            role: role,
+            serverUrl: serverUrl,
+            signIn: signIn.map { KotlinInt(int: $0) }
+        )
     }
 
     func loginState(

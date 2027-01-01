@@ -43,12 +43,13 @@ internal class RefusedSocketTest : SyncSocketHarness() {
 
     private suspend fun HttpAuthRepository.signsIn(token: String) {
         signIn("http://127.0.0.1:${server.port}", "$token@b.cz", "secret")
-        assertEquals(name(token), signIn())
+        assertEquals(number(token), signIn())
     }
 
-    private fun name(token: String) = accountKey(session(token))
+    private suspend fun number(token: String) =
+        StoredSessionStep.run { StoredSessionStep.numberOf(session(token)) }
 
-    private fun HttpAuthRepository.signIn(): String? = (status.value as? SessionStatus.SignedIn)?.session?.signIn
+    private fun HttpAuthRepository.signIn(): Int? = (status.value as? SessionStatus.SignedIn)?.session?.signIn
 
     /** Opens the socket of [window], runs [meanwhile] while it is up, and revokes its session. */
     private suspend fun revokedAfter(window: HttpAuthRepository, meanwhile: suspend () -> Unit) {
@@ -73,7 +74,7 @@ internal class RefusedSocketTest : SyncSocketHarness() {
             }
 
             assertEquals(session(next), storage.load(), next)
-            assertEquals(name(next), window.signIn(), next)
+            assertEquals(number(next), window.signIn(), next)
             assertEquals(1, cleared, next)
             assertEquals(1, layer.status.first().waiting, next)
             server.writesDown = false
@@ -93,7 +94,7 @@ internal class RefusedSocketTest : SyncSocketHarness() {
         second.restore()
         revokedAfter(first) {
             second.signOut()
-            assertEquals(name("ada"), first.signIn())
+            assertEquals(number("ada"), first.signIn())
         }
         withTimeout(WAIT_MILLIS) { first.status.first { it == SessionStatus.SignedOut } }
         assertEquals(1, cleared)
@@ -112,7 +113,7 @@ internal class RefusedSocketTest : SyncSocketHarness() {
 
         SyncSocket(first.api, changes, scope, { 50L }, 200L, layer).start()
 
-        withTimeout(WAIT_MILLIS) { first.status.first { first.signIn() == name("bob") } }
+        withTimeout(WAIT_MILLIS) { first.status.first { first.signIn() == number("bob") } }
         assertEquals(session("bob"), storage.load())
         assertEquals(1, cleared)
     }

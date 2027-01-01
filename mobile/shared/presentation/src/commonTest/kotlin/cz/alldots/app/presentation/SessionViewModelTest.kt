@@ -59,10 +59,10 @@ class SessionViewModelTest : MainDispatcherTest() {
         val vm = factory(FakeRepository(catalog), auth).sessionViewModel()
         runCurrent()
         val first = vm.state.value
-        auth.signInAnswer = RepositoryResult.Content(testSession.copy(signIn = "second"))
+        auth.signInAnswer = RepositoryResult.Content(testSession.copy(signIn = 2))
         auth.signIn("https://s.example", "a@b.cz", "secret")
         runCurrent()
-        assertEquals(first.copy(signIn = "second"), vm.state.value)
+        assertEquals(first.copy(signIn = 2), vm.state.value)
         assertNotEquals(first, vm.state.value)
         vm.close()
     }

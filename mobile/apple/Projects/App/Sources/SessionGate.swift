@@ -15,25 +15,25 @@ struct SessionGate<SignedIn: View, SignedOut: View>: View {
     @StateObject private var viewModel: SessionViewModel
     private let signedIn: (SessionUser) -> SignedIn
     private let signedOut: () -> SignedOut
-    private let clearUp: @MainActor (_ ended: String?) async -> Void
+    private let clearUp: @MainActor (_ ended: Int?) async -> Void
 
     // MARK: - State
     /// The sign-in whose content was shown last, until what it left is cleared up.
-    @State private var shown: String?
+    @State private var shown: Int?
     /// How many times someone signed in, which gives each sign-out a sign-in screen of its own: SwiftUI would bring
     /// back the one still fading out, without the tasks that clear up after the session that ended.
     @State private var signIns = 0
 
     // MARK: - Init
     /// `viewModel` runs once per gate, when SwiftUI creates the state object. `clearUp` removes what the content of an
-    /// ended session leaves behind and is given the name of its sign-in. It runs once that content is gone, and with
+    /// ended session leaves behind and is given the number of its sign-in. It runs once that content is gone, and with
     /// nil when the gate shows the sign-in form without having shown any. The next content waits for it only up to its
     /// first suspension.
     init(
         viewModel: @autoclosure @escaping () -> SessionViewModel,
         @ViewBuilder signedIn: @escaping (SessionUser) -> SignedIn,
         @ViewBuilder signedOut: @escaping () -> SignedOut,
-        clearUp: @escaping @MainActor (_ ended: String?) async -> Void
+        clearUp: @escaping @MainActor (_ ended: Int?) async -> Void
     ) {
         _viewModel = StateObject(wrappedValue: viewModel())
         self.signedIn = signedIn

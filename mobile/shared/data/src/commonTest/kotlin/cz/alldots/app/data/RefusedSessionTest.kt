@@ -26,6 +26,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -106,10 +107,11 @@ class RefusedSessionTest : QueueReplayFixture() {
         signIn(SERVER, "$token@example.com", "secret")
     }
 
-    private fun HttpAuthRepository.signIn(): String? =
+    private fun HttpAuthRepository.signIn(): Int? =
         (status.value as? SessionStatus.SignedIn)?.session?.signIn
 
-    private fun name(token: String) = accountKey(StoredSession(SERVER, token))
+    private suspend fun number(token: String) =
+        StoredSessionStep.run { StoredSessionStep.numberOf(StoredSession(SERVER, token)) }
 
     /** [window] changes an item without a connection. */
     private suspend fun changesOffline(window: HttpAuthRepository, token: String) {
@@ -166,7 +168,7 @@ class RefusedSessionTest : QueueReplayFixture() {
             runCurrent()
 
             assertEquals(StoredSession(SERVER, next), stored.load(), case)
-            assertEquals(name(next), window.signIn(), case)
+            assertEquals(number(next), window.signIn(), case)
             assertEquals(1, cleared, case)
             assertChangeIsKeptAndSentLater(layer, next, case)
         }
@@ -201,7 +203,7 @@ class RefusedSessionTest : QueueReplayFixture() {
         second.signOut()
         second.signsIn("bob")
         changesOffline(second, "bob")
-        assertEquals(name("ada"), first.signIn(), case)
+        assertEquals(number("ada"), first.signIn(), case)
         val signedOut = backgroundScope.launch {
             first.status.first { it == SessionStatus.SignedOut }
             if (cancelled) call.cancel()
@@ -212,11 +214,25 @@ class RefusedSessionTest : QueueReplayFixture() {
 
         assertTrue(signedOut.isCompleted, "$case: the window shows signed out first")
         assertTrue(call.isCompleted, case)
-        assertEquals(name("bob"), first.signIn(), case)
-        assertEquals(name("bob"), second.signIn(), case)
+        assertEquals(number("bob"), first.signIn(), case)
+        assertEquals(number("bob"), second.signIn(), case)
         assertEquals(StoredSession(SERVER, "bob"), stored.load(), case)
         assertEquals(1, cleared, case)
         assertChangeIsKeptAndSentLater(layer, "bob", case)
+    }
+
+    @Test fun `every window tells a sign-in by one number, and a later one has a higher number`() = runTest {
+        val layer = layer()
+        val (first, second) = listOf(window(layer), window(layer))
+        first.signsIn("cleo-1")
+        second.restore()
+        val number = assertNotNull(first.signIn())
+        assertEquals(number, second.signIn())
+
+        second.signOut()
+        second.signsIn("cleo-2")
+
+        assertTrue(assertNotNull(second.signIn()) > number, "the same person signed in again")
     }
 
     @Test fun `a sign-in waits for the end of the session before and keeps what it stores`() = runTest {
@@ -258,7 +274,7 @@ class RefusedSessionTest : QueueReplayFixture() {
         window.signsIn("bob")
 
         assertFalse(signingOut.isCompleted)
-        assertEquals(name("bob"), window.signIn())
+        assertEquals(number("bob"), window.signIn())
         logout.complete(Unit)
     }
 }

@@ -90,7 +90,7 @@ struct AppScene: View {
 private extension AppScene {
 
     /// Removes what the tabs of the sign-in `ended` leave in the scene and in the process.
-    static func clearUp(_ composition: AppComposition, after ended: String?) async {
+    static func clearUp(_ composition: AppComposition, after ended: Int?) async {
         // The tabs made ahead hold the data of the session that ended; the next sign-in makes its own.
         composition.preparedTabs.discard()
         // The stacks of the ended session's tabs are gone; a tab shown again registers its new stack.

@@ -407,8 +407,9 @@ class HttpAuthRepository(
     }
 }
 
-/** The signed-in session of [person], named as [AuthenticatedApi.account] names it. */
-private fun StoredSession.ofPerson(person: SessionUser): Session = Session(serverUrl, person, accountKey(this))
+/** The signed-in session of [person], in the step that read or stored it. */
+private fun StoredSession.ofPerson(person: SessionUser): Session =
+    Session(serverUrl, person, StoredSessionStep.numberOf(this))
 
 /** The refusal a callback's `error` or a native answer's code names; an unknown code is a plain failure. */
 private fun refusalOf(code: String): ExternalSignInRefusal = when (code) {

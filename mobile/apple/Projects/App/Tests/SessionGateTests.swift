@@ -34,26 +34,26 @@ final class SessionGateTests: XCTestCase {
     /// up; news of the same sign-in keeps the app.
     @MainActor
     func testTheNextSignInGetsAnAppOfItsOwnWithoutASignedOutStateBetween() async throws {
-        let session = ScriptedSessionScreenModel(state: .signedIn(Self.user(signIn: "first")))
+        let session = ScriptedSessionScreenModel(state: .signedIn(Self.user(signIn: 1)))
         let seen = Seen()
         let window = try SceneWindow(closedAfter: self)
         try await window.show(gate(session, seen: seen))
         XCTAssertEqual(seen.apps, 1)
 
-        session.publish(.signedIn(Self.user(signIn: "first", role: "admin")))
+        session.publish(.signedIn(Self.user(signIn: 1, role: "admin")))
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(seen.apps, 1, "The same sign-in must keep its app")
         XCTAssertEqual(seen.cleared, [])
 
-        session.publish(.signedIn(Self.user(signIn: "second")))
+        session.publish(.signedIn(Self.user(signIn: 2)))
         try await eventually { seen.apps == 2 }
         XCTAssertEqual(seen.apps, 2)
-        XCTAssertEqual(seen.cleared, ["first"])
+        XCTAssertEqual(seen.cleared, [1])
         XCTAssertEqual(seen.signInScreens, 0)
     }
 
     // MARK: - Helpers
-    private static func user(signIn: String, role: String = "member") -> SessionUser {
+    private static func user(signIn: Int, role: String = "member") -> SessionUser {
         SessionUser(email: "a@b.cz", role: role, serverUrl: "https://s.example", signIn: signIn)
     }
 
@@ -64,7 +64,7 @@ final class SessionGateTests: XCTestCase {
         var signInScreens = 0
         var apps = 0
         /// The sign-ins whose content was cleared up after.
-        var cleared: [String?] = []
+        var cleared: [Int?] = []
     }
 
     @MainActor
