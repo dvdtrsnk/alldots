@@ -9,8 +9,18 @@ import cz.alldots.app.core.FailureKind
  */
 enum class RecorderPhase { IDLE, RECORDING, PAUSED, SAVING, UPLOADING, FAILED }
 
-/** What went wrong: the microphone is not allowed or did not start, no file was left, or the upload failed. */
-enum class RecorderProblem { PERMISSION_DENIED, START_FAILED, CAPTURE_FAILED, IMPORT_FAILED, UPLOAD_FAILED }
+/**
+ * What went wrong: the microphone is not allowed, it did not start or nobody could be read as signed in, another
+ * recorder's recording holds it, no file was left, a file could not be taken, or the upload failed.
+ */
+enum class RecorderProblem {
+    PERMISSION_DENIED,
+    START_FAILED,
+    ANOTHER_RECORDING,
+    CAPTURE_FAILED,
+    IMPORT_FAILED,
+    UPLOAD_FAILED,
+}
 
 /**
  * The recorder. [elapsedSeconds] counts the take without its pauses; [levels] are the last loudness readings, newest

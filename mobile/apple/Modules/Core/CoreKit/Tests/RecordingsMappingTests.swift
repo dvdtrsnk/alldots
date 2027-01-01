@@ -97,7 +97,8 @@ final class RecordingsMappingTests: XCTestCase {
             XCTAssertEqual(SharedRecorderScreenModel.phase(shared), expected)
         }
         let problems: [(SharedSDK.RecorderProblem, CoreKit.RecorderProblem)] = [
-            (.permissionDenied, .permissionDenied), (.startFailed, .startFailed), (.captureFailed, .captureFailed),
+            (.permissionDenied, .permissionDenied), (.startFailed, .startFailed),
+            (.anotherRecording, .anotherRecording), (.captureFailed, .captureFailed),
             (.importFailed, .importFailed), (.uploadFailed, .uploadFailed)
         ]
         for (shared, expected) in problems {

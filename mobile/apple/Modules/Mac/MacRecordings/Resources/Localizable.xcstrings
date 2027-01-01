@@ -897,6 +897,22 @@
         }
       }
     },
+    "recorder.problem.anotherRecording" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "V aplikaci už běží jiná nahrávka. Nejdřív ji ukonči."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Another recording is running in the app. End it first."
+          }
+        }
+      }
+    },
     "recorder.problem.captureFailed" : {
       "localizations" : {
         "cs" : {

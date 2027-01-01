@@ -15,7 +15,8 @@ public final class SharedDeviceNotifications {
     let taskAlarms: SharedSDK.TaskAlarmSync
     let appPreferences: SharedSDK.AppPreferencesSync
     let preferenceChanges: AppPreferenceChanges
-    /// The wake missions and the sleep alarm sync, which the process's owner hands to every scene's model factory.
+    /// The wake missions, the alarms and the microphone, which the process's owner hands to every scene's model
+    /// factory.
     public let deviceServices: DeviceServices
     private let platform: SharedSDK.AppPlatform
 
@@ -53,7 +54,12 @@ public final class SharedDeviceNotifications {
         taskAlarms = sdk.taskAlarms
         appPreferences = sdk.appPreferences
         preferenceChanges = changes
-        deviceServices = DeviceServices(wake: sdk.wake, sleepAlarms: sdk.sleepAlarms, debugAlarms: sdk.debugAlarms)
+        deviceServices = DeviceServices(
+            wake: sdk.wake,
+            sleepAlarms: sdk.sleepAlarms,
+            debugAlarms: sdk.debugAlarms,
+            microphone: SharedSDK.Microphone(device: DeviceAudioRecorder())
+        )
         platform = DeviceIdentity.current().platform
     }
 

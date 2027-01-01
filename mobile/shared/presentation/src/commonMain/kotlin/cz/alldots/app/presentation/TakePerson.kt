@@ -7,9 +7,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
- * The person one recording belongs to: whoever is signed in ([signedIn]) as this is made, which is when the recording
- * begins. Their [name] is read from then on, because it cannot be had once they signed out; it is there at once when
- * the person [before] had it in the same session. Nothing is requested.
+ * The person one recording belongs to: whoever is signed in ([signedIn]) as this is made, just before the microphone
+ * opens or a file is taken. Their [name] is read from then on, because it cannot be had once they signed out; it is
+ * there at once when the person [before] had it in the same session. Nothing is requested.
  */
 internal class TakePerson(
     private val signedIn: () -> SignedInPerson?,
@@ -17,6 +17,9 @@ internal class TakePerson(
     before: TakePerson? = null,
 ) {
     private val beganWith = signedIn()
+
+    /** Whether anybody was signed in, so that a recording has an owner; one without is not begun. */
+    val isSomebody: Boolean get() = beganWith != null
 
     /** The name the device keeps their recordings under; `null` until it was read and when it knows none. */
     var name: String? = before?.takeIf { it.beganWith?.account == beganWith?.account }?.name

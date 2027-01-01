@@ -1,7 +1,6 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.AppModuleKey
-import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemRepository
@@ -18,7 +17,7 @@ import kotlin.native.HiddenFromObjC
 /**
  * Creates the recording, transcript and meeting screens, whose constructors are internal, for the SDK in the umbrella
  * module. Hidden from Objective-C and Swift so that the domain ports it takes stay out of the exported native API.
- * [recorder] is the device's microphone, shared by every screen the factory makes; the transcripts open at once take
+ * [microphone] is the process's, shared by every recorder of the app; the transcripts open at once take
  * turns on the device's speaker through [seats]. [signedIn] is the sign-in of now, and [keeper] keeps a recording whose
  * person is not signed in any more.
  */
@@ -30,7 +29,7 @@ class RecordingsViewModelFactory(
     private val transcripts: TranscriptRepository,
     private val meetings: MeetingRepository,
     private val details: ItemRepository,
-    private val recorder: AudioRecorder,
+    private val microphone: Microphone,
     private val seats: PlayerSeats,
     private val signedIn: () -> SignedInPerson?,
     private val changes: Flow<Unit> = emptyFlow(),
@@ -46,7 +45,7 @@ class RecordingsViewModelFactory(
 
     /** The recorder; its recording belongs to the page of the calendar event [eventId] when one is named. */
     fun recorderViewModel(eventId: String?): RecorderViewModel =
-        RecorderViewModel(eventId, recorder, recordings, meetings::page, signedIn, ownKeeper = keeper)
+        RecorderViewModel(eventId, microphone, recordings, meetings::page, signedIn, ownKeeper = keeper)
 
     fun transcriptViewModel(transcriptId: String): TranscriptViewModel =
         TranscriptViewModel(

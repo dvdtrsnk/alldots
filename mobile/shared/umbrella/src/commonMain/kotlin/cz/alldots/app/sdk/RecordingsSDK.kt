@@ -1,6 +1,5 @@
 package cz.alldots.app.sdk
 
-import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.data.AuthenticatedApi
 import cz.alldots.app.data.MergedRecordingsRepository
 import cz.alldots.app.data.RecordingOutbox
@@ -12,6 +11,7 @@ import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncTopic
 import cz.alldots.app.presentation.MeetingViewModel
+import cz.alldots.app.presentation.Microphone
 import cz.alldots.app.presentation.PlayerSeats
 import cz.alldots.app.presentation.RecorderViewModel
 import cz.alldots.app.presentation.RecordingsViewModel
@@ -21,7 +21,7 @@ import kotlinx.coroutines.flow.merge
 
 /**
  * The recordings list, the recorder, the transcript and the page of an event; [HomeSDK.recordings] hands it out.
- * [recorder] is the device's microphone and [seats] share its speaker.
+ * The recorders share the process's [Microphone], and the transcripts take turns on the window's speaker.
  */
 class RecordingsSDK internal constructor(private val factory: RecordingsViewModelFactory) {
 
@@ -43,7 +43,7 @@ class RecordingsSDK internal constructor(private val factory: RecordingsViewMode
         fun create(
             api: AuthenticatedApi,
             details: ItemRepository,
-            recorder: AudioRecorder,
+            microphone: Microphone,
             seats: PlayerSeats,
             shared: SharedContent,
             syncChanges: SyncChanges,
@@ -56,7 +56,7 @@ class RecordingsSDK internal constructor(private val factory: RecordingsViewMode
                     data.transcripts,
                     data.meetings,
                     details,
-                    recorder,
+                    microphone,
                     seats,
                     api::signIn,
                     merge(api.changes.events, syncChanges.changesOfSpaces(SyncTopic.ITEMS)),

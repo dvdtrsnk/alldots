@@ -12,11 +12,12 @@ public enum RecorderPhase: Equatable, Sendable {
     case failed
 }
 
-/// What went wrong.
+/// What went wrong. `anotherRecording` is a start refused because another recorder's recording runs in the app.
 public enum RecorderProblem: Equatable, Sendable {
 
     case permissionDenied
     case startFailed
+    case anotherRecording
     case captureFailed
     case importFailed
     case uploadFailed

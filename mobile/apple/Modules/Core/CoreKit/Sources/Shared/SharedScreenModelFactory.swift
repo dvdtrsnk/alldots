@@ -68,7 +68,7 @@ public final class SharedScreenModelFactory {
         sdk = SharedSDK.HomeSDK(
             sessionStorage: storage,
             device: DeviceIdentity.current(),
-            recorder: DeviceAudioRecorder(),
+            microphone: deviceServices.microphone,
             player: DeviceAudioPlayer(),
             pushSubscriptions: subscriptions,
             cacheDirectory: cacheDirectory,

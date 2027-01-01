@@ -1383,7 +1383,10 @@ them through `SpaceRecordingsViewModelFactory` over the repositories of the spac
 transcript's reads and writes go to `/api/spaces/<id>/api/...`, and `AuthenticatedApi.playbackSource` gives a recording's
 audio the blob URL of the same tenant. `RecordingsState.readOnly`, `TranscriptState.readOnly` and `TranscriptState.inSpace`
 follow the member's `SpaceAccess`; the recorder and the transcript drop their writes for a viewer, whose screens show no
-recorder and no editing control. A recording belongs to the person signed in when it began, only a session of theirs
+recorder and no editing control. Every recorder of the app shares one `Microphone` and acts only on the recording it
+began itself, so a start while another one runs is refused, and no recording begins and no file is taken without a person
+signed in (`docs/adr/2027-01-01-mobile-a-recorder-acts-only-on-its-own-recording.md`).
+A recording belongs to the person signed in when it began, only a session of theirs
 uploads it, and otherwise the device keeps it for them (`nextTakeStep`,
 `docs/adr/2027-01-01-mobile-a-recording-belongs-to-the-person-who-started-it.md`); keeping it is the one retry a viewer's
 recorder takes. The Apple

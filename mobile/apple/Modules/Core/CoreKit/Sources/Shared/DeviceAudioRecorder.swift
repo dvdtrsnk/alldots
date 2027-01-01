@@ -4,8 +4,9 @@ import Foundation
 import UniformTypeIdentifiers
 
 /// The shared layer's `AudioRecorder` on the device microphone: an `AVAudioRecorder` that writes AAC into a file in the
-/// temporary folder. It decides nothing; when to ask, start, stop and upload is the Kotlin `RecorderViewModel`. Every
-/// call comes on the main thread.
+/// temporary folder. It decides nothing; when to ask, start, stop and upload is the Kotlin `RecorderViewModel`, and
+/// whose recording it holds is the Kotlin `Microphone`, which `DeviceServices` has over the one `DeviceAudioRecorder`
+/// of the process. Every call comes on the main thread.
 @MainActor
 final class DeviceAudioRecorder: NSObject {
 
@@ -32,7 +33,7 @@ extension DeviceAudioRecorder: @preconcurrency SharedSDK.AudioRecorder {
     }
 
     func start() -> Bool {
-        cancel()
+        guard recorder == nil else { return false }
         guard AudioSessionConfiguration.activate(recording: true) else { return false }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
