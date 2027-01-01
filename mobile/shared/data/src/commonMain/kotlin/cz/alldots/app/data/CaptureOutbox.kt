@@ -26,8 +26,8 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
-/** How long a capture the server refused waits before it is sent again. */
-private val REFUSED_CAPTURE_WAIT: Duration = 1.hours
+/** How long a capture or a kept recording the server refused waits before it is sent again. */
+internal val REFUSED_CAPTURE_WAIT: Duration = 1.hours
 
 private const val UNAUTHORIZED_STATUS = 401
 private const val CONFLICT_STATUS = 409
@@ -406,7 +406,11 @@ private fun ApiResponse.Failure.endOfRound(): DeliveryEnd? = when {
 }
 
 @OptIn(ExperimentalTime::class)
-private fun KeptCapture.isDue(now: Instant?): Boolean {
+private fun KeptCapture.isDue(now: Instant?): Boolean = isDue(nextAttemptAt, now)
+
+/** Whether what may be sent again at [nextAttemptAt] may be sent [now]; it may when either is unknown. */
+@OptIn(ExperimentalTime::class)
+internal fun isDue(nextAttemptAt: String?, now: Instant?): Boolean {
     val next = nextAttemptAt?.let(Instant::parseOrNull) ?: return true
     return now == null || now >= next
 }

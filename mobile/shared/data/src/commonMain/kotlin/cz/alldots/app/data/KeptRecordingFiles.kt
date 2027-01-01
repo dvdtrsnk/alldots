@@ -10,8 +10,8 @@ private const val NOTE_BYTES = ".bin"
 private const val HEADER_END = '\n'.code.toByte()
 
 /**
- * One take as `<id>.json` holds it, its bytes being in `<id>.bin` beside it. [space] and [eventId] are those it was made
- * at; a take with no [space] is the person's own and is sent to their own recordings.
+ * One take as `<id>.json` holds it, its bytes being in `<id>.bin` beside it. [space] and [eventId] are those it is sent
+ * to; a take with no [space] is the person's own and is sent to their own recordings.
  */
 @Serializable
 internal data class RecordingNote(
@@ -24,6 +24,8 @@ internal data class RecordingNote(
     val fileName: String,
     val mimeType: String,
     val recordedAt: String,
+    /** When a take the server refused may be sent next, `null` for one it did not refuse. */
+    val nextAttemptAt: String? = null,
 )
 
 /**
@@ -62,19 +64,20 @@ internal class KeptRecordingFiles(
     }
 
     /**
-     * The readable takes of [owner]. A `.bin` that has no note and is not one of [writing] gets the note of its first
-     * line written again, and a note that has no `.bin` is deleted; a note that cannot be read stays, and so do its
-     * bytes. [writing] is asked after the directory is listed, so it holds the id of every take whose bytes the listing
-     * saw being written.
+     * The readable takes of [owner] but for those of [held], the ids of the takes that a screen holds. A `.bin` that has
+     * no note and is not one of them gets the note of its first line written again, and a note that has no `.bin` is
+     * deleted; a note that cannot be read stays, and so do its bytes. [held] is asked once, after the directory is
+     * listed and before a note is read: a take is held from before its first byte until its screen wrote its last note,
+     * so it then names every listed take whose files a screen may still change.
      */
-    fun list(owner: String, writing: () -> Set<String>): List<RecordingNote> {
+    fun list(owner: String, held: () -> Set<String>): List<RecordingNote> {
         val names = listCacheDirectory("$root/$owner")
-        val open = writing()
+        val open = held()
         val noted = idsOf(names, NOTE_JSON)
         val kept = idsOf(names, NOTE_BYTES)
         (kept - noted - open).forEach { id -> header(owner, id)?.let { write(owner, it) } }
         (noted - kept).forEach { deleteCachePath(path(owner, it, NOTE_JSON)) }
-        val notes = (kept - (open - noted)).mapNotNull { read(owner, it) }
+        val notes = (kept - open).mapNotNull { read(owner, it) }
         return notes.sortedWith(compareBy<RecordingNote> { it.recordedAt }.thenBy { it.id })
     }
 

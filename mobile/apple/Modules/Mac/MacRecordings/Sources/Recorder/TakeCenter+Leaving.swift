@@ -108,11 +108,19 @@ extension TakeCenter: MacWorkKeeping {
         return true
     }
 
-    /// The session is over: nobody is left to send the recording for, and the next person must not get it.
+    /// The session is over: the recorder leaves the recording to this Mac, which keeps it for its person, and what
+    /// became of it is told. It is lost only when this Mac could not keep it or the microphone left no file.
     func sessionEnded() {
-        let isLost = hasWork
-        discard()
-        if isLost { tellLoss() }
+        guard let take else { return }
+        let hadRecording = hasWork
+        letGo()
+        take.store.send(.leave)
+        let left = take.store.currentState
+        if left.keptForItsPerson {
+            tellOnceKept(take)
+        } else if hadRecording, left.phase == .failed {
+            tellLoss()
+        }
     }
 
     // MARK: - Private

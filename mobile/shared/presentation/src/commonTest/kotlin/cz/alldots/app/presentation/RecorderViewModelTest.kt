@@ -402,7 +402,7 @@ class RecorderViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `closing the screen during a take cancels the microphone once`() = runTest(dispatcher) {
+    @Test fun `closing the screen during a take closes the microphone once`() = runTest(dispatcher) {
         val recorder = LoggedRecorder()
         val (vm, _) = viewModel(recorder)
         vm.onAction(RecorderAction.Start)
@@ -410,17 +410,17 @@ class RecorderViewModelTest : MainDispatcherTest() {
         runCurrent()
         vm.close()
         runCurrent()
-        assertEquals(listOf("permission", "start", "cancel"), recorder.log)
+        assertEquals(listOf("permission", "start", "stop", "delete:take.m4a"), recorder.log)
     }
 
-    @Test fun `closing the screen while paused also cancels the microphone`() = runTest(dispatcher) {
+    @Test fun `closing the screen while paused also closes the microphone`() = runTest(dispatcher) {
         val recorder = LoggedRecorder()
         val (vm, _) = viewModel(recorder)
         vm.onAction(RecorderAction.Start)
         vm.onAction(RecorderAction.Pause)
         vm.close()
         runCurrent()
-        assertEquals(listOf("permission", "start", "pause", "cancel"), recorder.log)
+        assertEquals(listOf("permission", "start", "pause", "stop", "delete:take.m4a"), recorder.log)
     }
 
     @Test fun `closing during the upload deletes the file without cancelling the microphone`() = runTest(dispatcher) {

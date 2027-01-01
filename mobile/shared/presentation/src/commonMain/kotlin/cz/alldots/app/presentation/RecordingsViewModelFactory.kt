@@ -18,8 +18,8 @@ import kotlin.native.HiddenFromObjC
  * Creates the recording, transcript and meeting screens, whose constructors are internal, for the SDK in the umbrella
  * module. Hidden from Objective-C and Swift so that the domain ports it takes stay out of the exported native API.
  * [microphone] is the process's, shared by every recorder of the app; the transcripts open at once take
- * turns on the device's speaker through [seats]. [signedIn] is the sign-in of now, and [keeper] keeps a recording whose
- * person is not signed in any more.
+ * turns on the device's speaker through [seats]. [signedIn] is the sign-in of now, and [keeper] keeps each
+ * recording until the server has it.
  */
 @OptIn(ExperimentalObjCRefinement::class)
 @HiddenFromObjC

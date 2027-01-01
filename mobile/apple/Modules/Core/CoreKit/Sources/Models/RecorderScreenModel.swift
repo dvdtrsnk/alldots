@@ -37,8 +37,8 @@ public struct RecorderState: Equatable, Sendable {
     public var canRetry: Bool
     /// The person can only read the space now and the recording goes to their own recordings; the recorder is idle.
     public var ownPlace: Bool
-    /// The recording belongs to the person who was signed in when it began, and the device keeps it until they are
-    /// again; the recorder is idle.
+    /// The recording belongs to the person who was signed in when it began and is not any more, and the device keeps it
+    /// until they are again; the recorder is idle.
     public var keptForItsPerson: Bool
 
     public init(
@@ -72,6 +72,9 @@ public enum RecorderAction: Equatable, Sendable {
     case stop
     /// Throws away the take or the file, also one on its way, and gives up a question for the microphone.
     case discard
+    /// Leaves the recording to the device at once, as the end of the screen does, and gives up a question for the
+    /// microphone. The state then says whether the device has it.
+    case leave
     case retry
     /// Sends the audio or video file at `path` as a recording.
     case importFile(path: String)

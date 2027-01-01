@@ -824,6 +824,12 @@ attendee's name in it and the Back of the Recordings screen ask first. What the 
 person deleted the event, does not ask. The recorder of these screens follows its state for as long as it lives, not
 from the screen's task, so that the question knows of a take while another screen covers the recorder's; its effects
 stay in the screen's task.
+Only the person throws a recording away. The device keeps each file before its upload starts (one it cannot keep is
+uploaded all the same and goes with its screen), and a screen that goes closes the microphone, ends an upload under way
+and leaves the kept file to `RecordingOutbox`, which sends it in the background to where it was made, or to the person's
+own recordings when it was still being recorded in a shared project or the project takes it no more.
+`RecorderAction.Leave` does the same for the Mac's `TakeCenter` at the end of a session
+(`docs/adr/2027-01-01-mobile-only-the-person-throws-a-recording-away.md`).
 A screen that stays open and only hides what belongs to an app module follows the other direction
 (`docs/adr/2026-12-12-mobile-a-screen-that-hides-the-entry-points-of-an-app-module-follows-the-enabled-list.md`):
 `AuthenticatedApi.enabledAppModules` emits the app modules the loaded list has on, and the empty set until a list is

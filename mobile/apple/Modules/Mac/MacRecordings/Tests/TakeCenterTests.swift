@@ -114,25 +114,6 @@ final class TakeCenterTests: XCTestCase {
         XCTAssertEqual(center.uploads, 0)
     }
 
-    func testTheEndOfTheSessionDropsTheRecordingAndSaysSo() async {
-        var losses = 0
-        let work = MacOpenWork()
-        let center = TakeCenter(openWork: work, tellLoss: { losses += 1 })
-        center.record(.noEvent, models: models)
-        await until { self.recorder.observations == 1 }
-        work.sessionEnded()
-        XCTAssertNil(center.take)
-        XCTAssertEqual(losses, 0, "nothing was recorded yet")
-
-        center.record(.noEvent, models: models)
-        await until { self.recorder.observations == 2 }
-        await publish(RecorderState(phase: .recording, busy: true), to: center)
-        work.sessionEnded()
-        XCTAssertNil(center.take)
-        XCTAssertEqual(recorder.actions.last, .discard)
-        XCTAssertEqual(losses, 1)
-    }
-
     func testOnlyARecordingThatWouldBeLostIsAskedAbout() {
         let cases: [(RecorderState, TakeQuestion.Kind?)] = [
             (RecorderState(), nil), (RecorderState(phase: .failed, problem: .permissionDenied), nil),

@@ -1,9 +1,9 @@
 ---
-status: accepted
+status: superseded
 date: 2026-12-30
 area: [mobile]
 supersedes: [2026-12-29-mobile-a-recording-outlives-the-loss-of-its-shared-project]
-superseded-by: null
+superseded-by: 2027-01-01-mobile-only-the-person-throws-a-recording-away
 ---
 
 # A recording outlives an event that moved or went

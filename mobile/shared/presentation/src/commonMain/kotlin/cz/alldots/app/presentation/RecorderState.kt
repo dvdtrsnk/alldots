@@ -27,7 +27,8 @@ enum class RecorderProblem {
  * last, from `0.0` to `1.0`; [failure] is why an upload failed, when [problem] is [RecorderProblem.UPLOAD_FAILED].
  * [ownPlace] says that the person can only read the space now and the recording goes to their own recordings; the
  * recorder is idle then, until the next action that changes it. [keptForItsPerson] says, in the same way, that the
- * person signed in is not the one who was when the recording began, and that the device keeps it for that one.
+ * device keeps the recording for the person who was signed in when it began, and that the session of then is over; after
+ * [RecorderAction.Leave] that holds also when the same person signed in again meanwhile.
  */
 data class RecorderState(
     val phase: RecorderPhase = RecorderPhase.IDLE,
@@ -63,6 +64,15 @@ sealed interface RecorderAction {
      * nobody answered.
      */
     data object Discard : RecorderAction
+
+    /**
+     * Does at once with the recording in hand what the end of the screen does: closes the microphone, ends an upload
+     * under way and leaves the recording to the device, which sends it. The recorder is idle then, with
+     * [RecorderState.keptForItsPerson] when the session it began with is over, or [RecorderPhase.FAILED] when there was
+     * no file or the device could not keep it. It gives up a question for the microphone as [Discard] does; without a
+     * recording in hand nothing else changes.
+     */
+    data object Leave : RecorderAction
 
     /**
      * After a failure: sends the kept file again, or starts a new take when there is no file. Only when
