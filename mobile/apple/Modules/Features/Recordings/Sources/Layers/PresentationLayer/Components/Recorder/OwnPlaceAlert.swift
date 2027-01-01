@@ -23,10 +23,7 @@ private struct RecordingEndAlerts: ViewModifier {
         content
             .alert(
                 Text("recorder.interrupted", bundle: .module),
-                isPresented: Binding(
-                    get: { isInterruptionDue && !question.isAsking },
-                    set: { shown in if !shown { interruption.close() } }
-                )
+                isPresented: $interruption.isShown(for: recorder, holdsItBack: question.isAsking)
             ) {
                 Button(role: .cancel) {} label: { Text("common.ok", bundle: .module) }
             }

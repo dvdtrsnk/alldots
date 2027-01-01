@@ -60,6 +60,7 @@ extension DeviceAudioRecorder: @preconcurrency SharedSDK.AudioRecorder {
 
     func pause() {
         readTime()
+        tellIfEnded()
         open?.isRunning = false
         open?.recorder.pause()
     }
@@ -89,16 +90,8 @@ extension DeviceAudioRecorder: @preconcurrency SharedSDK.AudioRecorder {
     }
 
     func level() -> Float {
-        guard let open else { return 0 }
-        let recorder = open.recorder
-        guard recorder.isRecording else {
-            // Told once this reading has returned: what follows a recording that ended must come after it.
-            if open.isRunning {
-                let end = open.end
-                Task { end.tell() }
-            }
-            return 0
-        }
+        tellIfEnded()
+        guard let recorder = open?.recorder, recorder.isRecording else { return 0 }
         recorder.updateMeters()
         // Average power is decibels from -160 to 0; a person's voice sits in the upper part of that range.
         let decibels = max(recorder.averagePower(forChannel: 0), Self.floorDecibels)
@@ -175,6 +168,14 @@ private extension DeviceAudioRecorder {
     func readTime() {
         guard let recorder = open?.recorder, recorder.isRecording else { return }
         open?.lastTime = recorder.currentTime
+    }
+
+    /// Tells of a recorder that should run and does not, once the call that noticed it has returned: what follows a
+    /// recording that ended must come after it.
+    func tellIfEnded() {
+        guard let open, open.isRunning, !open.recorder.isRecording else { return }
+        let end = open.end
+        Task { end.tell() }
     }
 
     /// Ends the recording in progress, if any, and lets go of who was to be told of its end.

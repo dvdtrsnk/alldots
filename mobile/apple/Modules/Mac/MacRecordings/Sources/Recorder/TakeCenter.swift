@@ -258,15 +258,23 @@ extension TakeCenter {
         )
     }
 
-    /// Shows a message once what is running now is over and the messages before it were closed.
+    /// Shows a message once what is running now is over and the messages before it were closed. The run loop opens it
+    /// and not the task, where an alert would hold up everything else on the main actor, also an upload under way.
     private static func show(_ title: String, _ message: String = "") {
         let before = shown
         shown = Task { @MainActor in
             await before?.value
-            let alert = NSAlert()
-            alert.messageText = title
-            alert.informativeText = message
-            alert.runModal()
+            await withCheckedContinuation { closed in
+                RunLoop.main.perform(inModes: [.common]) {
+                    MainActor.assumeIsolated {
+                        let alert = NSAlert()
+                        alert.messageText = title
+                        alert.informativeText = message
+                        alert.runModal()
+                    }
+                    closed.resume()
+                }
+            }
         }
     }
 }
