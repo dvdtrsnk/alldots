@@ -70,23 +70,6 @@ final class NoteEditorPageTests: XCTestCase {
         XCTAssertEqual(note.editor.state.blocks[0].runs, [NoteEditorRun("one"), NoteEditorRun("!", bold: true)])
     }
 
-    func testASubpageOfASharedNoteCarriesNoNamesOfThePagesAboveIt() {
-        let note = NoteEditorFixture("one")
-        let shell = RecordingMacNavigator()
-        var options = NoteEditorOptions()
-        options.trail = ["Home"]
-        options.title = "Day"
-        for spaceId in ["s", nil] {
-            options.spaceId = spaceId
-            note.editor.apply(options, navigator: shell.navigator)
-            note.editor.handle(.openPage(pageId: "p", title: "Trip", focusTitle: false))
-        }
-        XCTAssertEqual(shell.calls, [
-            .open(.note(itemId: "p", spaceId: "s"), .current),
-            .open(.note(itemId: "p", trail: ["Home", "Day"]), .current)
-        ])
-    }
-
     // MARK: - New subpages
     func testWhatIsTypedWhileASubpageIsMadeIsItsTitle() {
         let model = model([line])
@@ -294,6 +277,27 @@ final class NoteEditorPageTests: XCTestCase {
                 NoteMeta.line(wordCount: 3, lastEditedAt: instant(7_260, fraction)), "Edited 2 hours ago · 3 words"
             )
         }
+    }
+}
+
+// MARK: - Subpages of a shared note
+extension NoteEditorPageTests {
+
+    func testASubpageOfASharedNoteCarriesNoNamesOfThePagesAboveIt() {
+        let note = NoteEditorFixture("one")
+        let shell = RecordingMacNavigator()
+        var options = NoteEditorOptions()
+        options.trail = ["Home"]
+        options.title = "Day"
+        for spaceId in ["s", nil] {
+            options.spaceId = spaceId
+            note.editor.apply(options, navigator: shell.navigator)
+            note.editor.handle(.openPage(pageId: "p", title: "Trip", focusTitle: false))
+        }
+        XCTAssertEqual(shell.calls, [
+            .open(.note(itemId: "p", spaceId: "s"), .current),
+            .open(.note(itemId: "p", trail: ["Home", "Day"]), .current)
+        ])
     }
 }
 
