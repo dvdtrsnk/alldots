@@ -175,6 +175,9 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var offersReminder = true
     /// The move of the item to a project of another tenant.
     public var move = ItemMoveView()
+    /// The id the server keeps the item and its page under, which an occurrence gets when a change stores it; `nil`
+    /// until the item is read and for an occurrence that is not stored.
+    public var storedId: String?
 
     public init(
         phase: ItemDetailsPhase = .loading,
