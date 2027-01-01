@@ -19,11 +19,14 @@ class RestoreSubpagesTest {
 
         override suspend fun read(itemId: String): RepositoryResult<PageDocument> = error("unused")
 
+        override fun author(): String? = "me"
+
         override suspend fun replace(
             itemId: String,
             markdown: String,
             etag: String,
             base: String,
+            author: String?,
         ): RepositoryResult<PageWrite> = error("unused")
 
         override suspend fun info(itemId: String): RepositoryResult<NotePageInfo> = error("unused")

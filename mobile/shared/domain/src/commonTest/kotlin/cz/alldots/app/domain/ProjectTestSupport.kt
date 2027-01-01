@@ -103,7 +103,9 @@ class RecordingWrites(
     override suspend fun unlinkValue(itemId: String, propertyKey: String) = notAsked()
     override suspend fun relinkValue(itemId: String, propertyKey: String) = notAsked()
     override suspend fun delete(itemId: String) = notAsked()
-    override suspend fun replacePage(itemId: String, markdown: String, etag: String, base: String) = notAsked()
+    override fun author(): String? = notAsked()
+    override suspend fun replacePage(itemId: String, markdown: String, etag: String, base: String, author: String?) =
+        notAsked()
     override suspend fun upload(filename: String, mimeType: String, bytes: ByteArray, attachTo: Pair<String, String>?) =
         notAsked()
     override suspend fun addOption(property: CollectionProperty, label: String) = notAsked()

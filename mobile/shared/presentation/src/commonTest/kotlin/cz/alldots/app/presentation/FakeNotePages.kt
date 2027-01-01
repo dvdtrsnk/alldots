@@ -26,6 +26,10 @@ class FakeNotePages : NotePageRepository {
 
     /** The Markdown each replacement said it was edited from, in order. */
     val bases = mutableListOf<String>()
+
+    /** The account signed in, and the author each replacement named. */
+    var signedIn: String? = "me"
+    val authors = mutableListOf<String?>()
     var failing: String? = null
 
     /** The way to each page that is a subpage. */
@@ -88,13 +92,17 @@ class FakeNotePages : NotePageRepository {
         return if (itemId in gone) RepositoryResult.Failure(FailureKind.NOT_FOUND) else document
     }
 
+    override fun author(): String? = signedIn
+
     override suspend fun replace(
         itemId: String,
         markdown: String,
         etag: String,
         base: String,
+        author: String?,
     ): RepositoryResult<PageWrite> {
         bases += base
+        authors += author
         replaceHold?.await()
         if (offline) {
             kept[itemId] = markdown
@@ -162,12 +170,15 @@ class FakeNotePages : NotePageRepository {
             put("p1", "${markdown["p1"]}\n\n$links")
         }
 
+    /** When set, a rename is made at once but answered only once it completes, as a slow server does. */
+    var renameGate: CompletableDeferred<Unit>? = null
+
     /** The title each rename was said to be made over. */
     val renamedOver = mutableListOf<String?>()
 
     override suspend fun rename(pageItemId: String, title: String, over: String?): RepositoryResult<Unit> {
         renamedOver += over
-        return answer("rename $pageItemId $title") { }
+        return answer("rename $pageItemId $title") { }.also { renameGate?.await() }
     }
 
     private fun blocks(itemId: String) = NoteDocument.read(markdown[itemId].orEmpty()) { "x" }

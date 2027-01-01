@@ -140,11 +140,12 @@ internal class NoteSubpageFlow(
         val own = askedTitle ?: ownTitle()
         if (!host.state.titleEditable || title == own) return
         askedTitle = title
+        val author = pages.author()
         store.otherWrites.launch {
             val before = ownTitle()
             val began = typedOver ?: own
             val shown = failedTitle?.takeIf { it.first == began && before != began }?.second ?: began
-            val renamed = answer { pages.rename(itemId, title, over = shown) }
+            val renamed = answer { pages.writtenBy(author) { pages.rename(itemId, title, over = shown) } }
             if (askedTitle == title) askedTitle = null
             when (renamed) {
                 is Answer.Rejected -> {
@@ -153,7 +154,7 @@ internal class NoteSubpageFlow(
                 }
                 is Answer.Done -> {
                     failedTitle = null
-                    undo?.renamed(itemId, before, title)
+                    undo?.renamed(itemId, before, title, author)
                     host.update {
                         val own = it.path.lastOrNull()?.copy(title = title)
                         it.copy(title = title, path = it.path.dropLast(1) + listOfNotNull(own))

@@ -20,7 +20,8 @@ import kotlinx.coroutines.sync.withLock
  * refuses it, and is not overwritten.
  *
  * Saves run one after another in a scope of their own, which closing the ViewModel does not cancel; once it is closed
- * their answers change nothing. Only the answer of the last save given is shown.
+ * their answers change nothing. Only the answer of the last save given is shown. A save is made for the account
+ * signed in when it was given, so one that waited while another person signed in is not written as theirs.
  */
 internal class ItemPageFlow(
     private val host: FlowHost<ItemState, ItemEffect>,
@@ -38,8 +39,11 @@ internal class ItemPageFlow(
     /** Whether a reread was asked for while a save ran; the page is read once it is answered. */
     private var missed = false
 
-    /** The draft that neither the server nor the device took; trying again saves it. */
-    private var unsent: ItemAction.Page.Save? = null
+    /** The draft that nobody is known to have taken, neither the server nor the device; trying again saves it. */
+    private var unsent: GivenSave? = null
+
+    /** A draft with the account that gave it, which trying again keeps. */
+    private class GivenSave(val draft: ItemAction.Page.Save, val author: String?)
 
     fun handle(action: ItemAction.Page) {
         when (action) {
@@ -51,7 +55,7 @@ internal class ItemPageFlow(
     /** Reads the page, or saves the draft that is still only here; nothing happens while a save runs. */
     fun load() {
         if (saves > 0) return
-        unsent?.let(::save) ?: read()
+        unsent?.let { save(it.draft, it.author) } ?: read()
     }
 
     /**
@@ -95,25 +99,27 @@ internal class ItemPageFlow(
         }
     }
 
-    private fun save(draft: ItemAction.Page.Save) {
+    private fun save(draft: ItemAction.Page.Save, author: String? = writes.author()) {
         unsent = null
         job?.cancel()
         saves++
         host.update { it.copy(page = it.page.copy(status = PageStatus.SAVING)) }
         writer.launch {
             writing.withLock {
-                val answered = answer { writes.replacePage(itemId, draft.markdown, draft.version, draft.base) }
+                val answered =
+                    answer { writes.replacePage(itemId, draft.markdown, draft.version, draft.base, author) }
                 saves--
                 // A save that waits holds the newer draft, and its answer is the one to show.
-                if (saves == 0 && host.scope.isActive) saved(draft, answered)
+                if (saves == 0 && host.scope.isActive) saved(GivenSave(draft, author), answered)
             }
         }
     }
 
-    private fun saved(draft: ItemAction.Page.Save, answered: Answer<PageWrite>) {
+    private fun saved(save: GivenSave, answered: Answer<PageWrite>) {
+        val draft = save.draft
         when (answered) {
             is Answer.Rejected -> {
-                if (answered.kind == FailureKind.UNAVAILABLE) unsent = draft
+                if (answered.kind == FailureKind.UNAVAILABLE) unsent = save
                 failed(answered.kind)
             }
             is Answer.Done -> when (val written = answered.value) {
@@ -124,7 +130,7 @@ internal class ItemPageFlow(
                 PageWrite.Conflict -> if (writes.keepsPages) {
                     read()
                 } else {
-                    unsent = draft
+                    unsent = save
                     failed(FailureKind.REJECTED)
                 }
             }

@@ -66,10 +66,23 @@ interface NotePageRepository {
     suspend fun read(itemId: String): RepositoryResult<PageDocument>
 
     /**
+     * Names the account signed in now, `null` when nobody is: what is written later for the person who wrote it is
+     * handed over with this name. Signing in again gives another name, also to the same person.
+     */
+    fun author(): String?
+
+    /**
      * Replaces the page with [markdown], edited from [base] (the Markdown last read or written), when [etag] is still
      * its version; otherwise [PageWrite.Conflict], or the merge or the kept change that [PageWrite] describes.
+     * A text of another [author] than the account signed in once its turn comes is neither sent nor kept, and fails.
      */
-    suspend fun replace(itemId: String, markdown: String, etag: String, base: String): RepositoryResult<PageWrite>
+    suspend fun replace(
+        itemId: String,
+        markdown: String,
+        etag: String,
+        base: String,
+        author: String? = author(),
+    ): RepositoryResult<PageWrite>
 
     suspend fun info(itemId: String): RepositoryResult<NotePageInfo>
 

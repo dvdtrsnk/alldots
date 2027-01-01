@@ -163,6 +163,40 @@ class ItemPageSaveTest : MainDispatcherTest() {
         assertEquals(2, finished)
     }
 
+    @Test fun `a save that waited is made for the account that gave it`() = runTest(dispatcher) {
+        val vm = open()
+        val first = CompletableDeferred<Unit>()
+        fake.replacePageAnswer = {
+            first.await()
+            RepositoryResult.Content(PageWrite.Saved("e1"))
+        }
+        send(vm, DRAFT)
+        send(vm, ItemAction.Page.Save("more", "e1", "mine"))
+        vm.close()
+        fake.signedIn = "other"
+        first.complete(Unit)
+        runCurrent()
+        assertEquals(listOf<String?>("me", "me"), fake.pageAuthors)
+    }
+
+    @Test fun `trying again saves a draft for the account that gave it`() = runTest(dispatcher) {
+        val vm = open()
+        fake.replacePageAnswer = { failure(FailureKind.UNAVAILABLE) }
+        send(vm, DRAFT)
+        fake.signedIn = "other"
+        send(vm, ItemAction.Page.Reload)
+        assertEquals(listOf<String?>("me", "me"), fake.pageAuthors)
+        vm.close()
+    }
+
+    @Test fun `a screen still open after a new sign-in saves for the new one`() = runTest(dispatcher) {
+        val vm = open()
+        fake.signedIn = "me again"
+        send(vm, DRAFT)
+        assertEquals(listOf<String?>("me again"), fake.pageAuthors)
+        vm.close()
+    }
+
     @Test fun `a change that arrives while the page is saved is read after the answer`() = runTest(dispatcher) {
         val vm = open()
         val write = CompletableDeferred<Unit>()

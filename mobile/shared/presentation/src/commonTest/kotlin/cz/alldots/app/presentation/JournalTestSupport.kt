@@ -51,11 +51,14 @@ class FakeJournalRepository : JournalRepository {
 
     override suspend fun page(itemId: String): RepositoryResult<PageDocument> = onPage(itemId)
 
+    override fun author(): String? = "me"
+
     override suspend fun replacePage(
         itemId: String,
         markdown: String,
         etag: String,
         base: String,
+        author: String?,
     ): RepositoryResult<PageWrite> {
         replaced += Triple(itemId, markdown, etag)
         return onReplace(itemId, markdown, etag)

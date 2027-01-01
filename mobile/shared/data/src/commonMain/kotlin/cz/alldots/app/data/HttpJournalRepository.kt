@@ -58,13 +58,22 @@ class HttpJournalRepository(private val api: AuthenticatedApi) : JournalReposito
             }
         }
 
+    override fun author(): String? = api.session()?.let(::accountKey)
+
     override suspend fun replacePage(
         itemId: String,
         markdown: String,
         etag: String,
         base: String,
-    ): RepositoryResult<PageWrite> =
-        pages?.write(itemId, markdown, etag, base, api.spaceId) ?: when (
+        author: String?,
+    ): RepositoryResult<PageWrite> = when {
+        pages != null -> pages.write(itemId, markdown, etag, base, api.spaceId, author)
+        author != author() -> RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
+        else -> replaced(itemId, markdown, etag)
+    }
+
+    private suspend fun replaced(itemId: String, markdown: String, etag: String): RepositoryResult<PageWrite> =
+        when (
             val response = api.send(
                 HttpMethod.Put,
                 pagePath(itemId),

@@ -29,5 +29,11 @@ does for the note editor.
 ## Consequences
 
 - Leaving an item right after "Save" keeps the draft.
-- A save that fails after the screen closed shows nothing to anyone. Where the device keeps the offline set, it holds
-  the text of a save the server could not take; otherwise, or when the device could not keep it, the text is gone.
+- A save that fails after the screen closed shows nothing on a screen of the item. Where the device keeps the offline
+  set, it holds the text of a save the server could not take, and lists the text of an item that is gone or that the
+  person may only read among the refused changes; otherwise, or when the device could not keep it, the text is gone.
+- A save can wait past a sign-out. It names the account signed in when it was given, and a write of a page is made only
+  while that account is signed in: for the next one it is neither sent nor kept. The same holds for what is typed in
+  the note editor.
+  A text that waited is gone then once its screen is closed, as is everything else signing out removes, also when the
+  same person signs in again.

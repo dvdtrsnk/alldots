@@ -32,8 +32,10 @@ import kotlinx.coroutines.sync.withLock
  * written anew; the others keep the Markdown lines they were read from.
  *
  * Writes run in a scope of their own, which closing the ViewModel does not cancel: a write already sent finishes, and
- * a change still waiting for its pause when the ViewModel closes is written then.
+ * a change still waiting for its pause when the ViewModel closes is written then. It is written for the
+ * account signed in when it was typed: once another person signed in, it is not written as theirs.
  */
+@Suppress("TooManyFunctions") // The one writer of the note's blocks: each way they change is a function.
 internal class NotePageStore(
     private val host: FlowHost<NoteEditorState, NoteEditorEffect>,
     private val source: NoteEditorSource,
@@ -69,6 +71,9 @@ internal class NotePageStore(
     val heldPageIds: Set<String>
         get() = NoteDocument.pageIds(saved) intersect NoteDocument.pageIds(writing ?: saved)
     private var origin = NoteSource.NONE
+
+    /** The account the text the server does not hold was typed for. */
+    private var author: String? = null
 
     /** Whether the server holds no block of the page yet: it shows its blocks only once a write put them there. */
     private var serverBlank = true
@@ -162,6 +167,17 @@ internal class NotePageStore(
      * a write of such changes alone is not stored in the undo center, which holds the write of the edit already.
      */
     fun change(next: List<NoteBlock>, isReplay: Boolean = false) {
+        typed()
+        show(next, isReplay)
+    }
+
+    /** Notes who is typing. What is added to a text that was not written yet belongs to the author of that text. */
+    private fun typed() {
+        if (host.state.saving || refused != null || NoteDocument.markdown(blocks, origin) != saved) return
+        author = repositories.pages.author()
+    }
+
+    private fun show(next: List<NoteBlock>, isReplay: Boolean) {
         blocks = next
         if (!isReplay) edited = true
         generation++
@@ -187,6 +203,7 @@ internal class NotePageStore(
      * `null` when that failed.
      */
     suspend fun persisted(): String? {
+        typed()
         waitJob?.cancel()
         return if (writer.async { persist(ensurePage = true) }.await()) itemId else null
     }
@@ -242,7 +259,7 @@ internal class NotePageStore(
         }
         if (typedSince != null && typed != typedSince) {
             val merged = NoteDocument.parse(NoteMerge.merge(typedSince, typed, saved), newId)
-            change(NoteMerge.adopt(before, merged).blocks)
+            show(NoteMerge.adopt(before, merged).blocks, isReplay = false)
         }
     }
 
@@ -268,6 +285,7 @@ internal class NotePageStore(
     }
 
     private suspend fun write(markdown: String): Boolean {
+        val typedBy = author
         val id = itemId ?: created()
         val token = etag
         val before = saved
@@ -276,7 +294,7 @@ internal class NotePageStore(
         val center = undo.takeIf { hadEdits }
         edited = false
         // What the server, or the device until the server can be reached, holds now; `null` when nothing was written.
-        val holds = when (val answered = answer { repositories.pages.replace(id, markdown, token, base) }) {
+        val holds = when (val answered = answer { repositories.pages.replace(id, markdown, token, base, typedBy) }) {
             is Answer.Rejected -> {
                 host.update { it.failed(answered.kind) }
                 null
@@ -288,7 +306,7 @@ internal class NotePageStore(
                 }
                 is PageWrite.Saved -> {
                     etag = written.etag
-                    center?.written(id, before, markdown)
+                    center?.written(id, before, markdown, typedBy)
                     markdown
                 }
                 is PageWrite.Refused -> {
@@ -297,7 +315,7 @@ internal class NotePageStore(
                     null
                 }
                 PageWrite.Kept -> {
-                    center?.written(id, before, markdown)
+                    center?.written(id, before, markdown, typedBy)
                     markdown
                 }
                 is PageWrite.Merged -> {
@@ -306,7 +324,7 @@ internal class NotePageStore(
                     blocks = read.blocks
                     origin = read.source
                     host.update { it.copy(blocks = blocks.toEditor(), wordCount = NoteDocument.wordCount(blocks)) }
-                    center?.written(id, before, markdown)
+                    center?.written(id, before, markdown, typedBy)
                     written.markdown
                 }
             }
@@ -333,7 +351,10 @@ internal class NotePageStore(
     private suspend fun created(): String? {
         val period = (source as? NoteEditorSource.Journal)?.let { JournalPeriod(it.kind.toType(), it.period) }
             ?: return null
-        val document = when (val made = answer { repositories.journal.ensurePage(period) }) {
+        val answered = answer {
+            repositories.pages.writtenBy(author) { repositories.journal.ensurePage(period) }
+        }
+        val document = when (val made = answered) {
             is Answer.Rejected -> made
             is Answer.Done -> reads.document(made.value, "", null)
         }

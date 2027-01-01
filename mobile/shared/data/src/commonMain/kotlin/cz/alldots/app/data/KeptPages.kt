@@ -478,15 +478,22 @@ class OfflinePages internal constructor(
         }
     }
 
+    /**
+     * Writes [markdown] for its [author], the account that was signed in when the person wrote it. A write waits for
+     * its turn, and the person may have signed out and another one in by then: the text is then dropped, as nothing of
+     * it may reach the pages or the session of the other account, and signing out removed those of the author.
+     */
     internal suspend fun write(
         itemId: String,
         markdown: String,
         etag: String,
         base: String,
         asked: String?,
+        author: String? = sender()?.account(),
     ): RepositoryResult<PageWrite> = lock.withLock {
         val sender = sender()
-        val account = sender?.account() ?: return@withLock RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
+        val account = sender?.account()?.takeIf { it == author }
+            ?: return@withLock RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
         repeat(MAX_FOLLOWED_MOVES + 1) {
             val written = writtenNow(account, sender, itemId, PageDocument(markdown, etag, base), asked)
             if (written != null) return@withLock written
@@ -690,6 +697,10 @@ private class PageSync(
         }
     }
 
+    /** Sends [request] for [account]; one held back as another account is signed in says nothing about the server. */
+    private suspend fun QueueSender.ask(account: String, request: ApiRequest): ApiResponse =
+        sendAs(account, request).also { if (account() == account) state.answered(it) }
+
     /** Reads the server's page of [itemId], which becomes the base; [kept] answers when the server cannot. */
     suspend fun fetched(
         account: String,
@@ -702,8 +713,7 @@ private class PageSync(
         val sentAt = state.locked { state.freshness.signal }
         val clears = store.clearedNow(space)
         val place = placeOf(itemId, space)
-        val response = sender.send(readOf(itemId, space))
-        state.answered(response)
+        val response = sender.ask(account, readOf(itemId, space))
         val to = place.after(response)
         if (to != space && followed < MAX_FOLLOWED_MOVES) {
             store.pages.relocate(account, listOf(itemId), space, to)
@@ -772,7 +782,7 @@ private class PageSync(
         val request = writeOf(page, text, etag)
         val sentAt = state.locked { state.freshness.signal }
         val place = placeOf(page.itemId, page.space)
-        val answer = writing.sender.send(request).also { state.answered(it) }
+        val answer = writing.sender.ask(writing.account, request)
         val now = placeOf(page.itemId, page.space).known
         return when {
             answer is ApiResponse.Success -> saved(writing.account, page, sent, answer, sentAt)
@@ -841,8 +851,7 @@ private class PageSync(
     /** Reads the server's text of [page] and merges [sent] with it against the base; it becomes the new base. */
     private suspend fun rebased(writing: PageWriting, page: KeptPage, sent: SentText, followed: Int = 0): Attempt {
         val place = placeOf(page.itemId, page.space)
-        val remote = writing.sender.send(readOf(page.itemId, page.space))
-        state.answered(remote)
+        val remote = writing.sender.ask(writing.account, readOf(page.itemId, page.space))
         val to = place.after(remote)
         if (to != page.space) {
             return if (followed < MAX_FOLLOWED_MOVES) rebasedThere(writing, page, to, followed) else Attempt.Waits

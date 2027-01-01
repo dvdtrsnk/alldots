@@ -78,6 +78,16 @@ class MergedCollectionWritesTest {
         assertFalse(world().writes.keepsPages)
     }
 
+    @Test fun `a page is written only for its author where the item is`() = runTest {
+        val world = world()
+        suspend fun write(author: String?) = world.writes.replacePage("child", "Mine", "\"v1\"", "Old", author)
+
+        assertEquals(RepositoryResult.Failure(FailureKind.UNAUTHORIZED), write("someone else"))
+        assertEquals(emptyList(), world.sent())
+        write(world.writes.author())
+        assertEquals(listOf("s1 PUT /api/items/child/page.md"), world.sent().map { it.first })
+    }
+
     @Test fun `the answer of a write names its projects as a list does`() = runTest {
         val space = Tenant.Space("s1") as Tenant
         val root = Ref("root", "projects", space = "s1")
