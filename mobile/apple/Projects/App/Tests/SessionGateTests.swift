@@ -43,12 +43,12 @@ final class SessionGateTests: XCTestCase {
         session.publish(.signedIn(Self.user(signIn: "first", role: "admin")))
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(seen.apps, 1, "The same sign-in must keep its app")
-        XCTAssertEqual(seen.clearings, 0)
+        XCTAssertEqual(seen.cleared, [])
 
         session.publish(.signedIn(Self.user(signIn: "second")))
         try await eventually { seen.apps == 2 }
         XCTAssertEqual(seen.apps, 2)
-        XCTAssertEqual(seen.clearings, 1)
+        XCTAssertEqual(seen.cleared, ["first"])
         XCTAssertEqual(seen.signInScreens, 0)
     }
 
@@ -63,7 +63,8 @@ final class SessionGateTests: XCTestCase {
         /// How many sign-in screens ran the task of their appearance.
         var signInScreens = 0
         var apps = 0
-        var clearings = 0
+        /// The sign-ins whose content was cleared up after.
+        var cleared: [String?] = []
     }
 
     @MainActor
@@ -72,8 +73,8 @@ final class SessionGateTests: XCTestCase {
             Text(verbatim: "Signed in").task { seen.apps += 1 }
         } signedOut: {
             Text(verbatim: "Signed out").task { seen.signInScreens += 1 }
-        } clearUp: {
-            seen.clearings += 1
+        } clearUp: { ended in
+            seen.cleared.append(ended)
         }
     }
 }

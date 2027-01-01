@@ -39,6 +39,26 @@ final class AppNotificationsSessionTests: XCTestCase {
         XCTAssertEqual(service.preferenceRuns, [.removal])
     }
 
+    /// A second window learns late that its session ended, when another window shows the next one already.
+    @MainActor
+    func testASessionThatEndedLeavesWhatTheNextOneHoldsAlone() async {
+        let (notifications, service, _) = AppNotificationsTests.make(authorized: true)
+        notifications.signedIn(as: "first", signIn: "s1")
+        await notifications.signedOut(of: "s1")
+        XCTAssertEqual(service.preferenceRuns, [.removal])
+        notifications.signedIn(as: "second", signIn: "s2")
+
+        await notifications.signedOut(of: "s1")
+
+        XCTAssertFalse(notifications.isSignedOut)
+        XCTAssertEqual(service.alarmRuns, [.removal])
+        XCTAssertEqual(service.preferenceRuns, [.removal])
+
+        await notifications.signedOut(of: "s2")
+        XCTAssertTrue(notifications.isSignedOut)
+        XCTAssertEqual(service.preferenceRuns, [.removal, .removal])
+    }
+
     @MainActor
     func testARunOfTheEndedSessionIsFinishedBeforeItsRemindersAreRemoved() async throws {
         let (notifications, service, center) = AppNotificationsTests.make(authorized: true)

@@ -7,7 +7,7 @@ import SwiftUI
 /// which it hands to the app's content.
 ///
 /// The app's content belongs to one sign-in. When the state goes from one to another, also of the same person and
-/// without a signed-out state between them, the content of the first is gone and `clearUp` has run before that of the
+/// without a signed-out state between them, the content of the first is gone and `clearUp` has begun before that of the
 /// next is made.
 struct SessionGate<SignedIn: View, SignedOut: View>: View {
 
@@ -15,7 +15,7 @@ struct SessionGate<SignedIn: View, SignedOut: View>: View {
     @StateObject private var viewModel: SessionViewModel
     private let signedIn: (SessionUser) -> SignedIn
     private let signedOut: () -> SignedOut
-    private let clearUp: @MainActor () async -> Void
+    private let clearUp: @MainActor (_ ended: String?) async -> Void
 
     // MARK: - State
     /// The sign-in whose content was shown last, until what it left is cleared up.
@@ -26,13 +26,14 @@ struct SessionGate<SignedIn: View, SignedOut: View>: View {
 
     // MARK: - Init
     /// `viewModel` runs once per gate, when SwiftUI creates the state object. `clearUp` removes what the content of an
-    /// ended session leaves behind; it runs once that content is gone, and also when the gate shows the sign-in form
-    /// without having shown any. The next content waits for it only up to its first suspension.
+    /// ended session leaves behind and is given the name of its sign-in. It runs once that content is gone, and with
+    /// nil when the gate shows the sign-in form without having shown any. The next content waits for it only up to its
+    /// first suspension.
     init(
         viewModel: @autoclosure @escaping () -> SessionViewModel,
         @ViewBuilder signedIn: @escaping (SessionUser) -> SignedIn,
         @ViewBuilder signedOut: @escaping () -> SignedOut,
-        clearUp: @escaping @MainActor () async -> Void
+        clearUp: @escaping @MainActor (_ ended: String?) async -> Void
     ) {
         _viewModel = StateObject(wrappedValue: viewModel())
         self.signedIn = signedIn
@@ -71,8 +72,9 @@ private extension SessionGate {
 
     /// The wait goes on once this suspends or ends: the next content is made in a later update of the view.
     func endShown() async {
+        let ended = shown
         shown = nil
-        await clearUp()
+        await clearUp(ended)
     }
 
     @ViewBuilder var content: some View {
@@ -107,5 +109,5 @@ private extension SessionGate {
         Text(verbatim: "Signed in")
     } signedOut: {
         Text(verbatim: "Signed out")
-    } clearUp: {}
+    } clearUp: { _ in }
 }
