@@ -84,7 +84,8 @@ note says and by the rules of `RecordingUpload`:
 - `recording_linked_elsewhere` means that the server has the recording.
 - No answer, an unavailable server, a `401` and a request held back because the session changed end the round. They say
   nothing of the event, and the note stays as it is.
-- `recording_busy` leaves the take for the next round, as the same recording may be taken at once.
+- `recording_busy` means that another request holds the recording or its event for a moment. The take stays as it is and
+  goes with the next round, without a wait; the answer itself starts none, and the round goes on with the next one.
 - Any other refusal, such as a file that is too large, keeps the take on the device for an hour before it is sent again
   (`REFUSED_CAPTURE_WAIT`), and the round goes on with the next one.
 - A take that is to be the person's own although its note could not be written so is remembered in the process, and each

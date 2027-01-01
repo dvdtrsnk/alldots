@@ -272,6 +272,31 @@ class RecordingOutboxTest {
         assertEquals(0, device.kept(), "$inSpace")
     }
 
+    @Test fun `a take the server is busy with goes with the next round and the ones behind it do not wait`() =
+        eachPlace { inSpace, place ->
+            val device = device().apply { signIn("ann") }
+            device.upload = {
+                if (it.bytes == "audio-1") HttpStatusCode.Conflict to BUSY else HttpStatusCode.Created to "{}"
+            }
+            device.take(inSpace).leave()
+            device.take(inSpace).leave()
+            device.round()
+            assertEquals(1, device.sent.count { it.bytes == "audio-2" }, "$inSpace")
+            assertEquals(1, device.kept(), "$inSpace")
+
+            // The take that was sent signals a change as well. After that nothing does, so nothing is sent.
+            val before = device.sent.size
+            advanceTimeBy(2.hours)
+            assertEquals(before, device.sent.size, "$inSpace")
+
+            // The clock of the outbox stands still, so no wait has passed.
+            device.upload = { HttpStatusCode.Created to "{}" }
+            device.round()
+            assertEquals(before + 1, device.sent.size, "$inSpace")
+            assertEquals(SentTake("ann", place, EVENT, "audio-1"), device.sent.last(), "$inSpace")
+            assertEquals(0, device.kept(), "$inSpace")
+        }
+
     @Test fun `a take is not sent over and over while the server is unavailable or busy`() = eachPlace { inSpace, _ ->
         for (answer in listOf(HttpStatusCode.InternalServerError to "{}", HttpStatusCode.Conflict to BUSY)) {
             val device = device().apply { signIn("ann") }
