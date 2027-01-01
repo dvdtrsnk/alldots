@@ -8,7 +8,6 @@ import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -117,18 +116,24 @@ class ItemViewModelChangesTest : MainDispatcherTest() {
             vm.close()
         }
 
-    /** An item whose first read is still out when [changes] reports a change; the read after it gets [second]. */
+    /** An item whose first read is out when [changes] reports a change, and is refused; the read after it gets [second]. */
     private suspend fun TestScope.itemReadWhileAChangeArrives(
         changes: MutableSharedFlow<Unit>,
         second: () -> RepositoryResult<CollectionItem>,
     ): ItemViewModel {
-        fake.itemAnswer = { awaitCancellation() }
+        val gate = CompletableDeferred<Unit>()
+        fake.itemAnswer = {
+            gate.await()
+            failure(FailureKind.REJECTED)
+        }
         fake.pageAnswer = { RepositoryResult.Content(PageContent("First", "e1")) }
         val vm = CollectionViewModelFactory(fake, fake, changes).itemViewModel("p1", "projects")
         runCurrent()
-        assertEquals(ItemPhase.LOADING, vm.state.value.phase)
         fake.itemAnswer = { second() }
         changes.emit(Unit)
+        runCurrent()
+        assertEquals(ItemPhase.LOADING, vm.state.value.phase)
+        gate.complete(Unit)
         runCurrent()
         return vm
     }

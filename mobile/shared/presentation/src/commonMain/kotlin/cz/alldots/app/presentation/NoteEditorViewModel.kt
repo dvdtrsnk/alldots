@@ -107,11 +107,9 @@ class NoteEditorViewModel internal constructor(
         }
         // Also after a reconnect (which raises every topic) and for a Journal period whose page another device made.
         // A page that could not be reached when the note opened is read as if it opened now.
-        viewModelScope.launch {
-            itemChanges.collect {
-                checkRecord()
-                if (state.value.failure == FailureKind.UNAVAILABLE) store.load() else store.reread()
-            }
+        reloadOnChanges(itemChanges, reading = { store.reading }) {
+            checkRecord()
+            if (state.value.failure == FailureKind.UNAVAILABLE) store.load() else store.reread()
         }
     }
 

@@ -50,7 +50,7 @@ class ProfileViewModel internal constructor(
     private var sharedTrash = 0
 
     init {
-        reloadOnChanges(changes) { load(quietly = true) }
+        reloadOnChanges(changes, reading = { loadJob }) { load(quietly = true) }
         offline.status
             .map { it.waiting }
             .distinctUntilChanged()

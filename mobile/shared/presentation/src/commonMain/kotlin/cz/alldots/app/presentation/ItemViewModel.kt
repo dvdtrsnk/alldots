@@ -151,7 +151,7 @@ class ItemViewModel internal constructor(
             update { s -> s.copy(fields = fieldsOf(s.fields)) }
         }
         followRole(access) { update { it } }
-        reloadOnChanges(changes) { onAction(ItemAction.Refresh) }
+        reloadOnChanges(changes, reading = { loadJob }) { onAction(ItemAction.Refresh) }
         access?.let { followRecordRefusals(it) }
         finishWhenSwitchedOff(
             switchedOff,

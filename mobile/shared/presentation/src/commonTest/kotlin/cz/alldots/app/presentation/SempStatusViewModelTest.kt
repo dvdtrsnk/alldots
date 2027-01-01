@@ -497,7 +497,7 @@ class SempStatusViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `a change that cuts in on the first read that then fails ends in that failure and not in the loading`() =
+    @Test fun `a change during the first read that then fails ends in that failure and not in the loading`() =
         runTest(dispatcher) {
             val changes = MutableSharedFlow<Unit>()
             val fake = FakeSempStatusRepository(reportAnswer = sempFailure(FailureKind.UNAVAILABLE))
@@ -510,17 +510,17 @@ class SempStatusViewModelTest : MainDispatcherTest() {
 
             changes.emit(Unit)
             runCurrent()
+            assertEquals(1, fake.reportCalls)
+            gate.complete(Unit)
+            runCurrent()
 
             assertEquals(2, fake.reportCalls)
             assertEquals(SempStatusPhase.ERROR, vm.state.value.phase)
             assertEquals(FailureKind.UNAVAILABLE, vm.state.value.failure)
-            gate.complete(Unit)
-            runCurrent()
-            assertEquals(SempStatusPhase.ERROR, vm.state.value.phase)
             vm.close()
         }
 
-    @Test fun `a change that cuts in on a retry that then fails ends in that failure and not in the loading`() =
+    @Test fun `a change during a retry that then fails ends in that failure and not in the loading`() =
         runTest(dispatcher) {
             val changes = MutableSharedFlow<Unit>()
             val fake = FakeSempStatusRepository(reportAnswer = sempFailure(FailureKind.UNAVAILABLE))
@@ -528,13 +528,16 @@ class SempStatusViewModelTest : MainDispatcherTest() {
             runCurrent()
             assertEquals(SempStatusPhase.ERROR, vm.state.value.phase)
 
-            fake.holdNextReport = CompletableDeferred()
+            val gate = CompletableDeferred<Unit>()
+            fake.holdNextReport = gate
             vm.onAction(SempStatusAction.Retry)
             runCurrent()
             assertEquals(SempStatusPhase.LOADING, vm.state.value.phase)
 
             fake.reportAnswer = sempFailure(FailureKind.REJECTED)
             changes.emit(Unit)
+            runCurrent()
+            gate.complete(Unit)
             runCurrent()
 
             assertEquals(3, fake.reportCalls)
@@ -584,11 +587,13 @@ class SempStatusViewModelTest : MainDispatcherTest() {
             assertEquals(SempStatusPhase.ERROR, vm.state.value.phase)
             assertNull(vm.state.value.failure)
 
-            fake.holdNextReport = CompletableDeferred()
+            val gate = CompletableDeferred<Unit>()
+            fake.holdNextReport = gate
             vm.onAction(SempStatusAction.Retry)
             runCurrent()
             assertEquals(SempStatusPhase.LOADING, vm.state.value.phase)
             changes.emit(Unit)
+            gate.complete(Unit)
             runCurrent()
             assertEquals(SempStatusPhase.ERROR, vm.state.value.phase)
             assertNull(vm.state.value.failure)

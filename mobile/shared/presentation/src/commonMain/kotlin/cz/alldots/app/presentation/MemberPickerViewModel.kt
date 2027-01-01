@@ -29,7 +29,7 @@ class MemberPickerViewModel internal constructor(
 
     init {
         load()
-        reloadOnChanges(changes, ::reread)
+        reloadOnChanges(changes, reading = { rereadJob }, ::reread)
     }
 
     override fun onAction(action: MemberPickerAction) {

@@ -162,7 +162,7 @@ class CollectionViewModel internal constructor(
                 update { it.copy(sections = it.sections.marked(current, it.sectionsMovable, it.readOnly)) }
             }
         }
-        reloadOnChanges(changes) { onAction(CollectionAction.Refresh) }
+        reloadOnChanges(changes, reading = { loadJob }) { onAction(CollectionAction.Refresh) }
         finishWhenSwitchedOff(
             switchedOff,
             module = { loaded?.let { AppModuleKey.owningDatabase(it.opened.database.key) } },

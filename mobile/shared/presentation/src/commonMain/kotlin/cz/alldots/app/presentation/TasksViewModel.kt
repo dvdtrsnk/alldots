@@ -168,8 +168,8 @@ class TasksViewModel internal constructor(
                 }
             }
         }
-        viewModelScope.launch { dependencies.changes.events.collect { load(Load.QUIET, freshCatalog = true) } }
-        viewModelScope.launch { dependencies.spaceChanges.collect { load(Load.QUIET) } }
+        reloadOnChanges(dependencies.changes.events, reading = { loadJob }) { load(Load.QUIET, freshCatalog = true) }
+        reloadOnChanges(dependencies.spaceChanges, reading = { loadJob }) { load(Load.QUIET) }
         viewModelScope.launch {
             dependencies.lostSpaces.collect { spaceId ->
                 loaded = loaded.filterNot { it.tenant.spaceId == spaceId }

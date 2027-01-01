@@ -51,7 +51,7 @@ class InboxViewModel internal constructor(
     private var pollJob: Job? = null
 
     init {
-        reloadOnChanges(changes) { onAction(InboxAction.Refresh) }
+        reloadOnChanges(changes, reading = { loadJob }) { onAction(InboxAction.Refresh) }
         viewModelScope.launch { lostSpaces.collect { destinations.drop(it) } }
         reload(showWait = true)
     }

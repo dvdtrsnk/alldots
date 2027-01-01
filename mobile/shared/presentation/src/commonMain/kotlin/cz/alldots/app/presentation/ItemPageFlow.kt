@@ -57,14 +57,15 @@ internal class ItemPageFlow(
 
     /**
      * Reads the page again behind the one shown, after it may have changed elsewhere; nothing happens while the page is
-     * read or failed, and while it is saved the reread waits for the answer. Another version or Markdown replaces the
+     * read or failed, and while it is saved or read again the reread waits for the answer. Another version or Markdown replaces the
      * one shown; a failed read keeps it, as a quiet reread of the item does. A page nobody has begun to read, as the
      * reread took the place of the item's first read, is loaded.
      */
     fun reread() {
         when {
             host.state.page.status == PageStatus.LOADING && job?.isActive != true -> load()
-            saves > 0 -> missed = true
+            // One read follows the one under way, however often the item is read again meanwhile.
+            saves > 0 || (host.state.page.status == PageStatus.READY && job?.isActive == true) -> missed = true
             host.state.page.status == PageStatus.READY -> readBehind()
         }
     }
@@ -79,6 +80,10 @@ internal class ItemPageFlow(
                 (answered.value.etag != shown.version || answered.value.markdown != shown.markdown)
             ) {
                 show(answered.value.markdown, answered.value.etag)
+            }
+            if (missed) {
+                missed = false
+                readBehind()
             }
         }
     }

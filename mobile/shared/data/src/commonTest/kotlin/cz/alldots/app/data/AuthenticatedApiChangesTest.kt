@@ -120,4 +120,9 @@ class AuthenticatedApiChangesTest {
         assertEquals(false, AuthenticatedApi.announces(HttpMethod.Post, "/api/databases/d1/query?limit=5"))
         assertEquals(true, AuthenticatedApi.announces(HttpMethod.Post, "/api/inbox/items?source=typed"))
     }
+
+    @Test fun `registering this device for push changes nothing a screen shows`() {
+        assertEquals(false, AuthenticatedApi.announces(HttpMethod.Post, "/api/push-subscriptions"))
+        assertEquals(false, AuthenticatedApi.announces(HttpMethod.Post, "/api/push-subscriptions/sub-1/revoke"))
+    }
 }

@@ -33,7 +33,9 @@ class MailDraftsViewModel internal constructor(
     private var loadJob: Job? = null
 
     init {
-        reloadOnChanges(changes.debounce(REMOTE_REFRESH_DELAY_MILLIS)) { onAction(MailDraftsAction.Refresh) }
+        reloadOnChanges(changes.debounce(REMOTE_REFRESH_DELAY_MILLIS), reading = { loadJob }) {
+            onAction(MailDraftsAction.Refresh)
+        }
         load()
     }
 

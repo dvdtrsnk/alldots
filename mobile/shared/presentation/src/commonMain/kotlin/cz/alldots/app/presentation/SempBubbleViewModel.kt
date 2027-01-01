@@ -64,7 +64,7 @@ class SempBubbleViewModel internal constructor(
     init {
         session.attachments.onEach { staged -> update { it.copy(attachments = staged.size) } }.launchIn(viewModelScope)
         lostSpaces.onEach { refresh() }.launchIn(viewModelScope)
-        approvalChanges.onEach { refresh() }.launchIn(viewModelScope)
+        reloadOnChanges(approvalChanges, reading = { countJob }, ::refresh)
         refresh()
     }
 

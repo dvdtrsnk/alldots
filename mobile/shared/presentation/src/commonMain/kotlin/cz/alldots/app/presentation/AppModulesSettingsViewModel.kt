@@ -36,7 +36,7 @@ class AppModulesSettingsViewModel internal constructor(
     private var switchesTaken = 0
 
     init {
-        reloadOnChanges(changes) { load(quietly = true) }
+        reloadOnChanges(changes, reading = { loadJob }) { load(quietly = true) }
         load(quietly = false)
     }
 
