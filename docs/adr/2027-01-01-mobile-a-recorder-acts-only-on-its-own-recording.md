@@ -28,11 +28,11 @@ Three decisions stay accepted, and this one adds to them:
 ## Decision
 
 **One owner of the microphone.** `Microphone` in `:shared:presentation` is the only caller of `AudioRecorder`. The
-process has one over its one `DeviceAudioRecorder`; `DeviceServices` holds it, and the `HomeSDK` of every window is given
-it and passes it to the recorders of every tenant. An SDK without screens has one that never opens. Opening it answers a recording, and pausing, resuming, ending, throwing away, the
-clock and the loudness are calls on that recording. Once it ended they do nothing. Nothing acts on "whatever the
-microphone holds". The owner knows no recorder, so it keeps none alive; a question for the permission keeps its
-recorder until it is answered.
+process has one over its one `DeviceAudioRecorder`; `DeviceServices` holds it, and the `HomeSDK` of every window is
+given it and passes it to the recorders of every tenant. An SDK without screens has one that never opens. Opening it
+answers a recording, and pausing, resuming, ending, throwing away, the clock and the loudness are calls on that
+recording. Once it ended they do nothing. Nothing acts on "whatever the microphone holds". The owner knows no recorder,
+so it keeps none alive; a question for the permission keeps its recorder until it is answered.
 
 **A second start is refused.** While a recording is open or paused, a start of any other recorder begins nothing,
 changes nothing about the running one and says that another recording runs (`RecorderProblem.ANOTHER_RECORDING`). It
