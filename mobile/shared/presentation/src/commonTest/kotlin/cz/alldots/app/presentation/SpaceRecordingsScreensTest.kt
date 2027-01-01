@@ -74,11 +74,13 @@ private class FakeTakes(private val ready: CompletableDeferred<Unit>? = null, va
 
 /** The page of an event is the event of the space named `page-<ref>`; nothing else is read. */
 internal object NoMeetings : MeetingRepository {
-    override suspend fun page(ref: String): RepositoryResult<String> = RepositoryResult.Content("page-$ref")
+    override suspend fun page(ref: String): RepositoryResult<String> =
+        heldBack() ?: RepositoryResult.Content("page-$ref")
 
-    override suspend fun tasks(eventId: String) = RepositoryResult.Content(emptyList<MeetingTask>())
+    override suspend fun tasks(eventId: String) = heldBack() ?: RepositoryResult.Content(emptyList<MeetingTask>())
 
-    override suspend fun suggestions(eventId: String) = RepositoryResult.Content(emptyList<MeetingSuggestion>())
+    override suspend fun suggestions(eventId: String) =
+        heldBack() ?: RepositoryResult.Content(emptyList<MeetingSuggestion>())
 
     override suspend fun addTask(eventId: String, title: String): RepositoryResult<Unit> = error("not used")
 
@@ -192,7 +194,7 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
             val takes = FakeTakes()
             val failing = object : RecordingsRepository by uploads {
                 override suspend fun upload(audio: CapturedAudio, eventId: String?): RepositoryResult<Unit> =
-                    RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+                    heldBack() ?: RepositoryResult.Failure(FailureKind.UNAVAILABLE)
             }
             val vm = factory(SpaceAccess { role }, takes, failing).recorderViewModel(null)
             runCurrent()
@@ -215,7 +217,8 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
                 val takes = FakeTakes()
                 val recordings = object : RecordingsRepository by uploads {
                     override suspend fun upload(audio: CapturedAudio, eventId: String?): RepositoryResult<Unit> =
-                        if (from == "failed") RepositoryResult.Failure(FailureKind.UNAVAILABLE) else awaitCancellation()
+                        heldBack() ?: RepositoryResult.Failure(FailureKind.UNAVAILABLE).takeIf { from == "failed" }
+                            ?: awaitCancellation()
                 }
                 val vm = factory(accessOf(SpaceRole.EDITOR), takes, recordings).recorderViewModel(null)
                 runCurrent()
@@ -266,7 +269,7 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
             val access = accessOf(SpaceRole.EDITOR)
             val refusing = object : RecordingsRepository by uploads {
                 override suspend fun upload(audio: CapturedAudio, eventId: String?): RepositoryResult<Unit> =
-                    RepositoryResult.Failure(FailureKind.REJECTED)
+                    heldBack() ?: RepositoryResult.Failure(FailureKind.REJECTED)
             }
             val viewer = factory(access, takes, refusing).recorderViewModel(null)
             runCurrent()
@@ -302,9 +305,14 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
             var sent = 0
             val recordings = object : RecordingsRepository by uploads {
                 override suspend fun upload(audio: CapturedAudio, eventId: String?): RepositoryResult<Unit> {
-                    if (sent++ > 0) return RepositoryResult.Failure(FailureKind.UNAVAILABLE)
-                    withContext(NonCancellable) { first.await() }
-                    return RepositoryResult.Content(Unit)
+                    heldBack()?.let { return it }
+                    val later = sent++ > 0
+                    if (!later) withContext(NonCancellable) { first.await() }
+                    return if (later) {
+                        RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+                    } else {
+                        RepositoryResult.Content(Unit)
+                    }
                 }
             }
             val vm = factory(accessOf(SpaceRole.EDITOR), takes, recordings).recorderViewModel(null)
@@ -334,7 +342,7 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
                 val takes = FakeTakes()
                 val failing = object : RecordingsRepository by uploads {
                     override suspend fun upload(audio: CapturedAudio, eventId: String?): RepositoryResult<Unit> =
-                        RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+                        heldBack() ?: RepositoryResult.Failure(FailureKind.UNAVAILABLE)
                 }
                 val vm = factory(access, takes, failing).recorderViewModel(null)
                 runCurrent()

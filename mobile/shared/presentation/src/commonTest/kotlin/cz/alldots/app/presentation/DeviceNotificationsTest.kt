@@ -49,15 +49,15 @@ private class ScriptedPush(
     var counts: () -> RepositoryResult<BadgeCounts> = { RepositoryResult.Content(BadgeCounts(1, 2, 4)) },
 ) : PushRepository {
     override suspend fun register(deviceToken: String, environment: ApnsEnvironment, platform: AppPlatform) =
-        registered()
+        heldBack() ?: registered()
 
     override suspend fun revoke(subscriptionId: String): RepositoryResult<Unit> = error("not used")
 
-    override suspend fun badgeCounts() = counts()
+    override suspend fun badgeCounts() = heldBack() ?: counts()
 }
 
 private object StoredPrefs : AccountNotificationRepository {
-    override suspend fun load() = RepositoryResult.Content(PREFS)
+    override suspend fun load() = heldBack() ?: RepositoryResult.Content(PREFS)
 
     override suspend fun setSwitch(switch: AccountNotificationSwitch, on: Boolean) = error("not used")
 

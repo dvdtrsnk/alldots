@@ -1,13 +1,12 @@
 package cz.alldots.app.sdk
 
+import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.InMemoryPushSubscriptionStorage
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.InMemoryWakeStorage
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.ServerEnvironment
-import cz.alldots.app.core.SessionStorage
-import cz.alldots.app.core.StoredSession
 import cz.alldots.app.core.UnavailableDeviceAlarms
 import cz.alldots.app.presentation.CalendarChangeScope
 import cz.alldots.app.presentation.ItemAction
@@ -44,12 +43,14 @@ import cz.alldots.app.presentation.WakeSettingsAction
 import cz.alldots.app.presentation.WakeSettingsViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
@@ -58,7 +59,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -67,16 +67,8 @@ import kotlin.test.assertTrue
 
 private const val WAIT_MILLIS = 5_000L
 
-/** How long the device gets to send what it should not; what it sends here takes a few milliseconds. */
-private const val QUIET_MILLIS = 300L
-
-/** A storage that counts how often it was asked who is signed in. */
-private class AskedStorage(private val stored: InMemorySessionStorage = InMemorySessionStorage()) :
-    SessionStorage by stored {
-    val asked = AtomicInteger()
-
-    override fun load(): StoredSession? = stored.load().also { asked.incrementAndGet() }
-}
+/** What runs in a screen now. What was started in it has ended once only what ran before is left. */
+private val ScreenViewModel<*, *, *>.running: Set<Job> get() = viewModelScope.coroutineContext.job.children.toSet()
 
 /** The work of the screens of one person on a device that the next one signs in on while they are still there. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -101,7 +93,7 @@ class ChangedPersonScreensTest {
     /** One device and its server; it keeps nothing, so each request of a screen is one the server sees. */
     private inner class Device {
         val server = TwoPeopleServer().also { server -> closers += { server.stop() } }
-        val storage = AskedStorage()
+        val storage = InMemorySessionStorage()
         val pushes = InMemoryPushSubscriptionStorage()
         val wake = WakeMissions(InMemoryWakeStorage(), UnavailableDeviceAlarms())
         val sdk = HomeSDK(
@@ -127,17 +119,6 @@ class ChangedPersonScreensTest {
         suspend fun signOut() {
             session.onAction(SessionAction.SignOut)
             until({ "signed out" }) { session.state.value.phase == SessionPhase.SIGNED_OUT }
-        }
-
-        /**
-         * Does [what] makes work go on, and answers once that work has asked who is signed in, as it does before each
-         * request and each step of undo, and has had the time to send.
-         */
-        suspend fun goesOn(what: suspend () -> Unit) {
-            val asked = storage.asked.get()
-            what()
-            until({ "nothing asked who is signed in" }) { storage.asked.get() > asked }
-            delay(QUIET_MILLIS)
         }
 
         /** What went out with the session of [person], in order, but for the sign-in and the sign-out. */
@@ -287,22 +268,27 @@ class ChangedPersonScreensTest {
         return Started(meeting) { meeting.onAction(MeetingAction.AddTask("Buy paint")) }
     }
 
-    /** Runs [work] of `ann`, and answers the device once its first request is answered; [meanwhile] happens before. */
+    /** Runs [work] of `ann` to its end, and answers the device; [meanwhile] happens before its first answer. */
     private suspend fun run(work: Work, meanwhile: suspend Device.() -> Unit): Device {
         val device = Device()
         device.signIn("ann")
         val started = with(work) { device.open() }
         device.server.went.clear()
         device.server.hold(Regex(Regex.escape(work.first)))
+        val before = started.screen.running
         withContext(Dispatchers.Main) { started.act() }
         check(withTimeoutOrNull(WAIT_MILLIS) { device.server.isHeld() } != null) {
             "${work.name} never sent ${work.first}: ${device.server.went.takeLast(8)}"
         }
         if (work.closes) started.screen.close()
         device.meanwhile()
-        device.goesOn { device.server.release() }
+        device.server.release()
+        started.screen.ends(before)
         return device
     }
+
+    private suspend fun ScreenViewModel<*, *, *>.ends(before: Set<Job>) =
+        until({ "ended, but ${running - before} in $state" }) { before.containsAll(running) }
 
     @Test fun `no work of a screen goes on with the session of the next person`() = runBlocking {
         val wrong = coroutineScope {
@@ -321,8 +307,9 @@ class ChangedPersonScreensTest {
     /** What [work] sent with the session of the next person, or `null` for nothing. */
     private suspend fun goesOn(work: Work): String? {
         val stays = run(work) {}
-        until({ "${work.later}, but ${stays.server.went.takeLast(8)}" }) {
-            work.later in stays.sentBy("ann").dropWhile { it != work.first }.drop(1)
+        // It has gone out by the time the work ends, so the end of the work is late enough to look for a wrong one.
+        check(work.later in stays.sentBy("ann").dropWhile { it != work.first }.drop(1)) {
+            "never: ${work.later}, but ${stays.server.went.takeLast(8)}"
         }
         val leaves = run(work) {
             signOut()
@@ -382,6 +369,7 @@ class ChangedPersonScreensTest {
             } else {
                 with(device) { sdk.sleep.wakeSettingsViewModel().closedLater() }
             }
+            val before = former.running
             suspend fun change() = withContext(Dispatchers.Main) {
                 former.onAction(WakeSettingsAction.SetRequiresCode(true))
                 former.onAction(WakeSettingsAction.AddCode("4006381333931"))
@@ -399,7 +387,7 @@ class ChangedPersonScreensTest {
             device.server.went.clear()
             if (underWay) device.server.release() else change()
             until({ "refused ${former.state.value}" }) { former.state.value.failure != null }
-            delay(QUIET_MILLIS)
+            former.ends(before)
 
             assertEquals(theirs, device.wake.settings.value, "under way: $underWay, read before: $reads")
             // Their own screen may read again meanwhile.
@@ -429,36 +417,39 @@ class ChangedPersonScreensTest {
     @Test fun `a step of undo is made only for the person who made the change`() = runBlocking {
         val device = Device()
         device.signIn("ann")
-        suspend fun renamed(name: String) {
-            val tasks = with(device) { sdk.tasksViewModel({ "2026-11-23" }, TasksStart()).closedLater() }
-            until({ "tasks ${tasks.state.value}" }) { tasks.state.value.phase == TasksPhase.CONTENT }
-            withContext(Dispatchers.Main) { tasks.onAction(TasksAction.Rename(FIRST_TASK, name)) }
-            withTimeout(WAIT_MILLIS) { device.sdk.undo.recorded.first() }
-        }
-        suspend fun undo() = withContext(Dispatchers.Main) { device.sdk.undo.undo() }
-        renamed("Ann 1")
-        renamed("Ann 2")
-        undo()
+        device.renamed("Ann 1")
+        device.renamed("Ann 2")
+        device.undo()
         until({ "undone ${device.server.name(FIRST_TASK)}" }) { device.server.name(FIRST_TASK) == "Ann 1" }
 
         // The account changes while the next step reads its item.
         device.server.hold(Regex("GET /api/items/$FIRST_TASK"))
-        undo()
+        device.undo()
         device.server.isHeld()
         device.changePerson()
-        device.goesOn { device.server.release() }
-        assertEquals(emptyList(), device.sentBy("bob"))
-        assertEquals("Ann 1", device.server.name(FIRST_TASK))
-
-        renamed("Bob")
-        undo()
-        until({ "undone ${device.server.name(FIRST_TASK)}" }) { device.server.name(FIRST_TASK) == "Ann 1" }
-        device.server.went.clear()
-        device.goesOn { undo() }
-        // Only the person's own list reads again after their undo.
-        assertEquals(emptyList(), device.sentBy("bob").filter { it.startsWith("PATCH") })
-        assertEquals("Ann 1", device.server.name(FIRST_TASK))
+        device.server.release()
+        // Undo runs one step after the other, so what it does for the next person comes after the end of the step.
+        // The second round finds no step of theirs left but the one they make.
+        repeat(2) { round ->
+            device.server.went.clear()
+            if (round > 0) device.undo()
+            device.renamed("Bob")
+            device.undo()
+            until({ "undone ${device.server.name(FIRST_TASK)}" }) { device.server.name(FIRST_TASK) == "Ann 1" }
+            val written = device.sentBy("bob").filter { it.startsWith("PATCH") }
+            assertEquals(List(2) { "PATCH /api/items/$FIRST_TASK" }, written, "round $round")
+        }
     }
+
+    /** Renames a task in a list of its own, a change that undo takes back. */
+    private suspend fun Device.renamed(name: String) {
+        val tasks = sdk.tasksViewModel({ "2026-11-23" }, TasksStart()).closedLater()
+        until({ "tasks ${tasks.state.value}" }) { tasks.state.value.phase == TasksPhase.CONTENT }
+        withContext(Dispatchers.Main) { tasks.onAction(TasksAction.Rename(FIRST_TASK, name)) }
+        withTimeout(WAIT_MILLIS) { sdk.undo.recorded.first() }
+    }
+
+    private suspend fun Device.undo() = withContext(Dispatchers.Main) { sdk.undo.undo() }
 
     @Test fun `an undo of a page that restores a subpage ends with the person who wrote it`() = runBlocking {
         for (changes in listOf(false, true)) {
@@ -476,12 +467,19 @@ class ChangedPersonScreensTest {
             editor.closeAndJoin()
             device.server.went.clear()
             device.server.hold(Regex("GET /api/items/$NOTE/page.md"))
-            withContext(Dispatchers.Main) { device.sdk.undo.undo() }
+            device.undo()
             device.server.isHeld()
             if (changes) device.changePerson()
-            device.goesOn { device.server.release() }
+            device.server.release()
             if (changes) {
-                assertEquals(emptyList(), device.sentBy("bob"))
+                // The undo of their own comes after the end of the step of the other one.
+                val name = device.server.name(FIRST_TASK)
+                device.renamed("Bob")
+                device.undo()
+                until({ "undone ${device.server.name(FIRST_TASK)}" }) { device.server.name(FIRST_TASK) == name }
+                val reads = Regex("GET .*|POST .*/(query|batch-read)")
+                val written = device.sentBy("bob").filterNot { it.matches(reads) }
+                assertEquals(List(2) { "PATCH /api/items/$FIRST_TASK" }, written)
                 assertEquals("Garden", device.server.page.trim())
             } else {
                 until({ "restored ${device.server.went}" }) { SUBPAGE in device.server.page }

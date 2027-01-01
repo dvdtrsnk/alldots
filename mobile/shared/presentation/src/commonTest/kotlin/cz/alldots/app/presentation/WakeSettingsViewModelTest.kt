@@ -18,6 +18,8 @@ import cz.alldots.app.domain.SleepSettingsChange
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.Instant
@@ -427,6 +429,32 @@ class WakeSettingsViewModelTest : MainDispatcherTest() {
             vm.close()
         }
     }
+
+    @Test fun `a change that waits for the alarms is not kept over the settings of the next person`() =
+        runTest(dispatcher) {
+            val vm = viewModel()
+            val alarmsRead = CompletableDeferred<Unit>()
+            device.held = alarmsRead
+            vm.onAction(WakeSettingsAction.SetRequiresCode(true))
+            runCurrent()
+            assertEquals(1, device.heldReads, "the alarms are being brought in step with the first write")
+            vm.onAction(WakeSettingsAction.AddCode("123"))
+
+            TestDevice.signedIn = "other"
+            val theirs = WakeSettings(requiresCode = true, codes = listOf("theirs"))
+            wake.changeSettings { theirs }
+            // What the device holds from here on, so a copy that is put back later is seen too.
+            val kept = mutableListOf<WakeSettings>()
+            val watching = launch(UnconfinedTestDispatcher(testScheduler)) { wake.settings.collect { kept += it } }
+            device.held = null
+            alarmsRead.complete(Unit)
+            runCurrent()
+
+            assertEquals(listOf(theirs), kept)
+            assertEquals(WakeSettingsFailure.SAVE_FAILED, vm.state.value.failure)
+            watching.cancel()
+            vm.close()
+        }
 
     @Test fun `what the device refused is the failure and the next change clears it`() = runTest(dispatcher) {
         val vm = viewModel()

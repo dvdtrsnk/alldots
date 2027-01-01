@@ -63,7 +63,7 @@ class ScriptedOverviewRepository(vararg steps: ScriptedStep<Overview>) : Overvie
     val calls get() = script.calls
     val cancellations get() = script.cancellations
 
-    override suspend fun load(): RepositoryResult<Overview> = script.next()
+    override suspend fun load(): RepositoryResult<Overview> = heldBack() ?: script.next()
 }
 
 class ScriptedSearchRepository(vararg steps: ScriptedStep<List<SearchGroup>>) : SearchRepository {
@@ -77,6 +77,7 @@ class ScriptedSearchRepository(vararg steps: ScriptedStep<List<SearchGroup>>) : 
         scope: SearchGroupType?,
         perGroupLimit: Int,
     ): RepositoryResult<List<SearchGroup>> {
+        heldBack()?.let { return it }
         queries += Triple(query, scope, perGroupLimit)
         return script.next()
     }

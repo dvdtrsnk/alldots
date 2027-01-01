@@ -47,6 +47,7 @@ private class ScriptedTrash(
     val restored = mutableListOf<Pair<List<String>, List<String>>>()
 
     override suspend fun items(cursor: String?): RepositoryResult<AccountTrashPage> {
+        heldBack()?.let { return it }
         cursors += cursor
         return itemCalls.next()
     }
@@ -57,6 +58,7 @@ private class ScriptedTrash(
         itemIds: List<String>,
         databaseIds: List<String>,
     ): RepositoryResult<List<AccountRestoreResult>> {
+        heldBack()?.let { return it }
         restored += itemIds to databaseIds
         return restore()
     }

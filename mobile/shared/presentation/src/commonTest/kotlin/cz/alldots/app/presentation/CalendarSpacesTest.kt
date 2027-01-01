@@ -74,6 +74,7 @@ private class TenantAgenda : CalendarAgendaRepository {
         { RepositoryResult.Content(CalendarAgendaPage(emptyList(), null)) }
 
     override suspend fun page(from: CalendarDay, cursor: String?): RepositoryResult<CalendarAgendaPage> {
+        heldBack()?.let { return it }
         reads += cursor
         return pages(cursor)
     }

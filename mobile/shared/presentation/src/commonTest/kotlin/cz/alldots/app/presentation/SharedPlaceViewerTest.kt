@@ -464,7 +464,7 @@ class SharedPlaceViewerTest : ProjectSectionsTestBase() {
             listOf(PersonalLinks("db-notes", "notes", "Notes", 1, listOf(PersonalLink("n1", "Plan")))),
         )
         val links = object : PersonalLinksRepository {
-            override suspend fun links(projectId: String, includeSubprojects: Boolean) = answer
+            override suspend fun links(projectId: String, includeSubprojects: Boolean) = heldBack() ?: answer
         }
         val vm = openPage(childProject.copy(tenant = SPACE), links, SpaceAccess { SpaceRole.EDITOR })
 
@@ -483,7 +483,7 @@ class SharedPlaceViewerTest : ProjectSectionsTestBase() {
         var asked = 0
         val links = object : PersonalLinksRepository {
             override suspend fun links(projectId: String, includeSubprojects: Boolean) =
-                RepositoryResult.Content(emptyList<PersonalLinks>()).also { asked++ }
+                heldBack() ?: RepositoryResult.Content(emptyList<PersonalLinks>()).also { asked++ }
         }
         val vm = openPage(childProject, links)
 

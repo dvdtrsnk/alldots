@@ -2,7 +2,6 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.CapturedAudio
 import cz.alldots.app.core.InMemorySessionStorage
-import cz.alldots.app.core.SessionStorage
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.SessionUser
 import io.ktor.client.engine.mock.MockEngine
@@ -22,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.File
@@ -107,11 +107,7 @@ internal class RecordingOwedTest {
     @Test fun `a take is not sent for a person who signed in while the one before it was answered`() =
         runBlocking<Unit> {
             val tokens = CopyOnWriteArrayList<String?>()
-            val asked = AtomicInteger()
-            val stored = InMemorySessionStorage().apply { save(StoredSession("https://a.example", "tok")) }
-            val storage = object : SessionStorage by stored {
-                override fun load() = stored.load().also { asked.incrementAndGet() }
-            }
+            val storage = InMemorySessionStorage().apply { save(StoredSession("https://a.example", "tok")) }
             val engine = MockEngine { request ->
                 if (request.url.encodedPath == "/api/recordings") {
                     tokens += request.headers[HttpHeaders.Authorization]
@@ -120,13 +116,14 @@ internal class RecordingOwedTest {
                 respond("{}", headers = headersOf(HttpHeaders.ContentType, "application/json"))
             }
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val rounds = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             try {
                 val directory = newTestDirectory()
                 val layer = OfflineLayer(OfflineStore(directory), scope)
                 val api = AuthenticatedApi(ApiClient(engine), storage, offline = layer) {}
                 val account = accountKey(checkNotNull(api.session()))
                 layer.store.people.keep(account, SessionUser("u1", "u1@example.com", "en", "member", null))
-                val outbox = RecordingOutbox(layer, scope)
+                val outbox = RecordingOutbox(layer, rounds)
                 val takes = outbox.takesOf(api.inSpace(SPACE_A), SPACE_A)
                 takes.prepare()
                 val audio = File(directory, "take.m4a")
@@ -142,15 +139,14 @@ internal class RecordingOwedTest {
                 outbox.attach(api)
                 outbox.sendSoon()
                 withTimeout(WAIT_MILLIS) { while (files() > before / 2) delay(20) }
-                // The round of the next person asks who is signed in, after the one under way ended.
-                val askedBefore = asked.get()
                 outbox.sendSoon()
-                withTimeout(WAIT_MILLIS) { while (asked.get() == askedBefore) delay(20) }
-                delay(OWED_QUIET_MILLIS)
+                // Every round has ended once only what follows the kept files is left.
+                withTimeout(WAIT_MILLIS) { while (rounds.coroutineContext.job.children.count() > 1) delay(20) }
 
                 assertEquals(listOf<String?>("Bearer tok"), tokens)
                 assertEquals(before / 2, files())
             } finally {
+                rounds.cancel()
                 scope.cancel()
             }
         }

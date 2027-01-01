@@ -42,10 +42,10 @@ internal class FakeSharedProjects(
     var step: (suspend () -> RepositoryResult<List<SharedProject>>)? = null
 
     override suspend fun sharedProjects(): RepositoryResult<List<SharedProject>> =
-        step?.invoke() ?: RepositoryResult.Content(listed)
+        heldBack() ?: step?.invoke() ?: RepositoryResult.Content(listed)
 
     override suspend fun setPlace(projectId: String, change: PlaceChange): RepositoryResult<SharedProjectPlace> =
-        RepositoryResult.Failure(FailureKind.REJECTED)
+        heldBack() ?: RepositoryResult.Failure(FailureKind.REJECTED)
 }
 
 /** A project of the shared project of [CLUB]. */
@@ -110,13 +110,14 @@ internal class FakeSharedCatalog(
     var openStep: (suspend () -> RepositoryResult<List<ProjectRef>>)? = null
 
     override suspend fun projects(): RepositoryResult<List<ProjectRef>> {
+        heldBack()?.let { return it }
         asked += "projects"
         return openStep?.invoke() ?: open
     }
 
-    override suspend fun projectTree() = tree.also { asked += "tree" }
+    override suspend fun projectTree() = heldBack() ?: tree.also { asked += "tree" }
 
-    override suspend fun people() = RepositoryResult.Content(emptyList<EntityRef>())
+    override suspend fun people() = heldBack() ?: RepositoryResult.Content(emptyList<EntityRef>())
 }
 
 internal fun mailSpaces(

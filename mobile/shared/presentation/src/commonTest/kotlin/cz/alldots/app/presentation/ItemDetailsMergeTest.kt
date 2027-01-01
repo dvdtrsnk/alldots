@@ -42,16 +42,19 @@ private class FakeEventMerges : EventMergeRepository {
     val dismissed = mutableListOf<String>()
 
     override suspend fun proposals(eventId: String): RepositoryResult<List<EventMergeProposal>> {
+        heldBack()?.let { return it }
         listed += eventId
         return onList()
     }
 
     override suspend fun accept(proposalId: String): RepositoryResult<EventMergeOutcome> {
+        heldBack()?.let { return it }
         accepted += proposalId
         return onAccept()
     }
 
     override suspend fun dismiss(proposalId: String): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         dismissed += proposalId
         return onDismiss()
     }

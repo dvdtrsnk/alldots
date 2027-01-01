@@ -41,11 +41,13 @@ class ItemMoveFlowTest {
 
     private val moves = object : ItemMoveRepository {
         override suspend fun preview(itemId: String, from: Tenant, projectId: String?): PreviewAnswer {
+            heldBack()?.let { return it }
             calls += "preview $itemId $projectId"
             return previewAnswer.await()
         }
 
         override suspend fun move(itemId: String, from: Tenant, projectId: String?, to: Tenant): MoveAnswer {
+            heldBack()?.let { return it }
             calls += "move $itemId $projectId $to"
             return moveAnswer.await()
         }
