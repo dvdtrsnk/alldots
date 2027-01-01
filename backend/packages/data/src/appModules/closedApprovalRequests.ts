@@ -150,15 +150,17 @@ export function approvalRequestClosedSql(requestAlias: string): string {
   const rule = `(CASE WHEN ${toolArgs(HEARTBEAT_RULE_TOOLS)} AND jsonb_typeof(${requestAlias}.payload -> 'args' -> 'rule') = 'object'
                    THEN ${requestAlias}.payload -> 'args' -> 'rule' END)`;
 
+  // The named ids are unnested once and joined. Under row-level security Postgres 16 does not take the list as the index
+  // condition of `named_item.id IN (...)`: it reads the payload again for every item of the tenant.
   const itemHidden = itemInClosedScopeWithSql("named_item", appModuleClosedSql("named_item_database", ""));
   const storedHeartbeatId = toolArgId(HEARTBEAT_ID_TOOLS, "heartbeatId");
   // Every database the request names is tested by one `databaseClosedSql`, which is large: the stored ones, the one the
   // rule of a heartbeat tool names, and the one the rule of the heartbeat that tool changes names.
   return `(
-    EXISTS (SELECT 1 FROM items named_item
+    EXISTS (SELECT 1 FROM unnest(ARRAY[${namedItemIds}]::uuid[]) AS named(id)
+              JOIN items named_item ON named_item.id = named.id
               JOIN databases named_item_database ON named_item_database.id = named_item.database_id
              WHERE named_item.tenant_id = ${requestAlias}.tenant_id
-               AND named_item.id IN (${namedItemIds})
                AND ${itemHidden})
     OR EXISTS (SELECT 1 FROM databases named_database
                 WHERE (named_database.id = ANY(${requestAlias}.database_ids)
