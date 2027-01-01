@@ -1,12 +1,20 @@
 import { IANAZone } from "luxon";
 import { ValidationError } from "./errors.js";
 
+/** Names found valid. Checking one builds an `Intl.DateTimeFormat`, and a calendar read checks the same few per event. */
+const knownZones = new Set<string>();
+/** `Intl` takes a name in any letter case, so the spellings a caller can send are bounded here. */
+const MAX_KNOWN_ZONES = 1000;
+
 /**
  * Only IANA zone names pass: Luxon's own zone parser would also take `system` and fixed offsets such as `UTC+2`, and
  * the runtime's `Intl` also takes ISO offsets such as `+02:00`; Postgres reads these differently or refuses them.
  */
 export function isIanaZoneName(zone: string): boolean {
-  return IANAZone.isValidZone(zone) && !/^[+-]/.test(zone);
+  if (knownZones.has(zone)) return true;
+  if (!IANAZone.isValidZone(zone) || /^[+-]/.test(zone)) return false;
+  if (knownZones.size < MAX_KNOWN_ZONES) knownZones.add(zone);
+  return true;
 }
 
 /**

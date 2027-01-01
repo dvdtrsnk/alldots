@@ -35,6 +35,15 @@ one of them holds at most one connection at a time, however many tenants it name
 The process holds further connections outside this pool: up to 4 of the read-aloud guard pool, and those of the
 other services. All of them together have to stay under `max_connections`.
 
+## Plans each connection keeps
+
+The visibility conditions make Postgres plan a long reading statement for longer than it runs it, so every connection
+of `createPool` sends a `SELECT` or `WITH` of 1,500 characters or more under a name and its plan is reused
+(`backend/packages/data/src/db/planReuse.ts`). Postgres plans a named statement for its first five executions on a
+connection and then decides whether one plan serves all. A connection names at most 100 statements and keeps them until
+it closes. Two statements of the calendar timeline took about 330 KB together on PostgreSQL 18, so 100 such statements
+are about 16 MB per connection. `SELECT * FROM pg_prepared_statements` shows those of the session that runs it.
+
 ## Watching use
 
 ```sql

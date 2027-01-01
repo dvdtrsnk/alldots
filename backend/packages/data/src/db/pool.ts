@@ -18,6 +18,7 @@ import { ForbiddenError, NotFoundError } from "../errors.js";
 import { assertOwnerRole, lockActiveMembership, type MembershipRole } from "../tenancy/membershipsStore.js";
 import { markRetryableTimeout } from "./connectionTimeout.js";
 import { logger } from "./logger.js";
+import { PreparedStatementNames } from "./planReuse.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 export type Queryable = Pool | PoolClient;
@@ -110,10 +111,18 @@ export interface CreatePoolOptions {
 /**
  * Socket callbacks (LISTEN `notification`, `error`) run in the async context that opened the connection, so
  * it is opened in a detached system scope instead of the first request's tenant.
+ *
+ * A long reading statement given as text is sent under a name, so its plan is reused (`planReuse.ts`).
  */
 class DetachedScopeClient extends Client {
   constructor(config?: ClientConfig) {
     super(config);
+    const names = new PreparedStatementNames();
+    const query = this.query.bind(this) as (...args: unknown[]) => unknown;
+    this.query = ((text: unknown, ...rest: unknown[]) => {
+      const name = typeof text === "string" ? names.nameOf(text) : undefined;
+      return name === undefined ? query(text, ...rest) : query({ name, text }, ...rest);
+    }) as Client["query"];
     const connect = this.connect.bind(this) as (...args: unknown[]) => unknown;
     this.connect = ((...args: unknown[]) =>
       runDetachedAsSystem("database-connection", () => connect(...args))) as Client["connect"];

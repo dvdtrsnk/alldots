@@ -1,4 +1,3 @@
-import { DateTime } from "luxon";
 import type { ItemCreateHook, ItemUpdateHook } from "../chokePoint/hooks.js";
 import type { DatabaseRow } from "../types.js";
 import { ValidationError } from "../errors.js";
@@ -17,9 +16,10 @@ function isEventsDatabase(database: DatabaseRow): boolean {
 
 /** A calendar date `YYYY-MM-DD` that exists. */
 export function isCalendarDate(value: unknown): value is string {
-  return (
-    typeof value === "string" && CALENDAR_DATE_PATTERN.test(value) && DateTime.fromISO(value, { zone: "utc" }).isValid
-  );
+  if (typeof value !== "string" || !CALENDAR_DATE_PATTERN.test(value)) return false;
+  const day = new Date(`${value}T00:00:00Z`);
+  // `Date` moves a day its month lacks into the next month instead of refusing it.
+  return !Number.isNaN(day.getTime()) && day.toISOString().startsWith(value);
 }
 
 /** `HH:MM` from `00:00` to `23:59`, and `24:00` only when `allow2400` (an end time). */
