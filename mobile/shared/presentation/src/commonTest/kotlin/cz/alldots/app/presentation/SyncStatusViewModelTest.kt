@@ -94,7 +94,7 @@ class SyncStatusViewModelTest : MainDispatcherTest() {
     }
 
     @Test fun `a listed text reaches the row whole with whether it can be sent again`() = runTest(dispatcher) {
-        val text = "First line\nSecond line\n".repeat(40)
+        val text = List(40) { "First line\nSecond line" }.joinToString("\n")
         source.status.value = OfflineStatus(
             offline = false,
             waiting = 0,

@@ -125,7 +125,9 @@ class RefusedValuesTest : SpaceConflictFixture() {
             """"failures":[{"route":"PATCH /api/items/:id","kind":"REJECTED","at":"$QUEUED_AT",""" +
             """"values":[{"property":"Notes","mine":"*a*","theirs":"24. 11. 2026"}]}]}"""
         assertTrue(writeCacheFile("${layer().store.root}/$account/queue.json", written))
-        val values = layer().status.first().refused.single().values
+        val device = Device(this)
+        device.read()
+        val values = device.layer.status.first().refused.single().values
         assertEquals(listOf(RefusedValue("Notes", "*a*", "24. 11. 2026", isNote = false)), values)
     }
 
