@@ -103,15 +103,19 @@ class RecordingOutboxTest {
             now = { now },
         )
 
+        private fun spaces(): String {
+            onSpaces()
+            val space = """{"id":"$SPACE_A","role":"$role","timezone":"UTC","locale":"en",""" +
+                """"project":{"id":"$EVENT","name":"S"}}"""
+            return """{"spaces":[${if (listsSpace) space else ""}]}"""
+        }
+
         private suspend fun MockRequestHandleScope.answer(request: HttpRequestData): HttpResponseData {
             val asked = request.url.encodedPath
             val path = asked.removePrefix("/api/spaces/$SPACE_A")
             val inSpace = path != asked
-            val space = """{"id":"$SPACE_A","role":"$role","timezone":"UTC","locale":"en",""" +
-                """"project":{"id":"$EVENT","name":"S"}}"""
-            if (asked == "/api/spaces") onSpaces()
             val (status, body) = when {
-                asked == "/api/spaces" -> HttpStatusCode.OK to """{"spaces":[${if (listsSpace) space else ""}]}"""
+                asked == "/api/spaces" -> HttpStatusCode.OK to spaces()
                 path == CREATE_EVENT ->
                     if (creates) {
                         HttpStatusCode.Created to """{"id":"$EVENT_ON_SERVER","databaseId":"d1"}"""
