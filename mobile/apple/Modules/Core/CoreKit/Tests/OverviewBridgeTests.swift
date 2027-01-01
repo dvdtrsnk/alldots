@@ -2,9 +2,9 @@ import XCTest
 
 @testable import CoreKit
 
-/// Drives the real Kotlin overview and search ViewModels through their bridges. No server is signed in, so every load
+/// Drives the real Kotlin overview and search ViewModels through their bridges. Nobody is signed in, so every load
 /// ends in the unauthorized failure the Kotlin layer answers without a request; the actions that need no data (opening
-/// a row or a result, remembering a search) work as with a server.
+/// a row or a result) work as with a server. Recent searches are kept only for someone signed in, so their test is.
 final class OverviewBridgeTests: XCTestCase {
 
     // MARK: - Overview

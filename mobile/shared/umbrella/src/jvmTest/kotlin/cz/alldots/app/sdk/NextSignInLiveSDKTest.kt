@@ -99,27 +99,28 @@ class NextSignInLiveSDKTest {
 
         suspend fun recents(): List<String> = search().state.value.recents
 
-        suspend fun staged(): List<String> {
-            val chat = chat()
-            // The chat takes what is staged as it opens, on the main thread.
-            return onMain { chat.state.value.attachments.map { it.title } }
+        /** A chat opened now, once it shows that [titles] are staged. */
+        suspend fun chatWith(titles: List<String>): SempThreadViewModel = chat().also { chat ->
+            until({ "$titles staged: ${chat.state.value}" }) { chat.staged() == titles }
         }
     }
+
+    private fun SempThreadViewModel.staged() = state.value.attachments.map { it.title }
 
     private suspend fun Window.worksAsAnn() {
         remember("faktura")
         stage("Ann's task", FIRST_TASK)
         assertEquals(listOf("faktura"), recents())
-        assertEquals(listOf("Ann's task"), staged())
+        chatWith(listOf("Ann's task"))
     }
 
     /** Bob has nothing of Ann in [window], and what he sends and keeps there is his own. */
     private suspend fun isBobs(window: Window, name: String) {
-        assertEquals(emptyList(), window.recents(), name)
-        assertEquals(emptyList(), window.staged(), name)
+        val recents = window.recents()
         val chat = window.chat()
         window.stage("Bob's task", SECOND_TASK)
-        until({ "$name: staged ${chat.state.value}" }) { chat.state.value.attachments.isNotEmpty() }
+        until({ "$name: staged ${chat.state.value}" }) { "Bob's task" in chat.staged() }
+        assertEquals(emptyList<String>() to listOf("Bob's task"), recents to chat.staged(), name)
         onMain { chat.onAction(SempThreadAction.Send("Hello")) }
         until({ "$name: sent ${server.went.takeLast(5)}" }) { server.messages.isNotEmpty() }
 
@@ -135,8 +136,7 @@ class NextSignInLiveSDKTest {
         window.signIn("ann")
         window.worksAsAnn()
         val search = window.search()
-        val chat = window.chat()
-        until({ "shown ${chat.state.value}" }) { chat.state.value.attachments.isNotEmpty() }
+        val chat = window.chatWith(listOf("Ann's task"))
 
         window.signOut()
         until({ "open search ${search.state.value}" }) { search.state.value.recents.isEmpty() }
@@ -177,15 +177,15 @@ class NextSignInLiveSDKTest {
         val window = Window()
         window.signIn("ann")
         window.worksAsAnn()
-        server.went.clear()
-        // Another window opens on the session, and both have it checked by the server.
+        // Another window opens on the session, and the server confirms it to both, with what changed of the person.
+        server.role = "owner"
         Window().restore()
         window.session.onAction(SessionAction.Retry)
-        until({ "checked ${server.went}" }) { server.went.count { it.call == "GET /api/auth/session" } == 2 }
+        until({ "confirmed ${window.session.state.value}" }) { window.session.state.value.role == "owner" }
         window.remember("nájem")
 
         assertEquals(listOf("nájem", "faktura"), window.recents())
-        assertEquals(listOf("Ann's task"), window.staged())
+        window.chatWith(listOf("Ann's task"))
     }
 
     private companion object {

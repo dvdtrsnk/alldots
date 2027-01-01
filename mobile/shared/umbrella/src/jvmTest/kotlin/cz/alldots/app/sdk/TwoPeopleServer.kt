@@ -111,6 +111,9 @@ internal class TwoPeopleServer {
     /** The body of each new chat with Semp, with whose session it came. */
     val messages = CopyOnWriteArrayList<Pair<String?, String>>()
 
+    /** The role the check of a session answers. */
+    @Volatile var role = "member"
+
     /** The token whose session the server does not know any more. */
     @Volatile var refused: String? = null
 
@@ -173,7 +176,7 @@ internal class TwoPeopleServer {
                 val person = checkNotNull(EMAIL.find(body)).groupValues[1]
                 """{"token":"$person","user":${user(person)}}"""
             }
-            path == "/api/auth/session" -> token?.let { """{"user":${user(it)}}""" }
+            path == "/api/auth/session" -> token?.let { """{"user":${user(it, role)}}""" }
             path == "/api/schema" || path == "/api/databases" ->
                 """{"tenant":{"timezone":"UTC","today":"2026-11-23"},"databases":[$DATABASES]}"""
             path == "/api/spaces" ->
@@ -273,8 +276,8 @@ internal class TwoPeopleServer {
 
         fun event(more: String) = """{"name":"Review","date":"2026-11-23","timeFrom":"09:00",$more}"""
 
-        fun user(person: String) =
-            """{"id":"id-${person.first()}","email":"$person@example.com","locale":"en","role":"member",""" +
+        fun user(person: String, role: String = "member") =
+            """{"id":"id-${person.first()}","email":"$person@example.com","locale":"en","role":"$role",""" +
                 """"createdAt":"2026-01-01"}"""
     }
 }

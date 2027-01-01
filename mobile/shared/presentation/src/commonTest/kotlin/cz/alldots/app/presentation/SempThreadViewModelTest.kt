@@ -767,7 +767,8 @@ class SempThreadViewModelTest : MainDispatcherTest() {
             chats.sendAnswers += sempReceipt()
             var ends = false
             // The session ends between the press and the request.
-            val window = SempSession({ TestDevice.signedIn.also { if (ends) TestDevice.signedIn = null } }, emptyFlow<Unit>())
+            val signedIn = { TestDevice.signedIn.also { if (ends) TestDevice.signedIn = null } }
+            val window = SempSession(signedIn, emptyFlow<Unit>())
             val vm = sempFactory(chats, session = window)
                 .threadViewModel(SempThreadStart.NEW, null, null, null, null)
             runCurrent()

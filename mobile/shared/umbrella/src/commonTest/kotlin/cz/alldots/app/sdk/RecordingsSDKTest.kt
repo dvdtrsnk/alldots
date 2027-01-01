@@ -4,10 +4,8 @@ import cz.alldots.app.core.AudioPlayer
 import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.core.CapturedAudio
 import cz.alldots.app.core.FailureKind
-import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.PlaybackSource
 import cz.alldots.app.core.PlayerListener
-import cz.alldots.app.core.StoredSession
 import cz.alldots.app.presentation.MeetingPhase
 import cz.alldots.app.presentation.Microphone
 import cz.alldots.app.presentation.RecorderAction
@@ -74,8 +72,6 @@ private class SilentPlayer : AudioPlayer {
         released += 1
     }
 }
-
-private fun signedIn() = InMemorySessionStorage().apply { save(StoredSession("http://127.0.0.1:9", "token")) }
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RecordingsSDKTest {

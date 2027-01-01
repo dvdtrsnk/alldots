@@ -40,9 +40,9 @@ private typealias SempRunAction = CoreKit.SempRunAction
 private typealias SempProjectAgentAction = CoreKit.SempProjectAgentAction
 private typealias SempBubbleAction = CoreKit.SempBubbleAction
 
-/// The real Kotlin Semp ViewModels driven through the bridges. The test host has no signed-in session, so every read
-/// ends in an unauthorized failure without a request, which is enough to show the bridges deliver state and effects
-/// and close their ViewModels.
+/// The real Kotlin Semp ViewModels driven through the bridges. Nobody is signed in, so every read ends in an
+/// unauthorized failure without a request, which is enough to show the bridges deliver state and effects and close
+/// their ViewModels. Only the test of what is staged, which is kept for someone signed in, has a session.
 @MainActor
 final class SharedSempScreenModelTests: XCTestCase {
 
@@ -82,6 +82,14 @@ final class SharedSempScreenModelTests: XCTestCase {
         XCTAssertEqual(other.state.attachments, [], "Another window does not see what this window staged")
         let sibling = newThread(semp.forWindow())
         XCTAssertEqual(sibling.state.attachments, [], "Nor does another window over the same data")
+    }
+
+    func testTheFactoryOfAnotherWindowHasASempOfItsOwn() throws {
+        let factory = isolatedFactory()
+        XCTAssertTrue(factory.semp === factory.sdk.semp)
+        let sibling = try XCTUnwrap(factory.forWindow() as? SharedScreenModelFactory)
+        XCTAssertTrue(sibling.sdk === factory.sdk)
+        XCTAssertFalse(sibling.semp === factory.semp)
     }
 
     func testDroppingAnInboxItemRaisesTheEffectToOpenItsThread() async {
