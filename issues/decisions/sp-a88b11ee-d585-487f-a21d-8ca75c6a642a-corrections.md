@@ -47,7 +47,7 @@ Exact changes:
 `````
    - The version is still `etag`: the server did not take the text. The local text that the page holds is remembered in place of the other.
    - The version is another one: the remembered text stays, as it may have made that version.
-   - In both cases the local text then goes out against `etag`, without a merge. A page is merged, as in point 3, only after a `409` or `412`, and the remembered text is removed with the merge. So a viewer is refused the text as it was written, against the version an open editor goes on from, and loses nothing through the read.
+   - In both cases the local text then goes out against `etag`, without a merge. A page is merged, as in point 3, only after a `409` or `412`, and the remembered text is removed with the merge. So a viewer is refused the text as it was written, against the version an open editor goes on from, and the read merges nothing into it.
 
 `````
 
@@ -61,8 +61,8 @@ Exact changes:
   became
 
 `````
-   This read is not one of the `MAX_PAGE_MERGE_ROUNDS`. Its answer does not end an offline state; the save after it does. Otherwise a connection that loses only saves would start one try after another without a pause.
-   A writer whose page was merged is answered `PageWrite.Merged` with the new version, also when the merge is the text it sent, and the windows are told.
+   This read is not one of the `MAX_PAGE_MERGE_ROUNDS`. A read that succeeds does not end an offline state; an answer to the save after it does. Otherwise a connection that loses only saves would start one try after another without a pause.
+   When a merged page is then saved or waits on the device, its writer is answered `PageWrite.Merged` with the new version, also when the merge is the text it sent, and the windows are told. A writer that named no version is answered `Saved` when its own text is saved.
 
 `````
 
@@ -93,7 +93,7 @@ its type, indent, done, toggle, page id and `preservedType` are each taken
 - Task, point 3, a last item, was added:
 
 `````
-   - equal blocks, or equal characters in a line, can make the comparisons contradict each other: an element of the server's text is paired with one of `base` and with one of the remembered text that are not paired with each other. When the server's text is then at least as near to `base` as to the remembered text, counted by the elements left without a pair, the remembered text was not taken, and `base` stays: the whole text when blocks contradict, the whole line when characters do. Otherwise the lines above apply.
+   - equal blocks, or equal characters in a line, can make the comparisons contradict each other: an element of the server's text is paired with one of `base` and with one of the remembered text that are not paired with each other. When the server's text is then at least as near to `base` as to the remembered text, counted by the elements left without a pair, the remembered text was not taken, and `base` stays: the whole text when blocks contradict, the whole text of the line when characters do. Otherwise the lines above apply.
 `````
 
 - Task, point 4:
@@ -129,15 +129,15 @@ and `mobile/shared/umbrella/src/jvmTest/`: the tests whose requests change throu
 - Out of scope, the cases that store a piece twice, a last item, was added:
 
 `````
-  - Equal letters or blocks side by side leave open which one the server holds, and `base` stays (point 3).
+  - Equal letters or blocks side by side leave open which one the server holds, and `base` stays as the server's text is at least as near to it (point 3).
 `````
 
 - Out of scope, three items after the one on a text refused for a viewer, was added:
 
 `````
-- A text that is refused for a viewer against a newer version than the one an open editor names. It is listed against the version the page had then. An editor that has not learned that version, because no save of what it typed was taken since, goes on from its old one, and its next save is merged as if somebody else had deleted what it typed before: the list then lacks that text. This is older than this change.
+- A text that is refused for a viewer against a newer version than the one an open editor names. It is listed against the version the page had then. An editor that has not learned that version, because no answer since has told it, as when the save right after a merge is the one refused, goes on from its old one, and its next save is merged as if somebody else had deleted what it typed before: the list then lacks that text. This is older than this change.
 - A word or a line that two people rewrote at the same time. `NoteMerge.merge` works by character, so a word of either can lack letters or run into the other's. Until now a doubled piece could hold the whole word beside it, by chance.
-- Two texts of one page that are refused for a viewer one after the other. The list of refused changes holds one text of a page, the later one. The read of point 2 tells the device of a move or of a newer version one request earlier than before, so the first text can be refused, and then replaced, where it waited until now.
+- Two texts of one page that are refused for a viewer one after the other. The list of refused changes holds one text of a page, the later one. The read of point 2 tells the device of a move one request earlier than before, so the first text can be refused, and then replaced, where it waited until now.
 `````
 
 - Acceptance criteria, `NoteMergeTest`:
