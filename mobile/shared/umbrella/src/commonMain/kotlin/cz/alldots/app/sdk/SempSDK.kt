@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.merge
  * [approvalsOf] that space, and an item attached to a message is looked up in the tenant it is in, through [inSpace]
  * for a space; everything else here is of the personal tenant.
  */
+@Suppress("LongParameterList") // What the screens of Semp share with the rest of the window, one part each.
 class SempSDK internal constructor(
     private val api: AuthenticatedApi,
     private val sync: SyncChanges,

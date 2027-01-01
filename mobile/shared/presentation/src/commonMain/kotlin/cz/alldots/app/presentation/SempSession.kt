@@ -89,10 +89,14 @@ internal class SempScreenSession(private val kept: KeptForSignIn<SempKept>.Part)
     fun stage(target: SempTarget): SempStaging {
         val ref = target.toRef()
         val key = target.attachmentKey
-        if (ref == null || key == null) return SempStaging.UNSENDABLE
-        if (value.staged.any { it.attachment.key == key }) return SempStaging.DUPLICATE
-        val staged = SempStaged(SempAttachment(key, target.kind, target.title, target.meta), ref)
-        return if (kept.change { it.copy(staged = it.staged + staged) }) SempStaging.ADDED else SempStaging.UNSENDABLE
+        return when {
+            ref == null || key == null -> SempStaging.UNSENDABLE
+            value.staged.any { it.attachment.key == key } -> SempStaging.DUPLICATE
+            else -> {
+                val staged = SempStaged(SempAttachment(key, target.kind, target.title, target.meta), ref)
+                if (kept.change { it.copy(staged = it.staged + staged) }) SempStaging.ADDED else SempStaging.UNSENDABLE
+            }
+        }
     }
 
     /** Takes back exactly the attachments named by [keys]; ones staged meanwhile stay. */
