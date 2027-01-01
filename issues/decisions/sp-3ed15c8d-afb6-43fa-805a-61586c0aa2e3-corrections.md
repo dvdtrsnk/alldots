@@ -192,14 +192,13 @@ Exact changes:
 
 **Rejected.** *Writing the issues afterwards*: a record of work that is done and merged would pretend an order of events that was not. *Rewording the steps until they fit*: a reader could not see any more what was asked and what was done.
 
-**Decision.** By the controller, after the fact; the owner was not asked. The controller may order a repair without an issue when the decision record names the finding, its proof, the pull request with its merge and who read it. Every other place where the controller's orders went past the text is named in a section of its own, as what happened. The steps keep their words.
+**Decision.** By the controller, after the fact; the owner was not asked. The two repairs, and every other place where the controller's orders went past the text, are named in a section of its own, as what happened. No step is changed for it. It is an account and no permission for later repairs: a standing one would reach beyond what the owner authorized on 2026-12-17, which is the merging of issues of the program.
 
 Exact changes:
 
-- Task, step 3: ````` and landed at once; then stop. This thread writes ````` became ````` and landed at once; then stop. The controller, and nobody else, may instead order the repair of a finding as a pull request of its own without an issue. That is an exception to this rule, to *Out of scope* and to the Delivery process of the program epic, which lands issues; the pull request lands on the terms of *Execution*. The decision record then names the finding, its proof, the pull request with its merge commit, and who read it. No issue is written for it afterwards. This thread writes `````
 - Task, a new section at its end, before *Touches*: the section *Where the controller's orders went past this text* is new, as it stands in the issue.
 - Scope, *Out of scope*: ````` - Any change of code, tests, `docs/` or skills. The merge ````` became ````` - Any change of code, tests, `docs/` or skills, but for the repairs named under *Where the controller's orders went past this text*. The merge `````
-- Acceptance criteria, the second: ````` each direct merge of `develop` with its commit, its conflicts and its repairs, that all ````` became ````` each direct merge of `develop` with its commit, its conflicts and its repairs, each repair without an issue, those inside #2799 included, with its finding, its proof, its pull request and merge commit, and who read it or that no reader is named, that all `````
+- Acceptance criteria, the second: ````` each direct merge of `develop` with its commit, its conflicts and its repairs, that all ````` became ````` each direct merge of `develop` with its commit, its conflicts and its repairs, each of the repairs without an issue named in the Task (#2820, #2823, #2824 and those inside #2799) with its finding, its proof, its pull request and merge commit, and who read it, that all `````
 
 ## Actor and model
 
