@@ -1,8 +1,9 @@
 /**
- * Pure helpers of the preview manager (`preview.mjs`): naming a thread, choosing a port and deciding which
- * previews to retire. Nothing here touches the file system, the network or `bb`, so `lib.test.mjs` covers every
- * branch without a Mini.
+ * Pure helpers of the preview manager (`preview.mjs`): naming a thread, choosing a port, deciding whether a database
+ * is kept and which previews to retire. Nothing here touches the file system, the network or `bb`, so `lib.test.mjs`
+ * covers every branch without a Mini.
  */
+import { createHash } from "node:crypto";
 
 /** The version every preview build carries before its `-T12-slug` suffix; the app's marketing version. */
 export const BASE_VERSION = "0.1.0";
@@ -81,4 +82,98 @@ export function selectExpired(threadIds, lookup, now, thresholdMs) {
     if (!lookup.live.has(id)) expired.push({ id, reason: "missing" });
   }
   return expired;
+}
+
+/**
+ * Whether a file of `backend/packages/data/src` (`relative` to it, with `/`) is compared to tell whether a database
+ * still fits: the baseline migrations, the seed, the module manifests and the translation catalogs.
+ */
+export function isSchemaSource(relative) {
+  if (relative.startsWith("db/migrations/")) return true;
+  if (relative.startsWith("seed/")) return relative.endsWith(".ts") || relative.endsWith(".json");
+  return relative.endsWith("Manifest.ts") || isCatalog(relative);
+}
+
+function isCatalog(relative) {
+  return relative.includes("/i18n/") && relative.endsWith(".json");
+}
+
+/**
+ * Whether the seed writes the word of this catalog key into the database: the names under `seed.` (`seedCalendars.ts`,
+ * `seedSleepModule.ts`, `inbox/defaultInboxTypes.ts`) and the task of the weekly Journal cleanup
+ * (`journal/journalWeeklyCleanupAction.ts`). The seed writes no other word of a catalog.
+ */
+function isSeededKey(key) {
+  return key.startsWith("seed.") || key === "journalWeeklyCleanup.task";
+}
+
+/** The part of a source a database is made from; `null` for a catalog without a word of the seed. */
+function seededContent({ relative, content }) {
+  if (!isCatalog(relative)) return content;
+  const words = Object.entries(JSON.parse(content.toString()))
+    .filter(([key]) => isSeededKey(key))
+    .sort(([a], [b]) => (a < b ? -1 : 1));
+  return words.length === 0 ? null : JSON.stringify(words);
+}
+
+const sha256 = (content) => createHash("sha256").update(content).digest("hex");
+
+/** The digest of each source that counts, by its path. `sources` are `{ relative, content }` of `isSchemaSource` files. */
+export function fileDigestsOf(sources) {
+  const digests = {};
+  for (const source of sources) {
+    const content = seededContent(source);
+    if (content !== null) digests[source.relative] = sha256(content);
+  }
+  return digests;
+}
+
+/** One digest over the digests of the files, whatever their order. */
+function digestOf(fileDigests) {
+  return sha256(JSON.stringify(Object.entries(fileDigests).sort(([a], [b]) => (a < b ? -1 : 1))));
+}
+
+/** The digest of a registry entry without file digests: every source in full, in the order the directories are walked. */
+function wholeFilesDigest(sources) {
+  const hash = createHash("sha256");
+  for (const { relative, content } of sources) hash.update(relative).update(content);
+  return hash.digest("hex");
+}
+
+/**
+ * What `up` does with the database of `entry`, whose current sources are `sources`. A seeded database is never brought
+ * up to date, so one made from other sources is made again.
+ *
+ * | database | entry                                              | keep | reason                       |
+ * | -------- | -------------------------------------------------- | ---- | ---------------------------- |
+ * | missing  | any                                                | no   | there is none                |
+ * | exists   | no digest                                          | no   | no finished run made it      |
+ * | exists   | file digests, all equal                            | yes  |                              |
+ * | exists   | file digests, some differ                          | no   | names the files that differ  |
+ * | exists   | digest without its files, equal to the whole files | yes  |                              |
+ * | exists   | digest without its files, not equal                | no   | the files are not known      |
+ *
+ * File digests belong to `digest` only when they add up to it: a manager that does not know them replaces `digest` and
+ * leaves them behind. `digests` are the fields the entry holds once its database fits `sources`.
+ */
+export function planDatabase(exists, entry, sources) {
+  const fileDigests = fileDigestsOf(sources);
+  const digests = { digest: digestOf(fileDigests), fileDigests };
+  const recreate = (reason) => ({ keep: false, reason, digests });
+  const kept = { keep: true, reason: null, digests };
+
+  if (!exists) return recreate("creating the database");
+  if (!entry.digest) return recreate("recreating the database: no finished run is recorded for it");
+  if (entry.fileDigests && digestOf(entry.fileDigests) === entry.digest) {
+    const changed = changedFiles(entry.fileDigests, fileDigests);
+    return changed.length === 0 ? kept : recreate(`recreating the database: changed ${changed.join(", ")}`);
+  }
+  if (entry.digest === wholeFilesDigest(sources)) return kept;
+  return recreate("recreating the database: its sources changed, and which files is not known");
+}
+
+/** The paths whose digest differs, those only one side has among them. */
+function changedFiles(before, after) {
+  const paths = new Set([...Object.keys(before), ...Object.keys(after)]);
+  return [...paths].filter((file) => before[file] !== after[file]).sort();
 }
