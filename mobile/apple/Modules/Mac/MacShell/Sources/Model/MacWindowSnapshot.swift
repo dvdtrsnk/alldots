@@ -142,35 +142,44 @@ public struct MacWindowSnapshot: Codable, Equatable {
     }
 }
 
-// MARK: - Snapshot
-extension MacWindowModel {
+// MARK: - Places
+@MainActor
+extension MacWindowSnapshot {
 
     /// How much of a tab's history is worth storing.
     private static let storedHistory = 15
 
-    public var snapshot: MacWindowSnapshot {
-        MacWindowSnapshot(
-            frame: nil,
+    init(frame: String?, workspaces: [MacWorkspace], active: UUID, isSempOpen: Bool) {
+        self.init(
+            frame: frame,
             workspaces: workspaces.map { workspace in
-                MacWindowSnapshot.Workspace(
+                Workspace(
                     panes: workspace.panes.map { pane in
-                        MacWindowSnapshot.Pane(
-                            tabs: pane.tabs.map(Self.stored), active: pane.activeIndex, share: pane.share
-                        )
+                        Pane(tabs: pane.tabs.map(Self.stored), active: pane.activeIndex, share: pane.share)
                     },
                     focused: workspace.focusedIndex
                 )
             },
-            activeWorkspace: workspaceIndex,
+            activeWorkspace: workspaces.firstIndex { $0.id == active } ?? 0,
             isSempOpen: isSempOpen
         )
     }
 
-    private static func stored(_ tab: MacTab) -> MacWindowSnapshot.Tab {
+    /// The workspaces with the one in front; a tab without a page left is dropped, as are a pane without a tab and a
+    /// workspace without a pane. Nil when no workspace is left.
+    var places: (workspaces: [MacWorkspace], active: UUID)? {
+        let kept = workspaces.compactMap(Self.workspace)
+        guard !kept.isEmpty else { return nil }
+        // The workspaces dropped before the active one move it forward.
+        let before = workspaces.prefix(max(activeWorkspace, 0)).count { Self.workspace($0) != nil }
+        return (kept, kept[kept.indices.contains(before) ? before : 0].id)
+    }
+
+    private static func stored(_ tab: MacTab) -> Tab {
         // The pages around the current one, which then is at `index` of the stored ones.
         let first = max(0, tab.pages.index - storedHistory + 1)
         let kept = tab.pages.entries[first...].prefix(storedHistory)
-        return MacWindowSnapshot.Tab(
+        return Tab(
             pages: kept.map { .init(destination: $0.destination, title: $0.context.title, icon: $0.context.icon) },
             index: tab.pages.index - first,
             peek: tab.peek?.current.destination,
@@ -178,7 +187,7 @@ extension MacWindowModel {
         )
     }
 
-    private static func tab(_ stored: MacWindowSnapshot.Tab) -> MacTab? {
+    private static func tab(_ stored: Tab) -> MacTab? {
         let entries = stored.pages.map {
             MacPageEntry($0.destination, placement: .tab, hint: MacPageHint(title: $0.title, icon: $0.icon))
         }
@@ -188,35 +197,39 @@ extension MacWindowModel {
         return MacTab(pages: pages, peek: peek, isPinned: stored.isPinned)
     }
 
-    private static func pane(_ stored: MacWindowSnapshot.Pane) -> MacPane? {
+    private static func pane(_ stored: Pane) -> MacPane? {
         let tabs = stored.tabs.compactMap(tab)
         guard !tabs.isEmpty else { return nil }
         let before = stored.tabs.prefix(max(stored.active, 0)).count { !$0.pages.isEmpty }
         return MacPane(tabs: tabs, active: before, share: stored.share > 0 ? stored.share : 1)
     }
 
-    private static func workspace(_ stored: MacWindowSnapshot.Workspace) -> MacWorkspace? {
+    private static func workspace(_ stored: Workspace) -> MacWorkspace? {
         let kept = stored.panes.prefix(MacWorkspace.paneLimit)
         let panes = kept.compactMap(pane)
         guard !panes.isEmpty else { return nil }
         let before = kept.prefix(max(stored.focused, 0)).count { pane($0) != nil }
         return MacWorkspace(panes: panes, focused: before)
     }
+}
 
-    /// The window `snapshot` was made of; a tab without a page left is dropped, as are a pane without a tab and a
-    /// workspace without a pane, and a window without a workspace opens on the start page.
+// MARK: - Snapshot
+extension MacWindowModel {
+
+    public var snapshot: MacWindowSnapshot {
+        MacWindowSnapshot(frame: nil, workspaces: workspaces, active: activeWorkspaceId, isSempOpen: isSempOpen)
+    }
+
+    /// The window `snapshot` was made of; one without a page left opens on the start page.
     public convenience init(shell: MacShellModel?, snapshot: MacWindowSnapshot) {
-        let workspaces = snapshot.workspaces.compactMap(Self.workspace)
-        guard !workspaces.isEmpty else {
+        guard let places = snapshot.places else {
             self.init(shell: shell)
             return
         }
         self.init(
             shell: shell,
-            workspaces: workspaces,
-            // The workspaces dropped before the active one move it forward.
-            active: snapshot.workspaces.prefix(max(snapshot.activeWorkspace, 0))
-                .count { Self.workspace($0) != nil },
+            workspaces: places.workspaces,
+            active: places.workspaces.firstIndex { $0.id == places.active } ?? 0,
             panel: snapshot.isSempOpen ? MacPageStack(MacPageEntry(.semp(), placement: .panel)) : nil,
             isPanelOpen: snapshot.isSempOpen
         )
