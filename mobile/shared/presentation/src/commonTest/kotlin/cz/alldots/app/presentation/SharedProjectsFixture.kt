@@ -45,7 +45,7 @@ class SharedProjectsFixture(
 
     val lists = object : TaskLists {
         override suspend fun list(scope: TaskScope): RepositoryResult<TaskList> =
-            RepositoryResult.Content(TaskList(tasks, unavailable))
+            heldBack() ?: RepositoryResult.Content(TaskList(tasks, unavailable))
     }
 
     fun directoryOf(spaceId: String) = SpaceDirectory(spaceId, spaces) { "u1" }

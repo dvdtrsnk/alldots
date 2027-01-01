@@ -39,6 +39,7 @@ class FakeSempSpaceAgentRepository : SempSpaceAgentRepository {
     val heldAccess = ArrayDeque<CompletableDeferred<RepositoryResult<Unit>>>()
 
     override suspend fun databases(projectId: String): RepositoryResult<List<SempDatabaseGrant>> {
+        heldBack()?.let { return it }
         calls += "databases $projectId"
         return databasesAnswer
     }
@@ -48,11 +49,13 @@ class FakeSempSpaceAgentRepository : SempSpaceAgentRepository {
         databaseId: String,
         access: SempDatabaseAccess,
     ): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "setDatabaseAccess $projectId $databaseId $access"
         return heldAccess.removeFirstOrNull()?.await() ?: writeAnswer
     }
 
     override suspend fun servers(): RepositoryResult<List<SempMcpServer>> {
+        heldBack()?.let { return it }
         calls += "servers"
         onServers()
         val listed = servers
@@ -61,11 +64,13 @@ class FakeSempSpaceAgentRepository : SempSpaceAgentRepository {
     }
 
     override suspend fun ownServers(): RepositoryResult<List<SempMcpServer>> {
+        heldBack()?.let { return it }
         calls += "ownServers"
         return ownServersAnswer
     }
 
     override suspend fun connect(ownServerId: String): RepositoryResult<SempServerConnect> {
+        heldBack()?.let { return it }
         calls += "connect $ownServerId"
         if (connectAnswer == RepositoryResult.Content(SempServerConnect.CONNECTED)) {
             servers = servers + sempServer("copy-$ownServerId", SempServerSync.NEVER)
@@ -74,11 +79,13 @@ class FakeSempSpaceAgentRepository : SempSpaceAgentRepository {
     }
 
     override suspend fun sync(serverId: String): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "sync $serverId"
         return writeAnswer
     }
 
     override suspend fun disconnect(serverId: String): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         calls += "disconnect $serverId"
         if (writeAnswer is RepositoryResult.Content) servers = servers.filterNot { it.id == serverId }
         return writeAnswer

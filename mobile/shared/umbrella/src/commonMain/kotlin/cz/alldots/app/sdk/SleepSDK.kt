@@ -36,6 +36,7 @@ class SleepSDK internal constructor(
         ).sleepAlarmSync(),
         repository,
         api.changes.events,
+        api::account,
     )
 
     /** The sleep sheet for the evening [night] (`YYYY-MM-DD`, or `null`); [startOnNight] opens it on that night. */

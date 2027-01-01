@@ -189,11 +189,14 @@ class ItemPageSaveTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a screen still open after a new sign-in saves for the new one`() = runTest(dispatcher) {
+    @Test fun `a screen still open after a new sign-in saves nothing`() = runTest(dispatcher) {
         val vm = open()
+        val page = vm.state.value.page
         fake.signedIn = "me again"
         send(vm, DRAFT)
-        assertEquals(listOf<String?>("me again"), fake.pageAuthors)
+        assertEquals(listOf<String?>("me"), fake.pageAuthors)
+        assertEquals(page.markdown, vm.state.value.page.markdown)
+        assertEquals(FailureKind.UNAUTHORIZED, vm.state.value.page.failure)
         vm.close()
     }
 

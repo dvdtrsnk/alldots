@@ -34,6 +34,7 @@ private class FakeBindings : EventBindingRepository {
     val reads = mutableListOf<String>()
 
     override suspend fun bindings(eventId: String): RepositoryResult<EventBindings> {
+        heldBack()?.let { return it }
         reads += eventId
         return answer
     }

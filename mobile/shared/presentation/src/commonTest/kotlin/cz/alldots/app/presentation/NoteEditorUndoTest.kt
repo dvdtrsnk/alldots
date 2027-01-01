@@ -5,6 +5,7 @@ import cz.alldots.app.domain.JournalPeriod
 import cz.alldots.app.domain.JournalPeriodType
 import cz.alldots.app.domain.PageWrite
 import cz.alldots.app.domain.note.NotePathStep
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -265,7 +266,7 @@ private val BESIDE = listOf(
 /** What the writes of the note editor leave in the undo center. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class NoteEditorUndoTest : NoteEditorTest() {
-    private val undo = UndoCenter()
+    private val undo = UndoCenter { TestDevice.signedIn }
 
     private fun noteViewModel() = NoteEditorViewModelFactory(pages, journal, undo = undo)
         .noteEditorViewModel(NoteEditorSource.Page("p1", titleEditable = true))
@@ -344,6 +345,24 @@ class NoteEditorUndoTest : NoteEditorTest() {
         assertEquals(calls, pages.calls)
     }
 
+    @Test fun `a write answered after another account signed in leaves no step`() = runTest(dispatcher) {
+        val kinds = mutableListOf<UndoKind>()
+        backgroundScope.launch { undo.recorded.collect { kinds += it } }
+        val vm = noteViewModel().also { runCurrent() }
+        val answers = List(2) { CompletableDeferred<Unit>() }
+        pages.renameGate = answers[0]
+        vm.onAction(NoteEditorAction.SetTitle("Named"))
+        pages.replaceGate = answers[1]
+        typed(vm, 1, "First draft")
+        pages.signedIn = "other"
+        answers.forEach { it.complete(Unit) }
+        settle()
+        assertEquals("rename p1 Named", pages.calls.single { it.startsWith("rename") })
+        assertEquals(NOTE_PAGE.replace("First idea", "First draft"), pages.markdown["p1"])
+        assertEquals(emptyList(), kinds)
+        vm.close()
+    }
+
     @Test fun `an edit whose write failed first is taken back once a later write succeeds`() = runTest(dispatcher) {
         val vm = noteViewModel().also { runCurrent() }
         pages.failing = "replace"
@@ -403,7 +422,7 @@ class NoteEditorUndoTest : NoteEditorTest() {
     @Test fun `undo and redo change only this person's blocks beside another member's`() = runTest(dispatcher) {
         BESIDE.forEach { case ->
             pages.put("p1", case.page)
-            val step = UndoCenter()
+            val step = UndoCenter { TestDevice.signedIn }
             NoteUndo(pages, step).written("p1", case.before, case.sent, pages.author())
 
             step.undo()

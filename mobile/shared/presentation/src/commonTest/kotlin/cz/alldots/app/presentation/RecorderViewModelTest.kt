@@ -84,9 +84,10 @@ internal class UploadingRecordings(private val uploads: List<ScriptedStep<Unit>>
     val sent = mutableListOf<Pair<String, String?>>()
 
     override suspend fun list(eventId: String?): RepositoryResult<List<RecordingEntry>> =
-        RepositoryResult.Content(emptyList())
+        heldBack() ?: RepositoryResult.Content(emptyList())
 
     override suspend fun upload(audio: CapturedAudio, eventId: String?): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         sent += audio.fileName to eventId
         return calls.next()
     }

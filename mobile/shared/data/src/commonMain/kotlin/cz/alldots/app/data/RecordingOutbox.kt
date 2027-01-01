@@ -7,6 +7,7 @@ import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.KeptTake
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceTakes
+import cz.alldots.app.domain.WrittenFor
 import cz.alldots.app.domain.takeLeavesSpace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.uuid.ExperimentalUuidApi
@@ -146,7 +148,7 @@ class RecordingOutbox internal constructor(
         val owner = session?.let { offline.captures.ownerOf(it) }
         if (api != null && session != null && owner != null) {
             decide(api, session, owner)
-            send(api, session, owner)
+            withContext(WrittenFor(accountKey(session))) { send(api, owner) }
         }
     }
 
@@ -197,11 +199,10 @@ class RecordingOutbox internal constructor(
         notes.forEach { files.write(owner, it.ofOwn()) }
     }
 
-    private suspend fun send(api: AuthenticatedApi, session: StoredSession, owner: String) {
+    /** Sends the takes of [owner]; the upload after they signed out is held back, which ends the round. */
+    private suspend fun send(api: AuthenticatedApi, owner: String) {
         for (note in files.list(owner) { made.load() }.filter { it.space == null }) {
             val bytes = files.bytes(owner, note.id) ?: continue
-            // Another person may have signed in while the take before this one was sent.
-            if (api.session() != session) return
             val headers = listOf("X-Filename" to note.fileName, "X-Recorded-At" to note.recordedAt)
             when (val response = api.upload(RECORDINGS_PATH, RawBody(note.mimeType, bytes), headers)) {
                 is ApiResponse.Success -> files.delete(owner, note.id)

@@ -467,6 +467,7 @@ class TasksSharedProjectsTest : MainDispatcherTest() {
             var gate = CompletableDeferred(Unit)
             val slow = object : TaskLists {
                 override suspend fun list(scope: TaskScope): RepositoryResult<TaskList> {
+                    heldBack()?.let { return it }
                     gate.await()
                     return shared.lists.list(scope)
                 }
@@ -495,6 +496,7 @@ class TasksSharedProjectsTest : MainDispatcherTest() {
         val gate = CompletableDeferred<Unit>()
         val failing = object : TaskLists {
             override suspend fun list(scope: TaskScope): RepositoryResult<TaskList> {
+                heldBack()?.let { return it }
                 gate.await()
                 return RepositoryResult.Failure(FailureKind.UNAVAILABLE)
             }

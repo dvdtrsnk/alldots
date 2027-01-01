@@ -4,8 +4,12 @@ import cz.alldots.app.core.CapturedAudio
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.SessionUser
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.response.respondText
@@ -17,14 +21,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.net.ServerSocket
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 private const val OWED_QUIET_MILLIS = 500L
 
@@ -94,6 +101,53 @@ internal class RecordingOwedTest {
             } finally {
                 scope.cancel()
                 server.stop(gracePeriodMillis = 0, timeoutMillis = 500)
+            }
+        }
+
+    @Test fun `a take is not sent for a person who signed in while the one before it was answered`() =
+        runBlocking<Unit> {
+            val tokens = CopyOnWriteArrayList<String?>()
+            val storage = InMemorySessionStorage().apply { save(StoredSession("https://a.example", "tok")) }
+            val engine = MockEngine { request ->
+                if (request.url.encodedPath == "/api/recordings") {
+                    tokens += request.headers[HttpHeaders.Authorization]
+                    storage.save(StoredSession("https://a.example", "next"))
+                }
+                respond("{}", headers = headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val rounds = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val directory = newTestDirectory()
+                val layer = OfflineLayer(OfflineStore(directory), scope)
+                val api = AuthenticatedApi(ApiClient(engine), storage, offline = layer) {}
+                val account = accountKey(checkNotNull(api.session()))
+                layer.store.people.keep(account, SessionUser("u1", "u1@example.com", "en", "member", null))
+                val outbox = RecordingOutbox(layer, rounds)
+                val takes = outbox.takesOf(api.inSpace(SPACE_A), SPACE_A)
+                takes.prepare()
+                val audio = File(directory, "take.m4a")
+                repeat(2) {
+                    audio.writeText("audio")
+                    val captured = CapturedAudio(audio.path, "take.m4a", "audio/mp4", "2026-10-16T10:00:00Z", 1)
+                    assertTrue(checkNotNull(takes.keep(captured, null)).handOver())
+                }
+                val kept = File(directory, "recordings")
+                fun files() = kept.walkTopDown().filter { it.isFile }.count()
+                val before = files()
+
+                outbox.attach(api)
+                outbox.sendSoon()
+                withTimeout(WAIT_MILLIS) { while (files() > before / 2) delay(20) }
+                outbox.sendSoon()
+                // Every round has ended once only what follows the kept files is left.
+                withTimeout(WAIT_MILLIS) { while (rounds.coroutineContext.job.children.count() > 1) delay(20) }
+
+                assertEquals(listOf<String?>("Bearer tok"), tokens)
+                assertEquals(before / 2, files())
+            } finally {
+                rounds.cancel()
+                scope.cancel()
             }
         }
 }

@@ -270,12 +270,14 @@ class NoteEditorViewModelTest : NoteEditorTest() {
         vm.close()
     }
 
-    @Test fun `an editor still open after a new sign-in writes for the new one`() = runTest(dispatcher) {
+    @Test fun `an editor still open after a new sign-in writes nothing`() = runTest(dispatcher) {
         val vm = loaded()
         typed(vm, 1, "First")
         pages.signedIn = "me again"
         typed(vm, 1, "Second")
-        assertEquals(listOf<String?>("me", "me again"), pages.authors)
+        assertEquals(listOf<String?>("me", "me"), pages.authors)
+        assertEquals(NOTE_PAGE.replace("First idea", "First"), pages.markdown["p1"])
+        assertEquals(FailureKind.UNAUTHORIZED, vm.state.value.problemFailure)
         vm.close()
     }
 

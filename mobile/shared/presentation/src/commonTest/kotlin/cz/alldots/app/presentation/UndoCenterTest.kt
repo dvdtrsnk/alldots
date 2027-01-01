@@ -14,7 +14,7 @@ import kotlin.test.assertEquals
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class UndoCenterTest : MainDispatcherTest() {
-    private val center = UndoCenter()
+    private val center = UndoCenter { TestDevice.signedIn }
     private val ran = mutableListOf<String>()
 
     private fun write(name: String, answer: RepositoryResult<Unit> = RepositoryResult.Content(Unit)): UndoWrite = {
@@ -89,6 +89,61 @@ class UndoCenterTest : MainDispatcherTest() {
         assertEquals(1L, center.replays.value)
         assertEquals(listOf("undo", "rejected"), ran)
     }
+
+    @Test fun `only the steps of the account signed in are made wherever they lie`() = runTest(dispatcher) {
+        val failures = mutableListOf<FailureKind>()
+        backgroundScope.launch { center.failed.collect { failures += it } }
+        for (account in listOf("me", "other", "me", "other", "me")) {
+            TestDevice.signedIn = account
+            center.record(UndoKind.EDIT_TASK, undo = write("undo of $account"), redo = write("redo of $account"))
+        }
+        TestDevice.signedIn = "other"
+        repeat(3) { center.undo() }
+        runCurrent()
+        assertEquals(List(2) { "undo of other" }, ran)
+
+        ran.clear()
+        repeat(3) { center.redo() }
+        runCurrent()
+        assertEquals(List(2) { "redo of other" }, ran)
+        assertEquals(emptyList(), failures)
+    }
+
+    @Test fun `a step under way as the account changes is dropped unsaid and nobody gets it again`() =
+        runTest(dispatcher) {
+            val told = mutableListOf<FailureKind>()
+            backgroundScope.launch { center.failed.collect { told += it } }
+            val answers: List<RepositoryResult<Unit>> = listOf(
+                RepositoryResult.Content(Unit),
+                RepositoryResult.Failure(FailureKind.UNAUTHORIZED),
+                RepositoryResult.Failure(FailureKind.UNAVAILABLE),
+            )
+            for (answer in answers) {
+                TestDevice.signedIn = "me"
+                val gate = CompletableDeferred<Unit>()
+                val held: UndoWrite = {
+                    ran += "held"
+                    gate.await()
+                    answer
+                }
+                center.record(UndoKind.EDIT_TASK, undo = held, redo = held)
+                center.undo()
+                runCurrent()
+                TestDevice.signedIn = "other"
+                gate.complete(Unit)
+                runCurrent()
+                for (account in listOf("other", "me")) {
+                    TestDevice.signedIn = account
+                    center.undo()
+                    center.redo()
+                    runCurrent()
+                }
+                assertEquals(listOf("held"), ran, "$answer")
+                ran.clear()
+            }
+            assertEquals(emptyList(), told)
+            assertEquals(0L, center.replays.value)
+        }
 
     @Test fun `a cleared center takes back nothing even what was being taken back`() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()

@@ -44,10 +44,11 @@ private const val ATTACHMENTS_FIELD = "attachments"
  * and the person the session belongs to, not the token, so it stays the same across sign-ins of that person. Nothing
  * here is removed when the session ends: a capture is deleted only after the server created its item.
  *
- * A round ([send], [sendSoon]) sends the captures of the owner signed in now through the window's [sender], one at a
- * time in the order they were made ([CaptureDelivery]), and only one round runs at a time: a trigger while one runs
- * makes it look at the directory once more instead of starting another. A round that ended without an answer, on a
- * `5xx`, a `429` or a busy type is followed by another after [nextReplayDelayMillis], for as long as the process runs.
+ * A round ([send], [sendSoon]) sends the captures of the owner signed in as it begins through the window's [sender],
+ * one at a time in the order they were made, each from its first request to its last with one session
+ * ([CaptureDelivery]), and only one round runs at a time: a trigger while one runs makes it look at the directory once
+ * more instead of starting another. A round that ended without an answer, on a `5xx`, a `429` or a busy type is
+ * followed by another after [nextReplayDelayMillis], for as long as the process runs.
  * [waiting] counts the captures of the owner signed in. Adding a capture and a capture the server created each make
  * every kept answer stale and the layer's change flow emit, so the open screens read again and show it
  * ([CaptureProjection]).
@@ -154,18 +155,19 @@ internal class CaptureOutbox(
         var end = DeliveryEnd.ON
         while (end == DeliveryEnd.ON && due.hasNext()) {
             val capture = due.next()
-            end = if (signedInOwner() == owner) {
-                delivery.deliver(owner, capture, sender)
+            // The owner and the account of the delivery are those of one session.
+            val session = sender.session()
+            end = if (session != null && ownerOf(session) == owner) {
+                delivery.deliver(owner, capture, AccountSender(sender, accountKey(session)))
             } else {
-                // Whoever is signed in now is counted by the round their sign-in starts.
-                files.noOwner()
                 DeliveryEnd.STOP
             }
         }
         when (end) {
             DeliveryEnd.ON -> failedRounds = 0
             DeliveryEnd.RETRY -> retryLater()
-            DeliveryEnd.STOP -> Unit
+            // Whoever is signed in now is counted by the round their sign-in starts.
+            DeliveryEnd.STOP -> if (signedInOwner() != owner) files.noOwner()
         }
     }
 
@@ -256,17 +258,24 @@ internal class OneRoundAtATime(private val scope: CoroutineScope, private val pa
     }
 }
 
+/** Sends through [sender] for [account] alone. */
+private class AccountSender(private val sender: QueueSender, private val account: String) {
+    suspend fun send(request: ApiRequest): ApiResponse = sender.send(account, request)
+
+    suspend fun upload(path: String, body: RawBody): ApiResponse = sender.upload(account, path, body)
+}
+
 /** How a capture's delivery leaves the round: going [ON] with the next capture, to [RETRY] later, or to [STOP]. */
 private enum class DeliveryEnd { ON, RETRY, STOP }
 
 /**
- * Sends one capture through a sender: its file (`POST /api/blobs`, raw body) unless an uploaded blob is recorded, then
- * its item (`POST /api/inbox/items` with `Idempotency-Key: <captureId>`). Success deletes the capture and tells every
- * window. No answer, a `5xx`, a `429` and a `409` of the item that names its type (the type is busy) end the round to
- * retry it after a backoff; a `401` ends it until the next trigger. Each keeps the capture as it is, its type included,
- * with no limit on how often. Any other refusal of the item that names its type sends it again at once without the
- * type, and writes that; one that names its blob uploads the file once
- * more and sends the item again, once per delivery. Any other refusal of either request is counted and keeps the
+ * Sends one capture through the sender of its account: its file (`POST /api/blobs`, raw body) unless an uploaded blob
+ * is recorded, then its item (`POST /api/inbox/items` with `Idempotency-Key: <captureId>`). Success deletes the capture
+ * and tells every window. No answer, a `5xx`, a `429` and a `409` of the item that names its type (the type is busy)
+ * end the round to retry it after a backoff; a `401` and a request held back ([isHeldBack]) end it until the next
+ * trigger. Each keeps the capture as it is, its type included, with no limit on how often. Any other refusal of the item
+ * that names its type sends it again at once without the type, and writes that; one that names its blob uploads the
+ * file once more and sends the item again, once per delivery. Any other refusal of either request is counted and keeps the
  * capture from being sent for [REFUSED_CAPTURE_WAIT]; the round goes on.
  */
 @OptIn(ExperimentalTime::class)
@@ -278,7 +287,7 @@ private class CaptureDelivery(
     suspend fun deliver(
         owner: String,
         capture: KeptCapture,
-        sender: QueueSender,
+        sender: AccountSender,
         upload: Boolean = capture.file != null && capture.blobId == null,
         uploadedAgain: Boolean = false,
     ): DeliveryEnd = when (val uploaded = if (upload) upload(owner, capture, sender) else Uploaded.Done(capture)) {
@@ -289,7 +298,7 @@ private class CaptureDelivery(
     private suspend fun answered(
         owner: String,
         capture: KeptCapture,
-        sender: QueueSender,
+        sender: AccountSender,
         uploadedAgain: Boolean,
     ): DeliveryEnd {
         val response = sender.send(itemRequest(capture))
@@ -311,7 +320,7 @@ private class CaptureDelivery(
     private suspend fun refusedItem(
         owner: String,
         capture: KeptCapture,
-        sender: QueueSender,
+        sender: AccountSender,
         uploadedAgain: Boolean,
         refusal: ApiResponse.Failure,
     ): DeliveryEnd {
@@ -335,7 +344,7 @@ private class CaptureDelivery(
      * Uploads the bytes of [capture] and records the blob. Missing bytes leave a capture never uploaded waiting as it
      * is, and count as a refusal of one uploaded before.
      */
-    private suspend fun upload(owner: String, capture: KeptCapture, sender: QueueSender): Uploaded {
+    private suspend fun upload(owner: String, capture: KeptCapture, sender: AccountSender): Uploaded {
         val file = capture.file
         val bytes = file?.let { files.bytes(owner, capture.id) }
         return when {
@@ -388,8 +397,9 @@ private fun itemRequest(capture: KeptCapture): ApiRequest {
     )
 }
 
-/** No answer, a `5xx` and a `429` end the round to retry it, a `401` ends it; `null` for a refusal. */
+/** No answer, a `5xx` and a `429` end the round to retry it, a `401` or nothing sent ends it; `null` for a refusal. */
 private fun ApiResponse.Failure.endOfRound(): DeliveryEnd? = when {
+    isHeldBack() -> DeliveryEnd.STOP
     status == null || kind == FailureKind.UNAVAILABLE -> DeliveryEnd.RETRY
     status == UNAUTHORIZED_STATUS -> DeliveryEnd.STOP
     else -> null

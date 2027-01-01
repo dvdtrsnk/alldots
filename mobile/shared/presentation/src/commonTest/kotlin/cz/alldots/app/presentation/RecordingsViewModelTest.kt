@@ -36,7 +36,7 @@ internal class ScriptedRecordings(
     override suspend fun list(eventId: String?) = listCalls.next()
 
     override suspend fun upload(audio: CapturedAudio, eventId: String?): RepositoryResult<Unit> =
-        RepositoryResult.Content(Unit)
+        heldBack() ?: RepositoryResult.Content(Unit)
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -205,6 +205,7 @@ class RecordingsViewModelTest : MainDispatcherTest() {
             override val unavailableProjects = listOf("Chata")
 
             override suspend fun list(eventId: String?): RepositoryResult<List<RecordingEntry>> {
+                heldBack()?.let { return it }
                 lists += 1
                 return RepositoryResult.Content(listOf(entry("a", RecordingStatus.PROCESSING)))
             }
@@ -212,6 +213,7 @@ class RecordingsViewModelTest : MainDispatcherTest() {
             override suspend fun refreshProcessing(
                 shown: List<RecordingEntry>,
             ): RepositoryResult<List<RecordingEntry>> {
+                heldBack()?.let { return it }
                 polls += 1
                 return RepositoryResult.Content(listOf(entry("a").copy(tenant = Tenant.Space("s1"))))
             }

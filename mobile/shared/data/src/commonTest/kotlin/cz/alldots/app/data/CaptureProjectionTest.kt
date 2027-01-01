@@ -79,9 +79,10 @@ private class ProjectionServer : QueueSender {
 
     override fun session(): StoredSession? = session
 
-    override suspend fun send(request: ApiRequest): ApiResponse = item(request)
+    override suspend fun send(account: String, request: ApiRequest): ApiResponse =
+        if (account == account()) item(request) else ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
 
-    override suspend fun upload(path: String, body: RawBody): ApiResponse =
+    override suspend fun upload(account: String, path: String, body: RawBody): ApiResponse =
         ApiResponse.Success(201, """{"blobId":"b1","byteSize":3,"mimeType":"${body.mimeType}"}""")
 }
 

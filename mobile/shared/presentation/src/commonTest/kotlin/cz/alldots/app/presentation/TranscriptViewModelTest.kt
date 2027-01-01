@@ -80,33 +80,37 @@ internal class ScriptedTranscript(
 
     override suspend fun detail(transcriptId: String) = detailCalls.next()
 
-    override suspend fun candidates(transcriptId: String) = candidates()
+    override suspend fun candidates(transcriptId: String) = heldBack() ?: candidates()
 
     override suspend fun assignSpeaker(
         transcriptId: String,
         speaker: String,
         personId: String?,
     ): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         writes += "assign:$speaker:$personId"
         return write()
     }
 
     override suspend fun note(transcriptId: String, actionItemId: Int, noted: Boolean): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         writes += "note:$actionItemId:$noted"
         return write()
     }
 
     override suspend fun addTask(transcriptId: String, actionItemId: Int): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         writes += "addTask:$actionItemId"
         return write()
     }
 
     override suspend fun removeTask(transcriptId: String, actionItemId: Int): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         writes += "removeTask:$actionItemId"
         return write()
     }
 
-    override suspend fun playback(blobId: String): RepositoryResult<PlaybackSource> = playback
+    override suspend fun playback(blobId: String): RepositoryResult<PlaybackSource> = heldBack() ?: playback
 }
 
 internal class LoggedPlayer : AudioPlayer {

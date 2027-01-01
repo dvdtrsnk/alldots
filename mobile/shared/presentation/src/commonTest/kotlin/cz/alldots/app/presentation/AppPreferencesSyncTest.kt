@@ -9,6 +9,11 @@ import cz.alldots.app.core.InMemoryAppPreferencesStorage
 import cz.alldots.app.core.SempBubbleSide
 import cz.alldots.app.domain.AppPreferencesRepository
 import cz.alldots.app.domain.RepositoryResult
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -21,8 +26,10 @@ private class ServerPreferences(var held: AppPreferences = AppPreferences(), var
     val saves = mutableListOf<Set<AppPreferencesField>>()
     var onCall: (() -> Unit)? = null
     var throws: Exception? = null
+    var gate: CompletableDeferred<Unit>? = null
 
     override suspend fun load(): RepositoryResult<AppPreferences> {
+        heldBack()?.let { return it }
         loads++
         return answer()
     }
@@ -31,6 +38,7 @@ private class ServerPreferences(var held: AppPreferences = AppPreferences(), var
         preferences: AppPreferences,
         fields: Set<AppPreferencesField>,
     ): RepositoryResult<AppPreferences> {
+        heldBack()?.let { return it }
         saves += fields
         if (!refuses) {
             for (field in fields) held = held.with(field, preferences)
@@ -38,7 +46,8 @@ private class ServerPreferences(var held: AppPreferences = AppPreferences(), var
         return answer()
     }
 
-    private fun answer(): RepositoryResult<AppPreferences> {
+    private suspend fun answer(): RepositoryResult<AppPreferences> {
+        gate?.await()
         throws?.let { throw it }
         onCall?.invoke()
         return if (refuses) RepositoryResult.Failure(FailureKind.UNAVAILABLE) else RepositoryResult.Content(held)
@@ -53,10 +62,11 @@ private fun AppPreferences.with(field: AppPreferencesField, from: AppPreferences
     AppPreferencesField.SEMP_BUBBLE_Y -> copy(sempBubbleY = from.sempBubbleY)
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class AppPreferencesSyncTest : MainDispatcherTest() {
     private val storage = InMemoryAppPreferencesStorage()
     private val server = ServerPreferences()
-    private val sync = AppPreferencesSync(server, storage)
+    private val sync = AppPreferencesSync(server, storage) { TestDevice.signedIn }
 
     @Test
     fun aDeviceThatChangedNothingTakesWhatTheServerHolds() = runTest {
@@ -132,6 +142,41 @@ class AppPreferencesSyncTest : MainDispatcherTest() {
         assertEquals(AppColorScheme.DARK, server.held.colorScheme)
         val sent = listOf(setOf(AppPreferencesField.CALENDAR_HOUR_HEIGHT), setOf(AppPreferencesField.COLOR_SCHEME))
         assertEquals(sent, server.saves)
+    }
+
+    @Test
+    fun aRunAnsweredAfterAnotherPersonSignedInFailsAndKeepsTheirCopy() = runTest {
+        for (signedIn in listOf("other", null)) {
+            for (shown in listOf(AppPreferences(calendarHourHeight = 72.0), AppPreferences())) {
+                TestDevice.signedIn = "me"
+                server.held = AppPreferences(colorScheme = AppColorScheme.DARK)
+                storage.save(DeviceAppPreferences(shown = shown, agreed = AppPreferences()))
+                val theirs = DeviceAppPreferences(shown = AppPreferences(sempBubbleY = 5.0), agreed = AppPreferences())
+                server.onCall = {
+                    TestDevice.signedIn = signedIn
+                    storage.save(theirs)
+                }
+
+                assertEquals(AppPreferencesSyncResult.FAILED, sync.sync(), "$signedIn $shown")
+
+                assertEquals(theirs, storage.load(), "$signedIn $shown")
+            }
+        }
+    }
+
+    @Test
+    fun aRunThatWaitedForItsTurnSendsNothingForTheNextPerson() = runTest(dispatcher) {
+        val first = CompletableDeferred<Unit>()
+        server.gate = first
+        storage.save(DeviceAppPreferences(shown = AppPreferences(calendarHourHeight = 72.0), agreed = AppPreferences()))
+        val runs = List(2) { async { sync.sync() } }
+        runCurrent()
+        TestDevice.signedIn = "other"
+        first.complete(Unit)
+
+        assertEquals(List(2) { AppPreferencesSyncResult.FAILED }, runs.awaitAll())
+        assertEquals(1, server.saves.size + server.loads)
+        assertEquals(AppPreferences(), storage.load().agreed)
     }
 
     @Test

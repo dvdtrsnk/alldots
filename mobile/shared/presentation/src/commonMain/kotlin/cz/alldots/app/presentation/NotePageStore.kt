@@ -9,10 +9,7 @@ import cz.alldots.app.domain.note.NoteMerge
 import cz.alldots.app.domain.note.NoteRead
 import cz.alldots.app.domain.note.NoteSource
 import cz.alldots.app.domain.note.writtenBy
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -34,7 +31,7 @@ import kotlinx.coroutines.sync.withLock
  *
  * Writes run in a scope of their own, which closing the ViewModel does not cancel: a write already sent finishes, and
  * a change still waiting for its pause when the ViewModel closes is written then. It is written for the
- * account signed in when it was typed: once another person signed in, it is not written as theirs.
+ * account the screen belongs to: once another person signed in, it is not written as theirs.
  */
 @Suppress("TooManyFunctions") // The one writer of the note's blocks: each way they change is a function.
 internal class NotePageStore(
@@ -88,7 +85,7 @@ internal class NotePageStore(
     /** Whether an edit, and not only its undo or redo, came since the last write. */
     private var edited = false
     private val writes = Mutex()
-    private val writer = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val writer = host.scope.forLastingWrites()
 
     /** The writes beside those of the blocks, such as the title. */
     val otherWrites = NoteOtherWrites(writer)
@@ -175,7 +172,7 @@ internal class NotePageStore(
     /** Notes who is typing. What is added to a text that was not written yet belongs to the author of that text. */
     private fun typed() {
         if (host.state.saving || refused != null || NoteDocument.markdown(blocks, origin) != saved) return
-        author = repositories.pages.author()
+        author = host.scope.accountOr(repositories.pages.author())
     }
 
     private fun show(next: List<NoteBlock>, isReplay: Boolean) {

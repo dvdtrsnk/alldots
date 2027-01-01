@@ -46,6 +46,7 @@ private class ScriptedProfileAccount(
     override suspend fun revokeOtherDevices(): RepositoryResult<Unit> = error("not used")
 
     override suspend fun changeLocale(locale: String): RepositoryResult<Unit> {
+        heldBack()?.let { return it }
         asked += locale
         return locales.next()
     }

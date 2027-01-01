@@ -179,7 +179,7 @@ internal class ItemSubtasksFlow(
     private fun write(
         call: suspend () -> RepositoryResult<WorkItem>,
         refused: () -> Unit = {},
-        done: (WorkItem) -> Unit,
+        done: suspend (WorkItem) -> Unit,
     ) {
         pendingWrites += 1
         changed()

@@ -43,6 +43,7 @@ private class ScriptedMoves : ItemMoveRepository {
         from: Tenant,
         projectId: String?,
     ): RepositoryResult<ItemMoveOutcome<ItemMovePreview>> {
+        heldBack()?.let { return it }
         calls += "preview $projectId"
         return previewAnswer
             ?: RepositoryResult.Content(ItemMoveOutcome.Done(ItemMovePreview(changesAudience, null)))
@@ -54,13 +55,14 @@ private class ScriptedMoves : ItemMoveRepository {
         projectId: String?,
         to: Tenant,
     ): RepositoryResult<ItemMoveOutcome<ItemMoveResult>> {
+        heldBack()?.let { return it }
         calls += "move $projectId $to"
         return RepositoryResult.Content(ItemMoveOutcome.Done(result))
     }
 }
 
 private class ScriptedCatalog(var projects: RepositoryResult<List<ProjectRef>>) : CatalogRepository {
-    override suspend fun projects() = projects
+    override suspend fun projects() = heldBack() ?: projects
 
     override suspend fun projectTree(): RepositoryResult<ProjectTree> = error("not read")
 
