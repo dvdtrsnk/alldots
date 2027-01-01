@@ -24,7 +24,8 @@ extension TasksState {
                     TaskRow(
                         id: "2",
                         title: "Odeslat fakturu",
-                        notes: "Tento úkol byl přidán přes CalDAV jako test.",
+                        notes: "Tento úkol byl **přidán** přes CalDAV jako test.",
+                        notesText: "Tento úkol byl přidán přes CalDAV jako test.",
                         flagged: true,
                         timeFrom: "14:00",
                         timeTo: "15:30"

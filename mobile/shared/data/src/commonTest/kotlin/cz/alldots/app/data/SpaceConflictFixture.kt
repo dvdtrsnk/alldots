@@ -61,7 +61,9 @@ internal const val CONFLICT_SCHEMA = """{"tenant":{"timezone":"UTC","today":"202
       {"id":"p8","key":"timeFrom","type":"time","name":"Starts","owner":"user","filterable":false,"config":{}},
       {"id":"p5","key":"project","type":"relation","name":"Project","owner":"user","filterable":true,"config":{}},
       {"id":"p6","key":"assignees","type":"member","name":"Assigned to","owner":"user","filterable":true,"config":{}},
-      {"id":"p7","key":"recurrence","type":"json","name":"Repeat","owner":"system","filterable":false,"config":{}}
+      {"id":"p7","key":"recurrence","type":"json","name":"Repeat","owner":"system","filterable":false,"config":{}},
+      {"id":"p9","key":"description","type":"longText","name":"Notes","owner":"user","filterable":false,"config":{}},
+      {"id":"p10","key":"place","type":"longText","name":"Place","owner":"user","filterable":false,"config":{}}
     ]},
     {"databaseId":"db-event","key":"events","name":"Events","properties":[
       {"id":"e1","key":"name","type":"title","name":"Name","owner":"user","filterable":false,"config":{}}]}]}"""

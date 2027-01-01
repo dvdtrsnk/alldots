@@ -108,7 +108,8 @@ final class SharedTasksMappingTests: XCTestCase {
             CoreKit.TaskRow(
                 id: "t1",
                 title: "Odeslat fakturu",
-                notes: "Dvě věty.",
+                notes: "**Dvě** věty.",
+                notesText: "Dvě věty.",
                 done: true,
                 flagged: true,
                 date: "2026-10-16",
@@ -139,6 +140,7 @@ final class SharedTasksMappingTests: XCTestCase {
                 id: "t1",
                 title: "Paint the wall",
                 notes: "",
+                notesText: "",
                 done: false,
                 flagged: false,
                 date: nil,
@@ -182,7 +184,7 @@ final class SharedTasksMappingTests: XCTestCase {
     @MainActor
     func testTasksMapsTheSharedProjectsOfTheList() {
         let row = SharedSDK.TaskRow(
-            id: "t1", title: "Water", notes: "", done: false, flagged: false, date: "2026-10-16", timeFrom: nil,
+            id: "t1", title: "Water", notes: "", notesText: "", done: false, flagged: false, date: "2026-10-16", timeFrom: nil,
             timeTo: nil, movedFrom: nil, projectId: "p1", projectTitle: "Home", projectColor: nil, repeat: .none,
             repeatRule: nil, habit: false, overdue: false, missed: false, skipped: false, fromSubproject: false,
             depth: 0, parentTrail: [], hasSubtasks: false, spaceId: "s1", readOnly: true, canDelete: false,
@@ -270,7 +272,8 @@ private extension SharedTasksMappingTests {
         SharedSDK.TaskRow(
             id: "t1",
             title: "Odeslat fakturu",
-            notes: "Dvě věty.",
+            notes: "**Dvě** věty.",
+            notesText: "Dvě věty.",
             done: true,
             flagged: true,
             date: "2026-10-16",

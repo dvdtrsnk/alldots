@@ -13,6 +13,7 @@ import cz.alldots.app.domain.TaskSections
 import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.foldForSearch
 import cz.alldots.app.domain.isInDayOf
+import cz.alldots.app.domain.noteText
 import cz.alldots.app.domain.spaceId
 import kotlinx.coroutines.CancellationException
 
@@ -165,6 +166,7 @@ internal fun WorkItem.toRow(today: IsoDate, filteredProjectId: String?, ownColor
         id = id,
         title = title,
         notes = description.trim(),
+        notesText = noteText(description),
         done = done,
         flagged = flagged,
         date = day,
