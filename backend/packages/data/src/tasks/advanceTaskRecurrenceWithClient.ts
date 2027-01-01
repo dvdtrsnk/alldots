@@ -190,10 +190,11 @@ function completedOccurrenceProperties(properties: Record<string, unknown>): Rec
 }
 
 /**
- * Metadata is kept unchanged. An edge whose counterpart was soft-deleted is dropped instead of letting endpoint
- * validation abort the whole advance over one stale link.
+ * Copies the edges of `CARRIED_RELATION_KEYS` from a task to a new occurrence of its series. Metadata is kept
+ * unchanged. An edge whose counterpart was soft-deleted is dropped instead of letting endpoint validation abort the
+ * caller's whole transaction over one stale link.
  */
-async function copyCarriedRelationEdges(
+export async function copyCarriedRelationEdges(
   client: PoolClient,
   tasksDatabaseId: string,
   fromItemId: string,
