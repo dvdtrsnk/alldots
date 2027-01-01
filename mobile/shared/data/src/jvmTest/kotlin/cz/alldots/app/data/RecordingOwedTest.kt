@@ -77,11 +77,11 @@ internal class RecordingOwedTest {
                 })
                 outbox.attach(api)
                 val takes = outbox.takesOf(api.inSpace(SPACE_A), SPACE_A)
+                val person = checkNotNull(checkNotNull(api.signIn()).name())
                 takes.prepare()
                 val audio = File(directory, "take.m4a").apply { writeText("audio") }
-                val take = checkNotNull(
-                    takes.keep(CapturedAudio(audio.path, "take.m4a", "audio/mp4", "2026-10-16T10:00:00Z", 1), null),
-                )
+                val captured = CapturedAudio(audio.path, "take.m4a", "audio/mp4", "2026-10-16T10:00:00Z", 1)
+                val take = checkNotNull(takes.keep(captured, null, person))
                 fun kept() = File(directory, "recordings").walkTopDown().filter { it.isFile }.count()
 
                 assertFalse(take.handOver())
@@ -125,12 +125,13 @@ internal class RecordingOwedTest {
                 layer.store.people.keep(account, SessionUser("u1", "u1@example.com", "en", "member", null))
                 val outbox = RecordingOutbox(layer, rounds)
                 val takes = outbox.takesOf(api.inSpace(SPACE_A), SPACE_A)
+                val person = checkNotNull(checkNotNull(api.signIn()).name())
                 takes.prepare()
                 val audio = File(directory, "take.m4a")
                 repeat(2) {
                     audio.writeText("audio")
                     val captured = CapturedAudio(audio.path, "take.m4a", "audio/mp4", "2026-10-16T10:00:00Z", 1)
-                    assertTrue(checkNotNull(takes.keep(captured, null)).handOver())
+                    assertTrue(checkNotNull(takes.keep(captured, null, person)).handOver())
                 }
                 val kept = File(directory, "recordings")
                 fun files() = kept.walkTopDown().filter { it.isFile }.count()

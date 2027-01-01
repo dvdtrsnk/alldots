@@ -609,6 +609,22 @@
         }
       }
     },
+    "recorder.keptForItsPerson" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nahrávka patří tomu, kdo byl přihlášený, když začala: zůstává v tomhle zařízení a odešle se, až se tu znovu přihlásí."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This recording belongs to the person who was signed in when it began: it stays on this device and is sent when they sign in here again."
+          }
+        }
+      }
+    },
     "recorder.leave.discard" : {
       "localizations" : {
         "cs" : {

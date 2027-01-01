@@ -191,7 +191,7 @@ class HomeSDK(
         offline = offline,
     )
 
-    // The takes of shared spaces the device keeps; what is the person's own of them goes out through this window.
+    // The takes the device keeps; what is the person's own of them goes out through this window.
     private val recordingOutbox: RecordingOutbox? =
         offline?.let(RecordingOutbox::of)?.also { it.attach(auth.api) }
 
@@ -554,6 +554,7 @@ class HomeSDK(
         playerSeats,
         shared,
         syncChanges,
+        recordingOutbox,
     )
 }
 

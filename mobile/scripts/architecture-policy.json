@@ -1830,6 +1830,7 @@
         "recorder.uploading",
         "recorder.retry",
         "recorder.ownPlace",
+        "recorder.keptForItsPerson",
         "recorder.leave.title",
         "recorder.leave.stay",
         "recorder.leave.discard",

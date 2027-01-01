@@ -54,7 +54,8 @@ extension SharedRecorderScreenModel {
             failure: state.failure.map(FailureKind.init),
             busy: state.busy,
             canRetry: state.canRetry,
-            ownPlace: state.ownPlace
+            ownPlace: state.ownPlace,
+            keptForItsPerson: state.keptForItsPerson
         )
     }
 
