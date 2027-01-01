@@ -1366,6 +1366,12 @@ as a copy with that base. The file of a copy with an unsent text is deleted only
 that cannot be written both copies stay, and the page is shown with its text but not written until there is room. Without
 room, copies that hold only what the server has are deleted.
 
+Ending the session deletes the kept pages with the queue, so the question before a sign-out counts both:
+`OfflineStatus.lostOnSignOut` is the changes in the queue plus the pages with a text the server does not hold, in every
+tenant, each kept copy of a page as one however often it was saved (`KeptPages.unsent`). The captures of the Inbox
+outlive the session and are not in it, while `OfflineStatus.waiting`, which the sync status line shows, counts the queue
+and the captures and no pages.
+
 A text is always merged over the base it is kept with, also when a move brings it
 into a page that is being saved (`took`) or merged (`rebase`), and an answer to a read of a page's text that went out
 before the device learned of the move is neither kept nor shown: the page is read again where it is. What an editor
