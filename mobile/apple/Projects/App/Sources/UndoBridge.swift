@@ -20,24 +20,20 @@ struct UndoBridge: ViewModifier {
     func body(content: Content) -> some View {
         content
             .shakesToUndo()
-            .task(id: undoManager.map(ObjectIdentifier.init)) {
+            .onChange(of: undoManager.map(ObjectIdentifier.init), initial: true) {
                 guard let undoManager else { return }
                 undoManager.levelsOfUndo = UndoRegistrar.levels
                 registrar.windowManager = undoManager
-                for await kind in registrar.model.recordings() {
-                    registrar.register(kind, back: true, in: undoManager)
-                    followShake()
-                }
             }
             #if os(iOS)
                 .background { UndoWindowReader(registrar: registrar).accessibilityHidden(true) }
                 .onReceive(UndoBridge.editingChanges) { _ in
                     // The keyboard's owner and the screen's responder swap right after the notification.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { followShake() }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { registrar.followShake() }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidChangeNotification)) { _ in
                     // After the text view registered the typing itself.
-                    DispatchQueue.main.async { followShake(clearing: true) }
+                    DispatchQueue.main.async { registrar.followShake(clearing: true) }
                 }
             #endif
             .task {
@@ -86,6 +82,17 @@ final class UndoRegistrar {
     isolated deinit { withdraw() }
 
     // MARK: - Methods
+    /// Registers each change as it is stored, until the surrounding task ends with the window. It goes on without the
+    /// signed-in content, so that a change stored as a session ends is there for `clear` and does not wait for the next
+    /// session.
+    func observe() async {
+        for await kind in model.recordings() {
+            guard let windowManager else { continue }
+            register(kind, back: true, in: windowManager)
+            followShake()
+        }
+    }
+
     /// Registers a change as the newest in `manager`, after the older ones when they were in another.
     func register(_ kind: UndoKind, back: Bool, in manager: UndoManager) {
         if manager !== holder { move(to: manager) }
@@ -183,36 +190,6 @@ final class UndoRegistrar {
             return other === window || (other is SempLayerWindow && other.windowScene === window.windowScene)
         }
     }
-
-    /// Tells the registrar the window the scene's content is in, which SwiftUI has no value for.
-    private struct UndoWindowReader: UIViewRepresentable {
-
-        let registrar: UndoRegistrar
-
-        func makeUIView(context: Context) -> UndoWindowReaderView { UndoWindowReaderView(registrar: registrar) }
-
-        func updateUIView(_ view: UndoWindowReaderView, context: Context) {}
-    }
-
-    private final class UndoWindowReaderView: UIView {
-
-        private let registrar: UndoRegistrar
-
-        init(registrar: UndoRegistrar) {
-            self.registrar = registrar
-            super.init(frame: .zero)
-            isUserInteractionEnabled = false
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) { nil }
-
-        /// A full-screen cover takes the content out of its window, which stays the scene's.
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            if let window { registrar.window = window }
-        }
-    }
 #endif
 
 // MARK: - Shake
@@ -228,11 +205,15 @@ private extension UndoBridge {
         return Publishers.MergeMany(names.map { NotificationCenter.default.publisher(for: $0) }).eraseToAnyPublisher()
     }
     #endif
+}
+
+// MARK: - Following
+extension UndoRegistrar {
 
     /// Moves the registered changes to the manager the next shake reaches, when it reaches this scene.
     func followShake(clearing: Bool = false) {
         #if os(iOS)
-            if let receiver = UIResponder.shakeReceiver { registrar.followShake(to: receiver, clearing: clearing) }
+            if let receiver = UIResponder.shakeReceiver { followShake(to: receiver, clearing: clearing) }
         #endif
     }
 }

@@ -69,6 +69,7 @@ struct AppScene: View {
         }
         .modifier(PreviewFallbackNotice(support: composition.preview))
         .task { await composition.preview.start(models: composition.models) }
+        .task { await composition.undo.observe() }
         .passwordResetLinks(models: composition.models, navigation: composition.navigation)
         .serverEnvironmentMenu(models: composition.models, navigation: composition.navigation) {
             composition.preview.refresh(models: composition.models)

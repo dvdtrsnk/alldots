@@ -23,6 +23,7 @@ final class AppSceneUndoTests: XCTestCase {
             let scene = AppComposition(models: models)
             try await window.show(AppScene(composition: scene))
             let manager = try XCTUnwrap(window.undoManager)
+            XCTAssertTrue(scene.undo.window?.undoManager === manager, "The registrar must know its window")
             undo.record(.addTask)
             try await eventually { manager.canUndo }
             XCTAssertTrue(manager.canUndo, "The change must be registered with the window: \(end.name)")
@@ -45,6 +46,37 @@ final class AppSceneUndoTests: XCTestCase {
             XCTAssertEqual(undo.undoCalls, 1, end.name)
             XCTAssertFalse(manager.canUndo, end.name)
         }
+    }
+
+    @MainActor
+    func testAChangeStoredAfterTheContentWentIsNotOfferedToTheNextSession() async throws {
+        let models = SignedInModels()
+        let undo = ScriptedUndoModel()
+        models.scriptedUndo = undo
+        let session = ScriptedSessionScreenModel(state: Self.signedIn(1))
+        models.scriptedSession = session
+        let window = try SceneWindow(closedAfter: self)
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+        let manager = try XCTUnwrap(window.undoManager)
+        session.publish(.unreachable)
+        try await eventually { models.liveUpdateCalls == [true, false] }
+        XCTAssertEqual(models.liveUpdateCalls, [true, false], "The signed-in content must be gone")
+
+        undo.record(.addTask)
+        try await eventually { manager.canUndo }
+        XCTAssertTrue(manager.canUndo, "The change must not wait for the next content")
+        session.publish(.signedOut)
+        try await eventually { undo.clearCalls == 1 }
+        session.publish(Self.signedIn(2))
+        try await eventually { models.liveUpdateCalls.last == true }
+
+        XCTAssertFalse(manager.canUndo)
+        undo.record(.deleteTask)
+        try await eventually { manager.canUndo }
+        XCTAssertEqual(manager.undoActionName, UndoKind.deleteTask.actionName)
+        manager.undo()
+        XCTAssertFalse(manager.canUndo, "Only the change of the next session may be registered")
     }
 
     // MARK: - Helpers
