@@ -84,7 +84,10 @@ protocol AudioSessionControlling {
 }
 
 /// The session of the device.
-private struct DeviceAudioSession: AudioSessionControlling {
+private struct DeviceAudioSession {}
+
+// MARK: - Protocol conformance
+extension DeviceAudioSession: AudioSessionControlling {
 
     func setCategory(for purpose: AudioSessionConfiguration.Purpose) throws {
         #if os(iOS)

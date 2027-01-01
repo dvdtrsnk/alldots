@@ -72,6 +72,8 @@ final class TakeCenter: ObservableObject {
     let tellOwnPlace: @MainActor () -> Void
     let tellKept: @MainActor () -> Void
     let tellInterruption: @MainActor () -> Void
+    /// Returns once the person closed every message told so far.
+    let messagesClosed: @MainActor () async -> Void
     /// How long leaving waits for the recording to be sent before it asks again.
     let patience: Duration
 
@@ -83,7 +85,8 @@ final class TakeCenter: ObservableObject {
         tellLoss: @escaping @MainActor () -> Void = TakeCenter.showLoss,
         tellOwnPlace: @escaping @MainActor () -> Void = TakeCenter.showOwnPlace,
         tellKept: @escaping @MainActor () -> Void = TakeCenter.showKept,
-        tellInterruption: @escaping @MainActor () -> Void = TakeCenter.showInterruption
+        tellInterruption: @escaping @MainActor () -> Void = TakeCenter.showInterruption,
+        messagesClosed: @escaping @MainActor () async -> Void = { await TakeCenter.shown?.value }
     ) {
         self.openWork = openWork
         self.patience = patience
@@ -92,6 +95,7 @@ final class TakeCenter: ObservableObject {
         self.tellOwnPlace = tellOwnPlace
         self.tellKept = tellKept
         self.tellInterruption = tellInterruption
+        self.messagesClosed = messagesClosed
     }
 
     // MARK: - Methods

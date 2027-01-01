@@ -63,6 +63,35 @@ final class TakeCenterInterruptionTests: XCTestCase {
         XCTAssertEqual(recorder.actions, [.start, .leave])
     }
 
+    func testQuittingWaitsUntilWhatBecameOfTheSavedRecordingIsRead() async {
+        let recorder = ScriptedRecorderScreenModel(state: RecorderState())
+        let told = Told()
+        let center = TakeCenter(
+            openWork: MacOpenWork(), ask: { _ in .save }, tellOwnPlace: { told.messages.append("own place") },
+            tellInterruption: { told.messages.append("interrupted") },
+            messagesClosed: {
+                told.waitedFor = told.messages
+                while !told.isRead { try? await Task.sleep(for: .milliseconds(10)) }
+            }
+        )
+        center.record(.noEvent, models: factory(recorder))
+        await until { recorder.observations == 1 }
+        recorder.publish(RecorderState(phase: .uploading, busy: true, interrupted: true))
+        await until { center.take?.store.state.phase == .uploading }
+        let leaving = Task {
+            let left = await center.finish()
+            told.hasLeft = true
+            return left
+        }
+        recorder.publish(RecorderState(ownPlace: true, interrupted: true))
+        await until { told.waitedFor != nil || told.hasLeft }
+        XCTAssertEqual(told.waitedFor, ["interrupted", "own place"])
+        XCTAssertFalse(told.hasLeft, "the app stays while a message is open")
+        told.isRead = true
+        let left = await leaving.value
+        XCTAssertTrue(left)
+    }
+
     // MARK: - Helpers
     private func factory(_ recorder: ScriptedRecorderScreenModel) -> ScriptedScreenModelFactory {
         let models = ScriptedScreenModelFactory()
@@ -89,4 +118,8 @@ final class TakeCenterInterruptionTests: XCTestCase {
 private final class Told {
 
     var messages: [String] = []
+    /// What was told when leaving began to wait for the messages.
+    var waitedFor: [String]?
+    var isRead = false
+    var hasLeft = false
 }
