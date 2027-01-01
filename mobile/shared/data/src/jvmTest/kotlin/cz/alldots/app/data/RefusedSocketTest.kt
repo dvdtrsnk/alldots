@@ -52,7 +52,7 @@ internal class RefusedSocketTest : SyncSocketHarness() {
 
     /** Opens the socket of [window], runs [meanwhile] while it is up, and revokes its session. */
     private suspend fun revokedAfter(window: HttpAuthRepository, meanwhile: suspend () -> Unit) {
-        val end = scope.async { window.api.openSocket("/api/sync") { socket -> for (frame in socket.incoming) Unit } }
+        val end = scope.async { window.api.openSocket("/api/sync") { socket -> for (ignored in socket.incoming) Unit } }
         val opened = connection()
         meanwhile()
         opened.close(CloseReason(AuthenticatedApi.SESSION_REVOKED_CLOSE_CODE, "session revoked"))
