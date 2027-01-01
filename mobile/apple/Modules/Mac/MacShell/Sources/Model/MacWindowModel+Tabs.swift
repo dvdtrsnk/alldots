@@ -114,16 +114,7 @@ extension MacWindowModel {
         let pane = workspaces[place.workspace].panes[place.pane]
         remember(pane.tabs[place.tab], at: place.tab, in: pane.id)
         if pane.tabs.count == 1, workspaces.count == 1, workspaces[0].panes.count == 1 { return closeWindow() }
-        arrange { workspaces, active, _ in
-            var pane = pane
-            if pane.tabs.count > 1 {
-                if id == pane.activeTabId { pane.activeTabId = pane.successor(of: place.tab) }
-                pane.tabs.remove(at: place.tab)
-                workspaces[place.workspace].panes[place.pane] = pane
-            } else {
-                Self.remove(pane: place.pane, of: place.workspace, from: &workspaces, active: &active)
-            }
-        }
+        arrange { workspaces, active, _ in Self.remove(place, from: &workspaces, active: &active) }
     }
 
     /// Closes the tabs of its pane that are not pinned but `id`.
@@ -200,18 +191,20 @@ extension MacWindowModel {
     /// Takes the tab out of its pane, which closes when it was its last one.
     func take(_ id: UUID) -> MacTab? {
         guard let place = place(ofTab: id) else { return nil }
-        var pane = workspaces[place.workspace].panes[place.pane]
-        let tab = pane.tabs[place.tab]
-        arrange { workspaces, active, _ in
-            if pane.tabs.count > 1 {
-                if id == pane.activeTabId { pane.activeTabId = pane.successor(of: place.tab) }
-                pane.tabs.remove(at: place.tab)
-                workspaces[place.workspace].panes[place.pane] = pane
-            } else {
-                Self.remove(pane: place.pane, of: place.workspace, from: &workspaces, active: &active)
-            }
-        }
+        let tab = workspaces[place.workspace].panes[place.pane].tabs[place.tab]
+        arrange { workspaces, active, _ in Self.remove(place, from: &workspaces, active: &active) }
         return tab
+    }
+
+    /// Takes the tab out of its pane, and the pane when it was its only one.
+    static func remove(_ place: TabPlace, from workspaces: inout [MacWorkspace], active: inout UUID) {
+        var pane = workspaces[place.workspace].panes[place.pane]
+        guard pane.tabs.count > 1 else {
+            return remove(pane: place.pane, of: place.workspace, from: &workspaces, active: &active)
+        }
+        if pane.tabs[place.tab].id == pane.activeTabId { pane.activeTabId = pane.successor(of: place.tab) }
+        pane.tabs.remove(at: place.tab)
+        workspaces[place.workspace].panes[place.pane] = pane
     }
 
     /// Takes the pane out of its workspace, and the workspace when it was the only one in it.

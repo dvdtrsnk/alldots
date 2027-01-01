@@ -27,6 +27,18 @@ extension MacDestination {
         }
     }
 
+    /// The page without the names of the pages above it when it is a note of a shared project: they would stay when
+    /// the person loses the project.
+    public var withoutSharedTrail: MacDestination {
+        guard case .note(let itemId, _, let focusTitle, let spaceId?) = self else { return self }
+        return .note(itemId: itemId, focusTitle: focusTitle, spaceId: spaceId)
+    }
+
+    /// What becomes of a page that was stored with those names.
+    public var changeWithoutSharedTrail: MacPageChange {
+        withoutSharedTrail == self ? .stays : .becomes(withoutSharedTrail)
+    }
+
     /// What becomes of the page when `item` is in another tenant.
     public func change(by item: MovedItem) -> MacPageChange {
         // Everything of a shared project came back to the person.
