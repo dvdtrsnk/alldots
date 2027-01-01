@@ -76,6 +76,13 @@ final class SceneWindow {
     }
 }
 
+// MARK: - Undo
+extension SceneWindow {
+
+    /// The window's own undo manager.
+    var undoManager: UndoManager? { window?.undoManager }
+}
+
 // MARK: - Navigation
 extension SceneWindow {
 
