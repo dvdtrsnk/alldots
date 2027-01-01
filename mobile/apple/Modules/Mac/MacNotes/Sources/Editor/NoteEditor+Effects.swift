@@ -13,7 +13,7 @@ extension NoteEditor {
             let trail = options.trail + [options.title ?? face.title]
             let subpage = MacDestination.note(
                 itemId: pageId, trail: trail, focusTitle: focusTitle, spaceId: options.spaceId
-            )
+            ).withoutSharedTrail
             show(subpage: subpage, isNew: focusTitle)
         case .pendingMark(let mark): pend(mark)
         case .textChanged(let markdown, let shown):

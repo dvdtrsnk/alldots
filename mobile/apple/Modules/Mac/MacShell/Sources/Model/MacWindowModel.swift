@@ -198,6 +198,7 @@ extension MacWindowModel {
     public func retire() {
         endFind()
         for context in held { context.isActive = false }
+        shell?.unregister(self)
     }
 
     /// Takes `page` out of the closed tab that holds it, so that reopening the tab does not bring back what is gone.

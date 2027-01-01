@@ -344,6 +344,13 @@ extension SharedDetailsMappingTests {
     }
 
     @MainActor
+    func testDetailsMapTheIdTheItemIsStoredUnder() {
+        for id in ["t1", nil] {
+            XCTAssertEqual(Details.state(detailsState(.content, storedId: id)).storedId, id)
+        }
+    }
+
+    @MainActor
     func testDetailsMapWhatOnlyAnEventHas() throws {
         let state = Details.state(detailsState(.content, kind: .event, alertMinutes: 15, travelMinutes: 30))
         XCTAssertEqual(state.calendar, CoreKit.EntityRef(id: "k1", title: "Práce", color: "#007AFF"))

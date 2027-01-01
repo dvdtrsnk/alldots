@@ -2,8 +2,8 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// The item's own page: its Markdown drawn without syntax, and an editor for it. A draft is saved against the page the
-/// editor was opened with, so what was written elsewhere meanwhile is merged with it or refuses it, not overwritten.
+/// The item's own page: its Markdown drawn without syntax, with the button that opens the editor the screen shows in a
+/// sheet, or the page with the marks of what a reply changed in it.
 struct PagePanel: View {
 
     // MARK: - Dependencies
@@ -54,9 +54,6 @@ private extension PagePanel {
                 .buttonStyle(.borderless)
                 .accessibilityIdentifier(CollectionsIdentifiers.pageEditor)
             }
-        }
-        .sheet(isPresented: $isEditing) {
-            PageEditorSheet(page: page) { send(.page($0)) }
         }
     }
 

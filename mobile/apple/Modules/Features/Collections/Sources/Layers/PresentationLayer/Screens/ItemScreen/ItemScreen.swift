@@ -21,7 +21,7 @@ struct ItemScreen: View {
     /// Whether a project's settings are open. The screen owns it because the settings button is in its bar.
     @State private var isShowingSettings = false
     /// Whether the editor of the item's page is open.
-    @State private var isEditingPage = false
+    @State private var isEditingPage: Bool
     @State private var isShowingRowSheet = false
     /// Stays `true` until the sheet of the relation picker is gone: an alert shown over a closing sheet is dropped.
     @State private var isPickerOnScreen = false
@@ -29,9 +29,12 @@ struct ItemScreen: View {
     @StateObject private var noteFocus = NoteEditorFocus()
 
     // MARK: - Init
+    /// `isEditingPage` opens the screen with the editor of its page. Tests use it: on iOS they find no SwiftUI button
+    /// to press.
     init(
         viewModel: @autoclosure @escaping () -> ItemViewModel,
         databaseKey: String? = nil,
+        isEditingPage: Bool = false,
         makeNote: @escaping @MainActor (NoteEditorSource) -> any NoteEditorScreenModel,
         memberPicker: @escaping MemberPickerBuilder = { _, _ in AnyView(EmptyView()) }
     ) {
@@ -39,6 +42,7 @@ struct ItemScreen: View {
         self.makeNote = makeNote
         self.memberPicker = memberPicker
         self.databaseKey = databaseKey
+        _isEditingPage = State(initialValue: isEditingPage)
     }
 
     // MARK: - Body
@@ -120,7 +124,8 @@ private extension ItemScreen {
     }
 
     func loaded(_ state: ItemState, _ header: ItemHeader) -> some View {
-        Group {
+        // A container that stays, not a `Group`, which passes its modifiers to the branch: the sheets hang on it.
+        ZStack {
             if header.databaseKey == DatabaseKey.projects {
                 ProjectContent(
                     state: state,
@@ -160,6 +165,10 @@ private extension ItemScreen {
         )
         .sheet(isPresented: pickerBinding, onDismiss: { isPickerOnScreen = false }) {
             if let picker = state.picker { RelationPickerSheet(picker: picker, send: viewModel.send) }
+        }
+        // Not on the page's own row, which leaves the screen with its sheet when the marks come.
+        .sheet(isPresented: $isEditingPage) {
+            PageEditorSheet(page: state.page) { viewModel.send(.page($0)) }
         }
         .onChange(of: state.picker != nil) { _, isOpen in
             if isOpen { isPickerOnScreen = true }
