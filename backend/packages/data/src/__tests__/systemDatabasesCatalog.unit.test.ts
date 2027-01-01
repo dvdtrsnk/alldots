@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { ModuleRegistry, resolveCatalogLabel } from "@alldots/module-registry";
+import { TIMELINE_VISIBILITIES, TIMELINE_VISIBILITY_KEY } from "../calendar/timelineVisibilityKeys.js";
 import { resolveProperty } from "../manifest/catalogResolution.js";
 import type { PropertyRow, PropertyType } from "../types.js";
 
@@ -99,4 +100,30 @@ describe("systemDatabases reference i18n catalog (issue #236)", () => {
     const resolved = resolveProperty(row(key, "select", [option]), db, catalogs, "cs");
     expect(resolved.options).toEqual([{ key: option, label: cs }]);
   });
+
+  it.each([
+    ["tasks", "en", "In my day", "Shown", "Hidden"],
+    ["tasks", "cs", "V mém dni", "Zobrazeno", "Skryto"],
+    ["events", "en", "In my day", "Shown", "Hidden"],
+    ["events", "cs", "V mém dni", "Zobrazeno", "Skryto"],
+  ] as const)(
+    "resolves the seeded %s.timelineVisibility and its options to words in %s",
+    async (db, locale, name, shown, hidden) => {
+      const registry = new ModuleRegistry(() => new Set(["systemDatabases"]));
+      await registry.loadModule(SYSTEM_DATABASES_PATH);
+      const catalogs = await registry.getCatalogs("systemDatabases");
+
+      const resolved = resolveProperty(
+        row(TIMELINE_VISIBILITY_KEY, "select", [...TIMELINE_VISIBILITIES]),
+        db,
+        catalogs,
+        locale,
+      );
+      expect(resolved.name).toBe(name);
+      expect(resolved.options).toEqual([
+        { key: "shown", label: shown },
+        { key: "hidden", label: hidden },
+      ]);
+    },
+  );
 });
