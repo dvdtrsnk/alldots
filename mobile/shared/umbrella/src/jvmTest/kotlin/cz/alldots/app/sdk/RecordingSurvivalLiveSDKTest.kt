@@ -204,7 +204,7 @@ internal class FileRecorder(private val folder: File) : AudioRecorder {
         if (answers) answer(allowed) else waiting += answer
     }
 
-    override fun start(): Boolean {
+    override fun start(onStopped: () -> Unit): Boolean {
         if (!starts || open != null) return false
         opened += 1
         open = newFile()

@@ -830,6 +830,10 @@ and leaves the kept file to `RecordingOutbox`, which sends it in the background 
 own recordings when it was still being recorded in a shared project or the project takes it no more.
 `RecorderAction.Leave` does the same for the Mac's `TakeCenter` at the end of a session
 (`docs/adr/2027-01-01-mobile-only-the-person-throws-a-recording-away.md`).
+A recording that the system or the device ends by itself, such as at a call, ends as Stop ends one: what was recorded is
+kept and sent, and `RecorderState.interrupted` has the app say so once. The person starts another one. The app's own
+sounds do not end it: a recording keeps the audio session of iOS for recording, in which the app also plays, whoever else
+joins or leaves `AudioSessionConfiguration`.
 A screen that stays open and only hides what belongs to an app module follows the other direction
 (`docs/adr/2026-12-12-mobile-a-screen-that-hides-the-entry-points-of-an-app-module-follows-the-enabled-list.md`):
 `AuthenticatedApi.enabledAppModules` emits the app modules the loaded list has on, and the empty set until a list is

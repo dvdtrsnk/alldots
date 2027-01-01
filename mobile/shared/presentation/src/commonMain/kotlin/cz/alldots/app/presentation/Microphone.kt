@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.core.CapturedAudio
+import kotlinx.coroutines.CompletableDeferred
 
 /**
  * The one owner of the device's microphone in the process: every recorder of every window and tenant shares it, and it
@@ -19,8 +20,11 @@ class Microphone(private val device: AudioRecorder) {
 
     /** Opens the microphone for a new recording; `null` when one is open already or the device could not start. */
     internal fun open(): Recording? {
-        if (isTaken || !device.start()) return null
-        return Recording().also { current = it }
+        if (isTaken) return null
+        val recording = Recording()
+        if (!device.start(recording::endedByDevice)) return null
+        current = recording
+        return recording
     }
 
     internal fun importFile(path: String): CapturedAudio? = device.importFile(path)
@@ -30,6 +34,17 @@ class Microphone(private val device: AudioRecorder) {
     /** One recording, from the start to [stop] or [cancel]. Afterwards every call on it does nothing. */
     internal inner class Recording {
         private val isOpen: Boolean get() = current === this
+        private val deviceEnd = CompletableDeferred<Unit>()
+
+        internal fun endedByDevice() {
+            deviceEnd.complete(Unit)
+        }
+
+        /**
+         * Waits until the device ends it by itself. It keeps the microphone until [stop], which answers what was
+         * recorded, or [cancel].
+         */
+        suspend fun awaitDeviceEnd() = deviceEnd.await()
 
         fun pause() {
             if (isOpen) device.pause()

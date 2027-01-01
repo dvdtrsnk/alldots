@@ -39,8 +39,12 @@ internal class LoggedRecorder(
         if (answers) answer(allowed) else waiting += answer
     }
 
-    override fun start(): Boolean {
+    /** What each start gave to be told of a recording that ends by itself. */
+    val ends = mutableListOf<() -> Unit>()
+
+    override fun start(onStopped: () -> Unit): Boolean {
         log += "start"
+        ends += onStopped
         return starts
     }
 
