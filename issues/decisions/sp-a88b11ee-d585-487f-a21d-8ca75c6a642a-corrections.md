@@ -176,6 +176,22 @@ it stays deleted. Two copies with one version meet, the older one with a remembe
 
 **Who read it.** One auditor compared the changed text with the code at `23e585ff0` and found seven places to correct. A second one, who had not seen the text before, read those seven after the correction and found nothing. The controller approved the text on the condition that this second reading finds nothing.
 
+## The record names no file outside the repository (2027-01-01, review of #2840)
+
+**Question.** The review bot found that *Execution* sends the implementer to a patch in the storage of one thread, which another machine or a later thread may not have.
+
+**Rejected.** *Copying the patch into the record*: the criteria already say what the test server and the relay have to do.
+
+**Decision.** At the spec desk on 2027-01-01, as the finding is right; neither the owner nor the controller was asked. Nothing else of the record changes.
+
+Exact changes:
+
+- Execution, an item was removed:
+
+`````
+- The harness of the measurement is a patch against `18f53356d`, in the storage of the thread that measured: `~/.bb/thread-storage/thr_qq4r2jm564/doubling/`. It is for reading and for a try of one's own; its hook in `ApiClient` does not go into the pull request.
+`````
+
 ## Actor and model
 
 Actor: `claude-delegated-by-david`, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: `claude-opus-5-6`. Date: 2027-01-01.
