@@ -16,7 +16,7 @@ final class AppSceneUndoTests: XCTestCase {
             let models = SignedInModels()
             let undo = ScriptedUndoModel()
             models.scriptedUndo = undo
-            let session = ScriptedSessionScreenModel(state: Self.signedIn("first"))
+            let session = ScriptedSessionScreenModel(state: Self.signedIn(1))
             models.scriptedSession = session
             let window = try SceneWindow(closedAfter: self)
             defer { window.close() }
@@ -32,7 +32,7 @@ final class AppSceneUndoTests: XCTestCase {
                 try await eventually { undo.clearCalls == 1 }
                 XCTAssertFalse(manager.canUndo, "The sign-in screen must offer nothing: \(end.name)")
             }
-            session.publish(Self.signedIn("second"))
+            session.publish(Self.signedIn(2))
             try await eventually { undo.clearCalls == 1 && scene.navigation.stack(for: .overview) != nil }
             XCTAssertEqual(undo.clearCalls, 1, end.name)
             XCTAssertFalse(manager.canUndo, "The next session must be offered nothing: \(end.name)")
@@ -48,7 +48,7 @@ final class AppSceneUndoTests: XCTestCase {
     }
 
     // MARK: - Helpers
-    private static func signedIn(_ signIn: String) -> SessionState {
+    private static func signedIn(_ signIn: Int) -> SessionState {
         .signedIn(SessionUser(email: "a@b.cz", role: "member", serverUrl: "https://s.example", signIn: signIn))
     }
 }
