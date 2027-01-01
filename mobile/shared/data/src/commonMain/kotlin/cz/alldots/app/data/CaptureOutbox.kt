@@ -273,9 +273,9 @@ private enum class DeliveryEnd { ON, RETRY, STOP }
  * is recorded, then its item (`POST /api/inbox/items` with `Idempotency-Key: <captureId>`). Success deletes the capture
  * and tells every window. No answer, a `5xx`, a `429` and a `409` of the item that names its type (the type is busy)
  * end the round to retry it after a backoff; a `401` and a request held back ([isHeldBack]) end it until the next
- * trigger. Each keeps the capture as it is, its type included, with no limit on how often. Any other refusal of the item that names its type sends it again at once without the
- * type, and writes that; one that names its blob uploads the file once
- * more and sends the item again, once per delivery. Any other refusal of either request is counted and keeps the
+ * trigger. Each keeps the capture as it is, its type included, with no limit on how often. Any other refusal of the item
+ * that names its type sends it again at once without the type, and writes that; one that names its blob uploads the
+ * file once more and sends the item again, once per delivery. Any other refusal of either request is counted and keeps the
  * capture from being sent for [REFUSED_CAPTURE_WAIT]; the round goes on.
  */
 @OptIn(ExperimentalTime::class)
