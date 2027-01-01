@@ -186,6 +186,21 @@ Exact changes:
 - Acceptance criteria, the second: ````` each with its build and what was seen, that all changed code but the bodies of tests was read, deleted code included, and the sentence ````` became ````` each with its build and what was seen, each direct merge of `develop` with its commit, its conflicts and its repairs, that all changed code but the bodies of tests was read, deleted code included, and the code that came from `develop` for its interplay with the program, and the sentence `````
 - Acceptance criteria, the third: ````` It says what of a merge of `develop` was walked again by hand, and that ````` became ````` It says what of a merge of `develop` was walked again by hand, what was not walked on the Mac and why, and that `````
 
+## Repairs without an issue, and the other orders past the text (2027-01-01, request 235)
+
+**Question.** The review of #2788 asked why two findings of the last pass, F-7 (a loss, #2820) and P-2 (a leak between two accounts on one device, #2823), were repaired without the issue step 3 demands. The whole record was then compared with the decision record and the summary on #2788 at `79b2835a5` and with the controller's orders to the thread of this issue. What of it went another way, and what does the record say about it?
+
+**Rejected.** *Writing the issues afterwards*: a record of work that is done and merged would pretend an order of events that was not. *Rewording the steps until they fit*: a reader could not see any more what was asked and what was done.
+
+**Decision.** By the controller, after the fact; the owner was not asked. The controller may order a repair without an issue when the decision record names the finding, its proof, the pull request with its merge and who read it. Every other place where the controller's orders went past the text is named in a section of its own, as what happened. The steps keep their words.
+
+Exact changes:
+
+- Task, step 3: ````` and landed at once; then stop. This thread writes ````` became ````` and landed at once; then stop. The controller, and nobody else, may instead order the repair of a finding as a pull request of its own without an issue. That is an exception to this rule, to *Out of scope* and to the Delivery process of the program epic, which lands issues; the pull request lands on the terms of *Execution*. The decision record then names the finding, its proof, the pull request with its merge commit, and who read it. No issue is written for it afterwards. This thread writes `````
+- Task, a new section at its end, before *Touches*: the section *Where the controller's orders went past this text* is new, as it stands in the issue.
+- Scope, *Out of scope*: ````` - Any change of code, tests, `docs/` or skills. The merge ````` became ````` - Any change of code, tests, `docs/` or skills, but for the repairs named under *Where the controller's orders went past this text*. The merge `````
+- Acceptance criteria, the second: ````` each direct merge of `develop` with its commit, its conflicts and its repairs, that all ````` became ````` each direct merge of `develop` with its commit, its conflicts and its repairs, each repair without an issue, those inside #2799 included, with its finding, its proof, its pull request and merge commit, and who read it or that no reader is named, that all `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
@@ -197,3 +212,4 @@ Actor of *Blocked by the last two findings of the last pass*: the same, 2026-12-
 Actor of *What is walked again, and what the last pass reads*: the same, 2026-12-31.
 Actor of *Blocked by the finding of the repeated trial*: the same, 2026-12-31.
 Actor of *A direct merge of `develop`, and what is read of it*: the same, 2027-01-01.
+Actor of *Repairs without an issue, and the other orders past the text*: the same, 2027-01-01.
