@@ -12,9 +12,13 @@ import cz.alldots.app.presentation.RecorderViewModel
 import cz.alldots.app.presentation.SessionPhase
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -108,25 +112,33 @@ class OneMicrophoneLiveSDKTest {
 
         suspend fun recorder(place: Place, window: Int = 0): RecorderViewModel {
             val sdk = windows[window]
-            val screen = main {
+            return main {
                 if (place.inProject) {
                     sdk.space(PROJECT_SPACE).recorderViewModel(place.event)
                 } else {
                     sdk.recordings.recorderViewModel(place.event)
                 }
-            }
-            closers += { main { screen.close() } }
-            // The role and the name of the person are read before anything is recorded.
-            delay(SETTLE_MILLIS)
-            return screen
+            }.also { screen -> closers += { main { screen.close() } } }
         }
 
-        /** The person is no member of the project any more, which a list of it finds out. */
-        suspend fun losesProject() {
+        /**
+         * The person is no member of the project any more, which a list of it finds out. It returns once the recorders
+         * made before were told: they listen to the same flow on the same thread, and were there first.
+         */
+        suspend fun losesProject() = coroutineScope {
+            val space = main { windows[0].space(PROJECT_SPACE) }
+            val told = launch(Dispatchers.Main, start = CoroutineStart.UNDISPATCHED) { space.lost.first() }
             server.projectGone = true
-            val list = main { windows[0].space(PROJECT_SPACE).recordingsViewModel() }
-            delay(SETTLE_MILLIS * 2)
+            val list = main { space.recordingsViewModel() }
+            until({ "told that the project is lost" }) { told.isCompleted }
             main { list.close() }
+        }
+
+        /** [screen] sends a file, which in a project waits for what the device keeps a recording under. */
+        suspend fun sendsFile(screen: RecorderViewModel, place: Place): Arrived {
+            screen.send(RecorderAction.Import(file("memo").path))
+            until({ "file sent ${screen.state.value}" }) { screen.state.value == RecorderState() }
+            return place.holds("memo")
         }
 
         fun file(bytes: String): File =
@@ -225,12 +237,12 @@ class OneMicrophoneLiveSDKTest {
                     val label = "$ours $end"
                     val first = recorder(ours)
                     val second = recorder(Place.EVENT)
-                    first.send(RecorderAction.Start)
                     // A screen that goes before the name of the person was read has nobody to keep the recording for.
-                    delay(SETTLE_MILLIS)
+                    val memo = sendsFile(first, ours)
+                    first.send(RecorderAction.Start)
                     assertEquals(REFUSED, second.send(RecorderAction.Start), label)
                     val ofTheFirst = when (end) {
-                        End.STOP -> ours.holds("audio-1").also { first.send(RecorderAction.Stop) }
+                        End.STOP -> ours.holds("audio-2").also { first.send(RecorderAction.Stop) }
                         End.DISCARD -> null.also { first.send(RecorderAction.Discard) }
                         End.NO_FILE -> {
                             recorder.leavesFile = false
@@ -240,13 +252,17 @@ class OneMicrophoneLiveSDKTest {
                         }
                         End.CLOSED -> {
                             main { first.close() }
-                            Place.OWN.holds("audio-1").takeIf { ours.inProject }
+                            Place.OWN.holds("audio-2").takeIf { ours.inProject }
                         }
-                        End.LOST -> Place.OWN.holds("audio-1").also { losesProject() }
+                        End.LOST -> {
+                            losesProject()
+                            until({ "$label ended" }) { first.state.value.phase != RecorderPhase.RECORDING }
+                            Place.OWN.holds("audio-2")
+                        }
                     }
                     assertEquals(RecorderPhase.RECORDING, second.send(RecorderAction.Retry).phase, label)
                     second.send(RecorderAction.Stop)
-                    arrives(label, *listOfNotNull(ofTheFirst, Place.EVENT.holds("audio-2")).toTypedArray())
+                    arrives(label, *listOfNotNull(memo, ofTheFirst, Place.EVENT.holds("audio-3")).toTypedArray())
                 }
             }
         }

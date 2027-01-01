@@ -102,6 +102,7 @@ class RecorderViewModelTest : MainDispatcherTest() {
         vararg uploads: ScriptedStep<Unit>,
         eventId: String? = "event-1",
         pages: List<ScriptedStep<String>>? = null,
+        microphone: Microphone = Microphone(recorder),
     ): Pair<RecorderViewModel, UploadingRecordings> {
         val repository = UploadingRecordings(uploads.toList().ifEmpty { listOf(ok) })
         val pageCalls = pages?.let { CallScript(it) }
@@ -109,7 +110,7 @@ class RecorderViewModelTest : MainDispatcherTest() {
             pageRefs += ref
             pageCalls?.next() ?: RepositoryResult.Content(ref)
         }
-        return RecorderViewModel(eventId, Microphone(recorder), repository, pageOf, TestDevice::signIn) to repository
+        return RecorderViewModel(eventId, microphone, repository, pageOf, TestDevice::signIn) to repository
     }
 
     private val pageRefs = mutableListOf<String>()
@@ -121,6 +122,35 @@ class RecorderViewModelTest : MainDispatcherTest() {
         runCurrent()
         collector.cancel()
         return received
+    }
+
+    @Test fun `a start while another recorder records is refused until that recording ended`() = runTest(dispatcher) {
+        for (paused in listOf(false, true)) {
+            val recorder = LoggedRecorder()
+            val microphone = Microphone(recorder)
+            val (first, _) = viewModel(recorder, microphone = microphone)
+            val (second, _) = viewModel(recorder, microphone = microphone)
+            try {
+                first.onAction(RecorderAction.Start)
+                if (paused) first.onAction(RecorderAction.Pause)
+                val running = first.state.value
+                val before = recorder.log.toList()
+
+                second.onAction(RecorderAction.Start)
+                val refused = RecorderState(RecorderPhase.FAILED, problem = RecorderProblem.ANOTHER_RECORDING)
+                assertEquals(refused, second.state.value, "paused=$paused")
+                assertEquals(before + "permission", recorder.log, "paused=$paused")
+                assertEquals(running, first.state.value, "paused=$paused")
+
+                first.onAction(RecorderAction.Stop)
+                second.onAction(RecorderAction.Retry)
+                assertEquals(RecorderPhase.RECORDING, second.state.value.phase, "paused=$paused")
+            } finally {
+                // The clock of a running recording would keep the test from ending.
+                first.close()
+                second.close()
+            }
+        }
     }
 
     @Test fun `it starts idle and a start asks for the microphone then records`() = runTest(dispatcher) {
