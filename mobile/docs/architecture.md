@@ -1421,13 +1421,37 @@ tenant, each kept copy of a page as one however often it was saved (`KeptPages.u
 outlive the session and are not in it, while `OfflineStatus.waiting`, which the sync status line shows, counts the queue
 and the captures and no pages.
 
-A text is always merged over the base it is kept with, also when a move brings it
-into a page that is being saved (`took`) or merged (`rebase`), and an answer to a read of a page's text that went out
-before the device learned of the move is neither kept nor shown: the page is read again where it is. What an editor
-writes is kept only over the page it was merged with (`keepWritten`): when the item moved, its server's id became known or
-a text was brought into the page after the page was read for the write, it is read once more and the text is merged with
-what is there. `SentText` holds the text of the page as it was kept, so
-one that a move brings later is told apart, whether the save is taken or refused as stale.
+A text is always merged over the base it is kept with, as it is changed for a save without an answer (below), also when
+a move brings it into a page that is being saved (`took`) or merged (`rebase`), and an answer to a read of a page's text
+that went out before the device learned of the move is neither kept nor shown: the page is read again where it is. What
+an editor writes is kept only over the page it was merged with (`keepWritten`): when the item moved, its server's id
+became known or a text was brought into the page after the page was read for the write, it is read once more and the
+text is merged with what is there. `SentText` holds the text of the page as it was kept, so one that a move brings later
+is told apart, whether the save is taken or refused as stale. What a write answers is looked up where the page is, also
+between the news of a move and the page being carried: an editor told that its text was not kept would write the next
+one from the old text. Another place alone does not show that the page holds the text: with a full disk the file is older,
+and only one that took the text (`SentText.wasKept`) answers for it.
+
+A save whose answer is lost may have been taken
+(`docs/adr/2027-01-01-mobile-a-page-remembers-the-save-that-was-not-answered.md`, which adds to
+`docs/adr/2026-11-23-note-edits-merge-three-ways-and-wait-on-the-device.md`). The text of a save is therefore in
+the page file before the request goes out (`KeptPage.unanswered`), and stays until a save of the page is taken, the
+server's text is merged into the page or the local text leaves the page; a refusal leaves it, as it can answer a
+repetition of the request by the HTTP client. While a page has one, its next save, from an editor, from a read or in the
+background, first reads the server's page. With the version of the base the server did not take it, and the local text
+is remembered in its place; with another version it stays. The local text then goes out against the version of the base
+either way, so only a `409` or `412` merges, and a viewer is refused the text as it was written, against the version an
+open editor goes on from. The merge is made over the base with every change that the remembered and the server's text
+made alike (`NoteMerge.mergeBase`), so the stored piece is not taken for somebody else's. Where repeated letters or
+blocks leave open which one the server holds and its text is as near to the base as to the remembered text, the base
+stays. This read is none of the three rounds of merges. When it succeeds it ends no offline state by itself, which the
+answer to the save that follows does; a refusal of it counts as the server being reached, as for any request. A writer
+of a page that was merged gets `PageWrite.Merged` with the new version also when the text is the one it sent, and the
+windows are told, so an open editor goes on from that version. A page that is carried takes the
+remembered text along. Of two copies that meet, the newer one's stays, else the older one's when both name one version,
+and the local text of the older copy is merged over the same kind of base, with the newer base as the server's text, or
+over its own base when both name one version. Somebody else's text directly at the stored piece or inside it still
+leaves the piece there twice, and nothing is lost.
 
 `NoteMerge` puts a block that the device added behind the nearest block of the base before it. Where both sides added
 blocks in one place, the device's go first and the others after them, each once; a page that was blank for both is one

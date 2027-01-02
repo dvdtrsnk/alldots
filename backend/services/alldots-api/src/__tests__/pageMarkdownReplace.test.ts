@@ -285,6 +285,32 @@ describe("PUT /api/items/:id/page.md (issue #1765)", () => {
       expect({ state: await stateOf(), page: await read(host) }).toEqual(before);
     });
 
+    it("refuses a repeated save and a longer text with the version the first save named, and takes the longer one with the version read then", async () => {
+      const host = await harness.createHost(harness.tenantA);
+      await insertMarkdown(host, "# Plan\n\nFirst idea\n\n- milk\n- [ ] Call Jim");
+      const first = (await read(host)).etag;
+      // As the apps write these blocks: a blank line between blocks, none between two list items, no newline at the end.
+      const sent = "# Plan\n\nFirst idea and more\n\n- milk and eggs\n- [x] Call Jim";
+      const longer = `${sent}\n\nWritten after it`;
+      const taken = await put(harness.headersA, host, sent, { etag: first });
+      expect(taken.status, taken.text).toBe(200);
+      const stored = { state: await stateOf(), page: await read(host) };
+      expect(stored.page.markdown).toBe(sent);
+      expect(taken.headers.get("etag")).toBe(`"${stored.page.etag}"`);
+
+      for (const markdown of [sent, longer]) {
+        const answer = await put(harness.headersA, host, markdown, { etag: first });
+        expect(answer.status, markdown).toBe(409);
+        expect(parseError(answer).code).toBe("version_conflict");
+        expect(answer.headers.get("etag")).toBe(`"${stored.page.etag}"`);
+        expect({ state: await stateOf(), page: await read(host) }).toEqual(stored);
+      }
+
+      const answer = await put(harness.headersA, host, longer, { etag: stored.page.etag });
+      expect(answer.status, answer.text).toBe(200);
+      expect((await read(host)).markdown).toBe(longer);
+    });
+
     it("answers 400 for an If-Match that is not one quoted strong tag, before it reads the item", async () => {
       const host = await harness.createHost(harness.tenantA);
       const before = await stateOf();

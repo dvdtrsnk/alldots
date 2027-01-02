@@ -22,6 +22,7 @@ const val NOTE_MERGE_MAX_CELLS = 4_000_000
  * The result is canonical Markdown, and a block taken unchanged from one side keeps the lines that side had,
  * as [NoteDocument.markdown] writes them at their place.
  */
+@Suppress("TooManyFunctions") // The merge and the base it starts from compare the same way.
 object NoteMerge {
     /** One Markdown with the changes of [local] and of [remote] since [base]; a blank note holds no block. */
     fun merge(base: String, local: String, remote: String): String {
@@ -39,6 +40,164 @@ object NoteMerge {
             ::conflictingBlocks,
         ) ?: localRead.blocks
         return NoteDocument.markdown(blocks, localRead.source + remoteRead.source)
+    }
+
+    /**
+     * The base to [merge] with [remote] over when the device sent the text [sent], written over [base], and does not
+     * know whether the server took it: [base] with every change that [sent] and [remote] made alike, so that the
+     * device's own text does not come back as somebody else's. Both are compared with [sent], by the pairs [merge]
+     * makes:
+     * - A block of [sent] that [remote] holds unchanged stands in place of the one of [base] it was made of, or is
+     *   added; an added one that it does not hold so is left out.
+     * - A block of [base] that [sent] took away is left out when [remote] holds neither it nor one written on from it.
+     * - In a block all three hold, each stretch of the text between two characters all three hold, and each of the
+     *   type, indent, done, toggle and page id, is the one of [sent] where that of [remote] is the same as a whole.
+     * - Where alike blocks or characters let the comparisons contradict each other and [remote] is as near to [base] as
+     *   to [sent], [sent] was not taken, and [base] stays.
+     * - Everything else stays as in [base], also past [NOTE_MERGE_MAX_CELLS] cells of a comparison table.
+     */
+    fun mergeBase(base: String, sent: String, remote: String): String {
+        if (sent == remote) return sent
+        val (baseRead, sentRead, remoteRead) = listOf(base, sent, remote).mapIndexed { side, markdown ->
+            var next = 0
+            val read = NoteDocument.parse(markdown) { "base-$side-${++next}" }
+            if (markdown.isBlank()) NoteRead(emptyList(), read.source) else read
+        }
+        val blocks = Agreement(baseRead.blocks, sentRead.blocks, remoteRead.blocks).blocks()
+        return if (blocks == null) base else NoteDocument.markdown(blocks, baseRead.source + sentRead.source)
+    }
+
+    /** What [sent], written over [base], and [remote] hold alike, for [mergeBase]. */
+    private class Agreement(
+        private val base: List<NoteBlock>,
+        private val sent: List<NoteBlock>,
+        private val remote: List<NoteBlock>,
+    ) {
+        /** [base] with the changes both made, or `null` when there are too many blocks to compare. */
+        fun blocks(): List<NoteBlock>? {
+            val (baseKeys, sentKeys, remoteKeys) = listOf(base, sent, remote).map { it.map(::blockKey) }
+            val compared = Compared.of(baseKeys, sentKeys, remoteKeys)
+            return if (compared?.isUntaken == true) base else compared?.let(::agreedBlocks)
+        }
+
+        private fun agreedBlocks(compared: Compared): List<NoteBlock> {
+            val (sentInBase, sentInRemote, baseInRemote) = compared
+            val toBase = (sentInBase + changedPairs(sentInBase, sent, base)).sortedBy { it.first }
+            val toRemote = (sentInRemote + changedPairs(sentInRemote, sent, remote)).toMap()
+            val unchanged = sentInRemote.toMap()
+            // A block of the server that is a sent one is none of the base too.
+            val taken = unchanged.values.toSet()
+            val writtenOn = changedPairs(baseInRemote, base, remote)
+                .filter { (before, after) -> after !in taken && isWrittenOn(base[before], remote[after]) }
+            val left = (baseInRemote.filter { it.second !in taken } + writtenOn).toMap()
+
+            val agreed = mutableListOf<NoteBlock>()
+            var sentFrom = 0
+            var baseFrom = 0
+            (toBase + (sent.size to base.size)).forEach { (sentEnd, baseEnd) ->
+                // Only what the server holds is in such a stretch, so the server's order is the one of both.
+                val added = (sentFrom until sentEnd).mapNotNull { index -> unchanged[index]?.to(sent[index]) }
+                val kept = (baseFrom until baseEnd).mapNotNull { index -> left[index]?.to(base[index]) }
+                agreed += (added + kept).sortedBy { it.first }.map { it.second }
+                if (sentEnd < sent.size) {
+                    val (before, mine) = base[baseEnd] to sent[sentEnd]
+                    val theirs = toRemote[sentEnd]?.let(remote::get)
+                    agreed += when {
+                        sentEnd in unchanged -> mine
+                        theirs != null -> agreedBlock(before, mine, theirs)
+                        else -> before
+                    }
+                }
+                sentFrom = sentEnd + 1
+                baseFrom = baseEnd + 1
+            }
+            return agreed
+        }
+
+        private fun isWrittenOn(before: NoteBlock, after: NoteBlock): Boolean =
+            after.plainText.isNotEmpty() && isWrittenOnFrom(before.plainText, after.plainText)
+
+        /** [before] with what [mine], the sent block, and [theirs], the server's, made of it alike. */
+        private fun agreedBlock(before: NoteBlock, mine: NoteBlock, theirs: NoteBlock): NoteBlock = before.copy(
+            type = agreed(before.type, mine.type, theirs.type),
+            indent = agreed(before.indent, mine.indent, theirs.indent),
+            done = agreed(before.done, mine.done, theirs.done),
+            toggle = agreed(before.toggle, mine.toggle, theirs.toggle),
+            pageId = agreed(before.pageId, mine.pageId, theirs.pageId),
+            preservedType = agreed(before.preservedType, mine.preservedType, theirs.preservedType),
+            runs = runsOf(agreedGlyphs(glyphs(before.runs), glyphs(mine.runs), glyphs(theirs.runs))),
+        )
+
+        private fun <T> agreed(before: T, mine: T, theirs: T): T = if (mine == theirs) mine else before
+
+        /**
+         * [before] with the stretches that [mine] and [theirs] hold alike between two characters all three hold. A
+         * stretch is taken as a whole or not at all: letters that two different texts share would make a word nobody
+         * wrote.
+         */
+        private fun agreedGlyphs(before: List<Glyph>, mine: List<Glyph>, theirs: List<Glyph>): List<Glyph> {
+            val compared = Compared.of(before, mine, theirs)
+            return if (compared == null || compared.isUntaken) before else stretches(before, mine, theirs, compared)
+        }
+
+        private fun stretches(
+            before: List<Glyph>,
+            mine: List<Glyph>,
+            theirs: List<Glyph>,
+            compared: Compared,
+        ): List<Glyph> {
+            val toBefore = compared.sentInBase.toMap()
+            val toTheirs = compared.sentInRemote.toMap()
+            val agreed = mutableListOf<Glyph>()
+            var from = Triple(0, 0, 0)
+            fun stretch(beforeEnd: Int, mineEnd: Int, theirsEnd: Int) {
+                val written = mine.subList(from.second, mineEnd)
+                val isAlike = written == theirs.subList(from.third, theirsEnd)
+                agreed += if (isAlike) written else before.subList(from.first, beforeEnd)
+            }
+            mine.indices.forEach { index ->
+                val inBefore = toBefore[index]
+                val inTheirs = toTheirs[index]
+                if (inBefore != null && inTheirs != null) {
+                    stretch(inBefore, index, inTheirs)
+                    agreed += mine[index]
+                    from = Triple(inBefore + 1, index + 1, inTheirs + 1)
+                }
+            }
+            stretch(before.size, mine.size, theirs.size)
+            return agreed
+        }
+    }
+
+    /** The pairs of the base, the sent text, which has [longer] more elements, and the server's. */
+    private data class Compared(
+        val sentInBase: List<Pair<Int, Int>>,
+        val sentInRemote: List<Pair<Int, Int>>,
+        val baseInRemote: List<Pair<Int, Int>>,
+        val longer: Int,
+    ) {
+        /**
+         * Whether the server's side is as near to the base as to the sent text while the comparisons contradict each
+         * other: they pair one of its elements with one of each that are no pair. Of "comming" and the "coming" sent
+         * for it, the server's "Please comming" holds another "m" for each.
+         */
+        val isUntaken: Boolean get() {
+            val toBase = sentInBase.toMap()
+            val toSent = sentInRemote.associate { (mine, theirs) -> theirs to mine }
+            val contradicts = baseInRemote.any { (before, theirs) ->
+                theirs in toSent && toBase[toSent[theirs]] != before
+            }
+            return contradicts && 2 * (sentInRemote.size - baseInRemote.size) <= longer
+        }
+
+        companion object {
+            /** `null` when there is too much to compare. */
+            fun <K> of(base: List<K>, sent: List<K>, remote: List<K>): Compared? {
+                val (sentInBase, sentInRemote, baseInRemote) = listOf(sent to base, sent to remote, base to remote)
+                    .map { (first, second) -> commonPairs(first, second) ?: return null }
+                return Compared(sentInBase, sentInRemote, baseInRemote, longer = sent.size - base.size)
+            }
+        }
     }
 
     /**

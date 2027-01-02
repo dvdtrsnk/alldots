@@ -796,4 +796,193 @@ class MovedPagesTest : MovedItemsFixture() {
         assertTrue(reopened.waitingPages().isEmpty(), "step $step $space")
         return carried.isFailure
     }
+
+    /** What the device holds of the page where the item goes as a save at the old address has no answer. */
+    private enum class There { NOTHING, OLDER, NEWER }
+
+    /**
+     * " milk" is typed and stored at the old address and its answer lost, the item moves, and the person goes on
+     * typing in the editor opened there.
+     */
+    private suspend fun TestScope.movesWithoutAnswer(there: There, ending: Boolean) {
+        val row = "$there ending=$ending"
+        val (from, to) = if (ending) FIRST_SPACE to null else null to FIRST_SPACE
+        val device = MovedDevice(this)
+        device.keepsOlder("Garden\n".takeIf { there == There.OLDER }, ending)
+        server.holds(blocks("Garden", "Owner"))
+        val editor = Typist(device, from).open()
+        server.loseNextAnswer = true
+        editor.types(" milk")
+        assertEquals(blocks("Garden", "Owner milk"), server.row(MOVED_NOTE).page, row)
+        server.isShared(!ending)
+        if (there == There.NEWER) device.open(MOVED_NOTE, to)
+
+        editor.types(" and eggs")
+        device.layer.pages.writeWaiting()
+        runCurrent()
+
+        val expected = blocks("Garden", "Owner milk and eggs").trim()
+        assertEquals(expected, server.row(MOVED_NOTE).page?.trim(), row)
+        assertEquals(expected, editor.document.markdown.trim(), row)
+        assertEquals(expected, device.open(MOVED_NOTE, to).markdown.trim(), row)
+        assertTrue(device.waitingPages().isEmpty(), row)
+        assertNull(device.layer.store.pages.page(account, MOVED_NOTE, from), row)
+        assertNull(device.layer.store.pages.page(account, MOVED_NOTE, to)?.unanswered, row)
+    }
+
+    @Test fun `a stored text whose answer was lost is there once after the page moved`() = runTest {
+        val wrong = There.entries.flatMap { there -> listOf(true, false).map { there to it } }
+            .mapNotNull { (there, ending) ->
+                try {
+                    with(MovedPagesTest()) { movesWithoutAnswer(there, ending) }
+                    null
+                } catch (failed: AssertionError) {
+                    failed.message
+                }
+            }
+        assertTrue(wrong.isEmpty(), wrong.joinToString("\n"))
+    }
+
+    @Test fun `a stored text of the server's id and the text of the made one are both there once`() = runTest {
+        val device = MovedDevice(this)
+        val (made, gate) = madeOffline(device, null, "Mine")
+        server.row(firstMade).page = "Mine"
+        server.row(firstMade).pageVersion = 1
+        val sent = KeptPage(firstMade, "", "\"0\"", "Mine and typed", unanswered = "Mine")
+        device.layer.store.pages.keep(account, sent)
+
+        assertEquals(blocks("Made", "Mine and typed").trim(), device.layer.pages.localText(made, null)?.trim())
+        assertEquals("Mine", device.layer.store.pages.page(account, firstMade, null)?.unanswered)
+        gate.complete(Unit)
+        device.reconnect()
+
+        val lines = server.row(firstMade).page.orEmpty().lines().filter { it.isNotBlank() }
+        assertEquals(listOf("Made", "Mine and typed"), lines)
+        assertTrue(device.waitingPages().isEmpty())
+    }
+
+    @Test fun `a text remembered beside an older version does not bring back what is deleted later`() = runTest {
+        val device = MovedDevice(this)
+        server.holds(blocks("Garden", "Owner"))
+        val editor = Typist(device, null).open()
+        server.loseNextAnswer = true
+        editor.types(" milk")
+        device.disconnect()
+        editor.types(" and eggs")
+        server.reachable = true
+        server.share()
+        server.holds(blocks("Garden", "Theirs", "Owner milk"))
+        device.layer.observed(success())
+        device.open(MOVED_NOTE, FIRST_SPACE)
+        device.disconnect()
+
+        device.layer.itemMoved(account, MOVED_NOTE, null, FIRST_SPACE)
+
+        val met = checkNotNull(device.layer.store.pages.page(account, MOVED_NOTE, FIRST_SPACE))
+        assertEquals(blocks("Garden", "Theirs", "Owner milk and eggs").trim(), met.local?.trim())
+        assertNull(met.unanswered)
+        server.holds(blocks("Garden", "Owner milk"))
+        device.reconnect()
+        device.layer.pages.writeWaiting()
+        assertEquals(blocks("Garden", "Owner milk and eggs").trim(), server.row(MOVED_NOTE).page?.trim())
+    }
+
+    @Test fun `of two copies of one version the unanswered text of the older one stays`() {
+        val older = KeptPage(MOVED_NOTE, "Owner", "\"1\"", "Owner", order = 1, unanswered = "Owner milk")
+        val newer = KeptPage(MOVED_NOTE, "Owner", "\"1\"", null, FIRST_SPACE, order = 2)
+
+        val joined = older.joined(newer)
+
+        // The server may hold "Owner milk", so the text that takes it back has to go out.
+        assertEquals("Owner", joined.local)
+        assertEquals("Owner milk", joined.unanswered)
+        assertEquals("Owner mine", older.joined(newer.copy(local = "Owner mine", unanswered = "Owner mine")).unanswered)
+        assertNull(older.joined(newer.copy(etag = "\"2\"")).unanswered)
+        assertNull(older.joined(newer.copy(etag = "\"2\"")).local)
+    }
+
+    @Test fun `a text that a newer copy of the same version has in its base is not taken for a saved one`() {
+        val older = KeptPage(MOVED_NOTE, "Owner", "\"1\"", "Owner milk", order = 1, unanswered = "Owner milk")
+        // An editor that outlived the app's process names its own unsent text as what it read.
+        val newer = KeptPage(MOVED_NOTE, "Owner milk", "\"1\"", "Owner milk and eggs", FIRST_SPACE, order = 2)
+
+        val joined = older.joined(newer).text
+
+        // Merged later over its own base, a single one would count as deleted by somebody else.
+        assertEquals(2, joined.split("milk").size - 1, joined)
+        assertTrue("and eggs" in joined, joined)
+    }
+
+    @Test fun `a page that moves or is lost between the read and its save is not kept at its old place`() = runTest {
+        for (isLost in listOf(false, true)) {
+            with(MovedPagesTest()) {
+                val store = MovedDevice(this@runTest).layer.store
+                val page = KeptPage(MOVED_NOTE, "Owner", "\"1\"", "Owner milk and", FIRST_SPACE, 1, "Owner milk")
+                store.pages.keep(account, page)
+                if (isLost) {
+                    store.forgetSpace(account, FIRST_SPACE, FailureKind.NOT_FOUND, "2026-11-23T10:00:00Z")
+                } else {
+                    store.move(account, MOVED_NOTE, FIRST_SPACE, null)
+                }
+
+                assertNull(store.pages.sending(account, page, SentText(page, page.text)), "$isLost")
+
+                assertNull(store.pages.page(account, MOVED_NOTE, FIRST_SPACE), "$isLost")
+                val there = store.pages.page(account, MOVED_NOTE, null)
+                assertEquals(page.copy(space = null).takeUnless { isLost }, there, "$isLost")
+            }
+        }
+    }
+
+    @Test fun `a page that moves while it is read before its save is written where it is`() = runTest {
+        val device = MovedDevice(this)
+        server.holds(blocks("Garden", "Owner"))
+        val editor = Typist(device, null).open()
+        server.loseNextAnswer = true
+        editor.types(" milk")
+        val held = CompletableDeferred<Unit>()
+        server.heldRead = held
+        val write = async { editor.types(" and eggs") }
+        runCurrent()
+
+        server.share()
+        device.own.moved(MOVED_NOTE, null, MovedTo(FIRST_SPACE))
+        held.complete(Unit)
+        write.await()
+        device.layer.pages.writeWaiting()
+        runCurrent()
+
+        assertEquals(blocks("Garden", "Owner milk and eggs").trim(), server.row(MOVED_NOTE).page?.trim())
+        assertNull(device.layer.store.pages.page(account, MOVED_NOTE, null))
+        assertTrue(device.waitingPages().isEmpty())
+    }
+
+    @Test fun `a save that ends between the news of a move and the move of its page is told as kept`() = runTest {
+        val device = MovedDevice(this)
+        server.holds(blocks("Garden", "Owner"))
+        val editor = Typist(device, null).open()
+        server.loseNextAnswer = true
+        server.afterWrite = { device.layer.store.moves.moved(MOVED_NOTE, null, FIRST_SPACE) }
+        editor.types(" milk")
+        server.share()
+
+        editor.types(" and eggs")
+        device.layer.pages.writeWaiting()
+        runCurrent()
+
+        assertEquals(blocks("Garden", "Owner milk and eggs").trim(), server.row(MOVED_NOTE).page?.trim())
+        assertEquals(blocks("Garden", "Owner milk and eggs").trim(), editor.document.markdown.trim())
+    }
+
+    @Test fun `a text that a move brought stays as another one is remembered as sent`() = runTest {
+        val store = MovedDevice(this).layer.store
+        val page = KeptPage(MOVED_NOTE, "Owner", "\"1\"", "Owner milk", FIRST_SPACE, 1)
+        val brought = page.copy(local = "Owner milk\n\nBrought")
+        store.pages.keep(account, brought)
+
+        val sending = store.pages.sending(account, page, SentText(page, page.text))
+
+        assertEquals("Owner milk", sending?.unanswered)
+        assertEquals(brought.copy(unanswered = "Owner milk"), store.pages.page(account, MOVED_NOTE, FIRST_SPACE))
+    }
 }

@@ -41,6 +41,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 private const val RENAME = "PATCH /api/items/e1"
+private const val READ_NOTE = "GET /api/items/n1/page.md"
+private const val WRITE_NOTE = "PUT /api/items/n1/page.md"
 private const val ACCEPT = "POST /api/calendar/merge-proposals/m1/accept"
 private const val MAIL_LINK = "/api/mail/threads/th1/space-project"
 private const val MAIL_TASK = "POST /api/mail/threads/th1/space-tasks"
@@ -437,7 +439,7 @@ class AuthenticatedApiOfflineTest {
 
             assertEquals(RepositoryResult.Content(move.done), move.make(api))
 
-            assertEquals(listOf(RENAME, "PUT /api/items/n1/page.md", move.request), requests)
+            assertEquals(listOf(RENAME, READ_NOTE, WRITE_NOTE, move.request), requests)
         }
     }
 
@@ -497,11 +499,11 @@ class AuthenticatedApiOfflineTest {
                 reachable = false
                 layer.pages.write("n1", "# Offline", "\"v1\"", "", null)
                 reachable = true
-                answers["PUT /api/items/n1/page.md"] = status to "{}"
+                answers[WRITE_NOTE] = status to "{}"
 
                 assertEquals(RepositoryResult.Content(move.done), move.make(api), "$status")
 
-                assertEquals(listOf("PUT /api/items/n1/page.md", move.request), requests.distinct(), "$status")
+                assertEquals(listOf(READ_NOTE, WRITE_NOTE, move.request), requests.distinct(), "$status")
                 assertEquals(1, count(move.request), "$status")
             }
         }
@@ -527,12 +529,12 @@ class AuthenticatedApiOfflineTest {
             reachable = false
             layer.pages.write("n1", "# Offline", "\"v1\"", "", null)
             reachable = true
-            answers["PUT /api/items/n1/page.md"] = HttpStatusCode.ServiceUnavailable to "{}"
+            answers[WRITE_NOTE] = HttpStatusCode.ServiceUnavailable to "{}"
 
             val moved = async { move.make(api) }
             runCurrent()
             assertEquals(0, count(move.request))
-            answers -= "PUT /api/items/n1/page.md"
+            answers -= WRITE_NOTE
             advanceTimeBy(QUEUED_WRITE_WAIT)
             runCurrent()
 
