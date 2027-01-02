@@ -28,8 +28,9 @@ import kotlinx.coroutines.sync.withLock
  * there; a page that could not be merged is read again, and editing ends
  * (docs/adr/2026-11-23-note-edits-merge-three-ways-and-wait-on-the-device.md). A change that neither the server nor
  * the device took, as far as a write answered with [FailureKind.UNAVAILABLE] tells, counts as only in the editor: the
- * next write carries it, and a page read again that differs is merged with it. Only the blocks a change touched are
- * written anew; the others keep the Markdown lines they were read from.
+ * next write carries it, and a page read again that differs is merged with it. A Journal page another device created
+ * and a write finds takes its place, as it does any change. Only the blocks a change touched are written anew; the
+ * others keep the Markdown lines they were read from.
  *
  * Writes run in a scope of their own, which closing the ViewModel does not cancel: a write already sent finishes, and
  * a change still waiting for its pause when the ViewModel closes is written then. It is written for the
