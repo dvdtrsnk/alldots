@@ -47,12 +47,12 @@ class NoteDocumentTest {
 
     @Test fun `only changed blocks are written anew and the others keep the lines they were read from`() {
         val teal = "Mind the <span data-color=\"teal\">teal</span> note"
-        val markdown = listOf(teal, "", "Second", "", "3. third", "4. fourth").joinToString("\n")
+        val markdown = listOf(teal, "", "Second", "", "1. first", "2. second").joinToString("\n")
         val read = NoteDocument.parse(markdown, TestIds().newId)
         assertEquals(markdown, NoteDocument.markdown(read.blocks, read.source))
         val edited = NoteStructure.setRuns(read.blocks, read.blocks[1].id, listOf(InlineRun("Second edited")))
         assertEquals(
-            listOf(teal, "", "Second edited", "", "3. third", "4. fourth").joinToString("\n"),
+            listOf(teal, "", "Second edited", "", "1. first", "2. second").joinToString("\n"),
             NoteDocument.markdown(edited, read.source),
         )
         val moved = NoteStructure.move(edited, setOf(read.blocks[0].id), edited.size, 0)

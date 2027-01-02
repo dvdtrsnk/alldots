@@ -8,9 +8,9 @@ private val NUMBER_WITH_DOT = Regex("^\\d+\\.")
  * The text a person reads of a note stored as the canonical [markdown]: the words of each block on a line of their own,
  * without the marks of the block and of its styles. An empty block gives no line.
  *
- * A note typed in the card of a task is stored as it was typed, so a line that begins with a date reads as an item of a
- * numbered list. The number of an item therefore stays, unless it is [LIST_NUMBER] before anything but another number
- * with a dot, and a line of such a number alone is kept.
+ * A line whose number is no place in a list, as a date, is text and keeps it. The number of an item stays too, as a
+ * person may have typed it as a part of the text, unless it is [LIST_NUMBER] before anything but another number with a
+ * dot.
  */
 fun noteText(markdown: String): String {
     val lines = markdown.split("\n")
@@ -20,7 +20,7 @@ fun noteText(markdown: String): String {
         .joinToString("\n")
 }
 
-/** The number with its dot that [this] item has in [lines] and a person reads as a part of the text; `null` for none. */
+/** The number with its dot that [this] item has in [lines] and that stays in its text; `null` for none. */
 private fun PageBlock.typedNumber(lines: List<String>): String? {
     if (type != PageBlockType.NUMBER) return null
     val number = lines[lastLine].trim().takeWhile { it.isDigit() }

@@ -1,6 +1,8 @@
 package cz.alldots.app.domain.note
 
 import cz.alldots.app.domain.InlineRun
+import cz.alldots.app.domain.ListPlaces
+import cz.alldots.app.domain.NumberedLines
 import cz.alldots.app.domain.PageBlock
 import cz.alldots.app.domain.PageBlockType
 import cz.alldots.app.domain.PageMarkdown
@@ -42,13 +44,19 @@ data class NoteChange(val blocks: List<NoteBlock>, val caret: NoteCaret?)
 
 /**
  * The Markdown lines each block of a read note came from. [NoteDocument.markdown] writes a block that no edit changed
- * with these lines, so what this app does not model (a color key it does not know, a list number) stays as the
- * server wrote it, and only changed blocks are written anew.
+ * with these lines, so what this app does not model (a color key it does not know) stays as the server wrote it, and
+ * only changed blocks are written anew. A numbered item keeps the number it was read with also when it was changed.
  */
 class NoteSource internal constructor(private val kept: Map<String, Pair<NoteBlock, List<String>>>) {
 
     /** The lines [block] was read from, or `null` when it was changed, added or never read. */
     internal fun linesOf(block: NoteBlock): List<String>? = kept[block.id]?.takeIf { it.first == block }?.second
+
+    /** The number the item [block] was read with, or `null` when it was not read as an item. */
+    internal fun numberOf(block: NoteBlock): String? {
+        val (read, lines) = kept[block.id] ?: return null
+        return if (read.type == PageBlockType.NUMBER) NumberedLines.of(lines.last())?.number else null
+    }
 
     /** The lines of the blocks of both, for blocks read with distinct ids from two notes. */
     internal operator fun plus(other: NoteSource): NoteSource = NoteSource(kept + other.kept)
@@ -112,17 +120,39 @@ object NoteDocument {
 
     /**
      * The canonical Markdown of [blocks]: a blank line between blocks, none between list items in a row. A block
-     * [source] read and no edit changed keeps the lines it was read from; every other block is written from its model.
+     * [source] read and no edit changed keeps the lines it was read from, except for what keeps an item an item and a
+     * text a text at the place the block has here:
+     * - An item has the number it was read with while that is its place in its list, otherwise `1`; its text may have
+     *   been edited.
+     * - A kept line of any other block that would be read as an item here has the dot after its number escaped.
+     * Every other block is written from its model, in a text its owner keeps ([isOwnerText]) with the dates as typed
+     * ([PageMarkdownWriter.contentLine]).
      */
-    fun markdown(blocks: List<NoteBlock>, source: NoteSource = NoteSource.NONE): String {
+    fun markdown(
+        blocks: List<NoteBlock>,
+        source: NoteSource = NoteSource.NONE,
+        isOwnerText: Boolean = false,
+    ): String {
         val lines = mutableListOf<String>()
+        val places = ListPlaces()
         var previousWasList = false
         for (block in blocks) {
             if (lines.isNotEmpty() && !(block.isList && previousWasList)) lines += ""
-            lines += source.linesOf(block) ?: PageMarkdownWriter.blockLines(block.toPageBlock())
+            val own = source.linesOf(block) ?: PageMarkdownWriter.blockLines(block.toPageBlock(), isOwnerText)
+            lines += own.dropLast(1) + lineAt(places, block, own.last(), source.numberOf(block))
+            places.add(block.type, block.indent)
             previousWasList = block.isList
         }
         return lines.joinToString("\n")
+    }
+
+    /** The last line of [block] as [line] says it, for the next place of [places]; [number] is the one it was read with. */
+    private fun lineAt(places: ListPlaces, block: NoteBlock, line: String, number: String?): String {
+        if (block.type == PageBlockType.NUMBER) {
+            return NumberedLines.renumbered(line, places.numberFor(number, block.indent))
+        }
+        val isItem = NumberedLines.of(line)?.let { places.takes(it, NumberedLines.indentOf(line)) } == true
+        return if (isItem) NumberedLines.escaped(line) else line
     }
 
     /** The subpages the Markdown [markdown] has blocks of. */

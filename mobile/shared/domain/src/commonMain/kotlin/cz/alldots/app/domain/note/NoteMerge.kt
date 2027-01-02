@@ -19,7 +19,8 @@ const val NOTE_MERGE_MAX_CELLS = 4_000_000
  * - Text is merged by character, each with its inline style: a stretch only one side changed takes that side's
  *   characters; in one both changed stay those neither took away, with what each wrote where it wrote it.
  * - Past [NOTE_MERGE_MAX_CELLS] cells of a comparison table, the local side is taken for that part.
- * The result is canonical Markdown, and a block taken unchanged from one side keeps the lines that side had.
+ * The result is canonical Markdown, and a block taken unchanged from one side keeps the lines that side had,
+ * as [NoteDocument.markdown] writes them at their place.
  */
 object NoteMerge {
     /** One Markdown with the changes of [local] and of [remote] since [base]; a blank note holds no block. */

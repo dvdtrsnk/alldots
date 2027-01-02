@@ -27,7 +27,8 @@ import kotlinx.coroutines.sync.withLock
  * written after the next pause. A change the server cannot be reached for is kept on the device and counts as saved
  * there; a page that could not be merged is read again, and editing ends
  * (docs/adr/2026-11-23-note-edits-merge-three-ways-and-wait-on-the-device.md). Only the blocks a change touched are
- * written anew; the others keep the Markdown lines they were read from.
+ * written anew; the others keep the Markdown lines they were read from, as [NoteDocument.markdown] writes them at their
+ * place.
  *
  * Writes run in a scope of their own, which closing the ViewModel does not cancel: a write already sent finishes, and
  * a change still waiting for its pause when the ViewModel closes is written then. It is written for the
@@ -142,7 +143,7 @@ internal class NotePageStore(
     fun reread(text: String? = null) {
         if (host.state.phase != NoteEditorPhase.CONTENT) return
         if (source is NoteEditorSource.Text && text != null) {
-            owner.told(text, NoteDocument.markdown(blocks, origin), saved)
+            owner.told(text, markdownOf(blocks), saved)
                 ?.let { apply(NoteSnapshot(null, null, it, "", null), inPlace = true) }
         }
         missed = host.state.saving
@@ -174,7 +175,7 @@ internal class NotePageStore(
 
     /** Notes who is typing. What is added to a text that was not written yet belongs to the author of that text. */
     private fun typed() {
-        if (host.state.saving || refused != null || NoteDocument.markdown(blocks, origin) != saved) return
+        if (host.state.saving || refused != null || markdownOf(blocks) != saved) return
         author = host.scope.accountOr(repositories.pages.author())
     }
 
@@ -182,7 +183,7 @@ internal class NotePageStore(
         blocks = next
         if (!isReplay) edited = true
         generation++
-        val pending = refused != null || NoteDocument.markdown(next, origin) != saved
+        val pending = refused != null || markdownOf(next) != saved
         host.update { it.copy(blocks = next.toEditor(), wordCount = NoteDocument.wordCount(next), saving = pending) }
         waitJob?.cancel()
         waitJob = host.scope.launch {
@@ -192,6 +193,10 @@ internal class NotePageStore(
             writer.launch { persist(ensurePage = false) }
         }
     }
+
+    /** The Markdown [blocks] are written as: a text its owner keeps has the dates as they were typed. */
+    private fun markdownOf(blocks: List<NoteBlock>): String =
+        NoteDocument.markdown(blocks, origin, isOwnerText = source is NoteEditorSource.Text)
 
     /** Writes a waiting change at once. */
     fun flush() {
@@ -234,7 +239,7 @@ internal class NotePageStore(
      */
     private fun apply(snapshot: NoteSnapshot, inPlace: Boolean = false, typedSince: String? = null) {
         val before = blocks
-        val typed = NoteDocument.markdown(blocks, origin)
+        val typed = markdownOf(blocks)
         generation++
         itemId = snapshot.itemId
         etag = snapshot.etag
@@ -244,7 +249,7 @@ internal class NotePageStore(
         val read = if (inPlace) NoteMerge.adopt(blocks, parsed) else parsed
         blocks = read.blocks
         origin = read.source
-        saved = NoteDocument.markdown(blocks, origin)
+        saved = markdownOf(blocks)
         refused = null
         host.update {
             it.copy(
@@ -265,7 +270,7 @@ internal class NotePageStore(
     }
 
     private suspend fun persist(ensurePage: Boolean): Boolean = writes.withLock {
-        val markdown = NoteDocument.markdown(blocks, origin)
+        val markdown = markdownOf(blocks)
         when {
             source is NoteEditorSource.Text -> {
                 if (markdown != saved) host.emit(NoteEditorEffect.TextChanged(markdown, owner.handed(markdown)))
@@ -282,7 +287,7 @@ internal class NotePageStore(
         }
     }.also {
         // A text that was not written and that the device does not hold is only here: it stays until a write succeeds.
-        if (missed && (refused != null || NoteDocument.markdown(blocks, origin) == saved)) reread()
+        if (missed && (refused != null || markdownOf(blocks) == saved)) reread()
     }
 
     private suspend fun write(markdown: String): Boolean {
@@ -332,14 +337,14 @@ internal class NotePageStore(
         }
         if (holds == null) {
             // A change not written stays in the editor, so the write that succeeds later is the one undo takes back.
-            edited = edited or (hadEdits and (NoteDocument.markdown(blocks, origin) != saved))
+            edited = edited or (hadEdits and (markdownOf(blocks) != saved))
         } else {
             generation++
             saved = holds
             val solved = refused != null
             refused = null
             serverBlank = holds.isBlank()
-            val pending = NoteDocument.markdown(blocks, origin) != saved
+            val pending = markdownOf(blocks) != saved
             host.update { it.written(pending, settings.now(), solved) }
         }
         return holds != null

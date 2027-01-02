@@ -206,13 +206,13 @@
     {
       "name": "alternative markers are accepted on read",
       "direction": "parse",
-      "markdown": "* star bullet\n* [X] done todo\n3. third\n4. fourth",
-      "canonical": "- star bullet\n- [x] done todo\n1. third\n1. fourth",
+      "markdown": "* star bullet\n* [X] done todo\n1. first\n2. second",
+      "canonical": "- star bullet\n- [x] done todo\n1. first\n1. second",
       "blocks": [
         { "type": "bullet", "text": [{ "insert": "star bullet" }] },
         { "type": "todo", "done": true, "text": [{ "insert": "done todo" }] },
-        { "type": "number", "text": [{ "insert": "third" }] },
-        { "type": "number", "text": [{ "insert": "fourth" }] }
+        { "type": "number", "text": [{ "insert": "first" }] },
+        { "type": "number", "text": [{ "insert": "second" }] }
       ]
     },
     {
@@ -550,6 +550,218 @@
         { "id": "t", "type": "toggle", "text": [{ "insert": "item" }] },
         { "id": "d", "type": "todo", "text": [{ "insert": "task" }] }
       ]
+    },
+    {
+      "name": "a typed date is text with its day",
+      "direction": "parse",
+      "markdown": "24. 11. 2026 zavolat",
+      "canonical": "24\\. 11. 2026 zavolat",
+      "blocks": [{ "type": "text", "text": [{ "insert": "24. 11. 2026 zavolat" }] }]
+    },
+    {
+      "name": "a typed date on the first day of a month is text",
+      "direction": "parse",
+      "markdown": "1. 12. 2026 zavolat",
+      "canonical": "1\\. 12. 2026 zavolat",
+      "blocks": [{ "type": "text", "text": [{ "insert": "1. 12. 2026 zavolat" }] }]
+    },
+    {
+      "name": "a number that is no place in a list is text",
+      "direction": "parse",
+      "markdown": "5. patro",
+      "canonical": "5\\. patro",
+      "blocks": [{ "type": "text", "text": [{ "insert": "5. patro" }] }]
+    },
+    {
+      "name": "a bare number that is no place in a list is text",
+      "direction": "parse",
+      "markdown": "5.",
+      "canonical": "5\\.",
+      "blocks": [{ "type": "text", "text": [{ "insert": "5." }] }]
+    },
+    {
+      "name": "a year at the line start is text",
+      "direction": "parse",
+      "markdown": "2026. rok",
+      "canonical": "2026\\. rok",
+      "blocks": [{ "type": "text", "text": [{ "insert": "2026. rok" }] }]
+    },
+    {
+      "name": "a number with a leading zero is text",
+      "direction": "parse",
+      "markdown": "01. x",
+      "canonical": "01\\. x",
+      "blocks": [{ "type": "text", "text": [{ "insert": "01. x" }] }]
+    },
+    {
+      "name": "several spaces after a number that is text stay",
+      "direction": "parse",
+      "markdown": "5.   patro",
+      "canonical": "5\\.   patro",
+      "blocks": [{ "type": "text", "text": [{ "insert": "5.   patro" }] }]
+    },
+    {
+      "name": "a list that starts at 3 is text",
+      "direction": "parse",
+      "markdown": "3. tri\n4. ctyri",
+      "canonical": "3\\. tri\n\n4\\. ctyri",
+      "blocks": [
+        { "type": "text", "text": [{ "insert": "3. tri" }] },
+        { "type": "text", "text": [{ "insert": "4. ctyri" }] }
+      ]
+    },
+    {
+      "name": "numbers in order are a list",
+      "direction": "parse",
+      "markdown": "1. a\n2. b\n3. c",
+      "canonical": "1. a\n1. b\n1. c",
+      "blocks": [
+        { "type": "number", "text": [{ "insert": "a" }] },
+        { "type": "number", "text": [{ "insert": "b" }] },
+        { "type": "number", "text": [{ "insert": "c" }] }
+      ]
+    },
+    {
+      "name": "a blank line between items keeps the count",
+      "direction": "parse",
+      "markdown": "1. a\n\n2. b\n\n3. c",
+      "canonical": "1. a\n1. b\n1. c",
+      "blocks": [
+        { "type": "number", "text": [{ "insert": "a" }] },
+        { "type": "number", "text": [{ "insert": "b" }] },
+        { "type": "number", "text": [{ "insert": "c" }] }
+      ]
+    },
+    {
+      "name": "bullets indented under an item keep the count",
+      "direction": "parse",
+      "markdown": "1. a\n  - x\n  - y\n2. b",
+      "canonical": "1. a\n  - x\n  - y\n1. b",
+      "blocks": [
+        { "type": "number", "text": [{ "insert": "a" }] },
+        { "type": "bullet", "indent": 1, "text": [{ "insert": "x" }] },
+        { "type": "bullet", "indent": 1, "text": [{ "insert": "y" }] },
+        { "type": "number", "text": [{ "insert": "b" }] }
+      ]
+    },
+    {
+      "name": "a text ends the count",
+      "direction": "parse",
+      "markdown": "1. a\n\ntext\n\n2. b",
+      "canonical": "1. a\n\ntext\n\n2\\. b",
+      "blocks": [
+        { "type": "number", "text": [{ "insert": "a" }] },
+        { "type": "text", "text": [{ "insert": "text" }] },
+        { "type": "text", "text": [{ "insert": "2. b" }] }
+      ]
+    },
+    {
+      "name": "a bullet at the same indent ends the count",
+      "direction": "parse",
+      "markdown": "1. a\n- x\n2. b",
+      "canonical": "1. a\n- x\n\n2\\. b",
+      "blocks": [
+        { "type": "number", "text": [{ "insert": "a" }] },
+        { "type": "bullet", "text": [{ "insert": "x" }] },
+        { "type": "text", "text": [{ "insert": "2. b" }] }
+      ]
+    },
+    {
+      "name": "a date behind an item is text though its day is the next place",
+      "direction": "parse",
+      "markdown": "1. a\n2. 12. 2026",
+      "canonical": "1. a\n\n2\\. 12. 2026",
+      "blocks": [
+        { "type": "number", "text": [{ "insert": "a" }] },
+        { "type": "text", "text": [{ "insert": "2. 12. 2026" }] }
+      ]
+    },
+    {
+      "name": "a date without a space before its year is text",
+      "direction": "parse",
+      "markdown": "1. a\n2. 12.2026",
+      "canonical": "1. a\n\n2\\. 12.2026",
+      "blocks": [
+        { "type": "number", "text": [{ "insert": "a" }] },
+        { "type": "text", "text": [{ "insert": "2. 12.2026" }] }
+      ]
+    },
+    {
+      "name": "a date with a non-breaking space is text",
+      "direction": "parse",
+      "markdown": "1. 12.\u00a02026",
+      "canonical": "1\\. 12.\u00a02026",
+      "blocks": [{ "type": "text", "text": [{ "insert": "1. 12.\u00a02026" }] }]
+    },
+    {
+      "name": "a date behind several spaces is text",
+      "direction": "parse",
+      "markdown": "1.   12. 2026",
+      "canonical": "1\\.   12. 2026",
+      "blocks": [{ "type": "text", "text": [{ "insert": "1.   12. 2026" }] }]
+    },
+    {
+      "name": "an indented number out of order ends the count",
+      "direction": "parse",
+      "markdown": "1. a\n  5. b\n2. c",
+      "canonical": "1. a\n\n5\\. b\n\n2\\. c",
+      "blocks": [
+        { "type": "number", "text": [{ "insert": "a" }] },
+        { "type": "text", "text": [{ "insert": "5. b" }] },
+        { "type": "text", "text": [{ "insert": "2. c" }] }
+      ]
+    },
+    {
+      "name": "items count at each indent",
+      "direction": "parse",
+      "markdown": "1. a\n  1. b\n  2. c\n2. d\n  1. e",
+      "canonical": "1. a\n  1. b\n  1. c\n1. d\n  1. e",
+      "blocks": [
+        { "type": "number", "text": [{ "insert": "a" }] },
+        { "type": "number", "indent": 1, "text": [{ "insert": "b" }] },
+        { "type": "number", "indent": 1, "text": [{ "insert": "c" }] },
+        { "type": "number", "text": [{ "insert": "d" }] },
+        { "type": "number", "indent": 1, "text": [{ "insert": "e" }] }
+      ]
+    },
+    {
+      "name": "an amount in an item is not a number with a dot of its own",
+      "direction": "parse",
+      "markdown": "1. 3.5 l\n2. 1.5 l",
+      "canonical": "1. 3.5 l\n1. 1.5 l",
+      "blocks": [
+        { "type": "number", "text": [{ "insert": "3.5 l" }] },
+        { "type": "number", "text": [{ "insert": "1.5 l" }] }
+      ]
+    },
+    {
+      "name": "a list in which every number is 1",
+      "markdown": "1. a\n1. b\n1. c",
+      "blocks": [
+        { "type": "number", "text": [{ "insert": "a" }] },
+        { "type": "number", "text": [{ "insert": "b" }] },
+        { "type": "number", "text": [{ "insert": "c" }] }
+      ]
+    },
+    {
+      "name": "an item that begins with a date stays an item",
+      "markdown": "1. 12\\. 2026",
+      "blocks": [{ "type": "number", "text": [{ "insert": "12. 2026" }] }]
+    },
+    {
+      "name": "an item that begins with a number and a dot stays an item",
+      "markdown": "1. 12\\.",
+      "blocks": [{ "type": "number", "text": [{ "insert": "12." }] }]
+    },
+    {
+      "name": "an item that begins with a date without a space stays an item",
+      "markdown": "1. 12\\.2026",
+      "blocks": [{ "type": "number", "text": [{ "insert": "12.2026" }] }]
+    },
+    {
+      "name": "an item of code that reads as a date stays an item",
+      "markdown": "1. `12. 2026`",
+      "blocks": [{ "type": "number", "text": [{ "insert": "12. 2026", "attributes": { "code": true } }] }]
     }
   ],
   "rejections": [
