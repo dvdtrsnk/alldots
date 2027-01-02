@@ -14,7 +14,7 @@ contradicts them is a defect, or the document is updated in the same pull reques
 | [domain-mail-and-inbox.md](domain-mail-and-inbox.md) | Mailboxes and provider connections, sync, threads, drafts and sending, Inbox capture, tick and proposal cards. |
 | [domain-calendar-tasks-and-media.md](domain-calendar-tasks-and-media.md) | Calendars, Events, recurrence, timeline, Tasks, Journal, Sleep, transcription and speakers, Library, blobs and uploads. |
 | [testing.md](testing.md) | Testing policy, backend test tiers, tenant isolation harness, fixtures. |
-| [migrations-and-seeding.md](migrations-and-seeding.md) | One baseline schema with no versions or upgrades, migration runner, seeding. |
+| [migrations-and-seeding.md](migrations-and-seeding.md) | One frozen baseline schema, later index files applied in place, migration runner, seeding. |
 | [delivery-and-operations.md](delivery-and-operations.md) | No speculative generality, repository layout, branches, releases, deploy, rollback, host security, issues, review and landing, delivery program. |
 
 Mobile and web decisions remain ADRs in [`docs/adr/`](../adr/README.md). Operator procedures live in
