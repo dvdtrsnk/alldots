@@ -1,8 +1,8 @@
 /**
  * Tests of verify and kmp-framework that need no real toolchain: the JDK range both accept, which belongs to the
  * pinned Gradle version, the SwiftLint version verify requires, the commands verify's apple step runs, and the Gradle
- * task and embed folder kmp-framework picks for each Xcode SDK and configuration. Each test runs a copy of the script
- * in a scratch mobile directory with fake `java`, `swiftlint`, `tuist`, `xcodebuild`, `xcrun` and `gradlew`
+ * task, heap and embed folder kmp-framework picks for each Xcode SDK and configuration. Each test runs a copy of the
+ * script in a scratch mobile directory with fake `java`, `swiftlint`, `tuist`, `xcodebuild`, `xcrun` and `gradlew`
  * executables, so neither Gradle, Xcode nor SwiftLint runs: the scratch directory has no Gradle project, a fake that
  * is not told to succeed fails, and the fakes that succeed record what they were asked to do. Only kmp-framework's
  * lookup without JAVA_HOME asks this Mac's /usr/libexec/java_home.
@@ -394,10 +394,10 @@ process.on("SIGTERM", () => { appendFileSync(events, "stop\\n"); process.exit(0)
 });
 
 describe("kmp-framework: the SDK and the configuration", { skip: !onMac && "kmp-framework runs on macOS only" }, () => {
-  /** Runs kmp-framework in `mode` as an Xcode build phase would; the fake gradlew prints the arguments it got. */
+  /** Runs kmp-framework in `mode` as an Xcode build phase would; the fake gradlew prints each argument in brackets. */
   const phase = (mode, env) => {
     const root = mobileWith("kmp-framework");
-    write(path.join(root, "gradlew"), '#!/bin/sh\necho "gradlew $*"\n', true);
+    write(path.join(root, "gradlew"), '#!/bin/sh\nprintf "gradlew"\nprintf " [%s]" "$@"\necho\n', true);
     return run(path.join(root, "scripts/kmp-framework"), [mode], {
       CONFIGURATION: "Debug",
       ARCHS: "arm64",
@@ -410,6 +410,9 @@ describe("kmp-framework: the SDK and the configuration", { skip: !onMac && "kmp-
     });
   };
   const lines = (output) => output.trim().split("\n");
+  /** What the fake gradlew prints for `task`: a Release build also hands Gradle its larger heap, as one argument. */
+  const gradleCall = (configuration, task) =>
+    `gradlew ${configuration === "Release" ? "[-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8] " : ""}[${task}] [--no-daemon]`;
   const SDKS = [
     { sdk: "iphoneos27.1", target: "IosArm64", core: "CoreKit.framework/Frameworks", app: "Alldots.app/Frameworks" },
     { sdk: "iphonesimulator27.1", target: "IosSimulatorArm64", core: "CoreKit.framework/Frameworks", app: "Alldots.app/Frameworks" },
@@ -426,7 +429,7 @@ describe("kmp-framework: the SDK and the configuration", { skip: !onMac && "kmp-
           WRAPPER_EXTENSION: "framework",
         });
         assert.equal(status, 0, output);
-        assert.deepEqual(lines(output), [`gradlew :shared:umbrella:assemble${configuration}AppleFrameworkForXcode${target} --no-daemon`]);
+        assert.deepEqual(lines(output), [gradleCall(configuration, `:shared:umbrella:assemble${configuration}AppleFrameworkForXcode${target}`)]);
       });
     }
   }
@@ -441,7 +444,7 @@ describe("kmp-framework: the SDK and the configuration", { skip: !onMac && "kmp-
           WRAPPER_EXTENSION: "app",
         });
         assert.equal(status, 0, output);
-        assert.deepEqual(lines(output), ["gradlew :shared:umbrella:embedAndSignAppleFrameworkForXcode --no-daemon"]);
+        assert.deepEqual(lines(output), [gradleCall(configuration, ":shared:umbrella:embedAndSignAppleFrameworkForXcode")]);
       }
     });
   }
