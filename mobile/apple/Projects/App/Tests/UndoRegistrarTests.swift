@@ -1,4 +1,5 @@
 import CoreKit
+import SwiftUI
 import XCTest
 
 @testable import Alldots
@@ -92,6 +93,146 @@ final class UndoRegistrarTests: XCTestCase {
         XCTAssertEqual(model.undoCalls, 1, "The registered change must be undone through the model")
         XCTAssertEqual(typingUndone, 0, "The typing the field registered itself must be gone")
         XCTAssertFalse(field.canUndo)
+    }
+
+    @MainActor
+    func testAfterItWasEmptiedNoManagerItRegisteredInTakesAChangeBackOrRepeatsIt() {
+        let model = ScriptedUndoModel()
+        let registrar = UndoRegistrar(model: model)
+        let window = UndoManager()
+        let field = UndoManager()
+        registrar.beginSession(in: window)
+        registrar.register(.addTask, back: true, in: window)
+        registrar.register(.editTask, back: true, in: window)
+        registrar.follow(field)
+        field.undo()
+        XCTAssertTrue(field.canUndo)
+        XCTAssertTrue(field.canRedo)
+        window.registerUndo(withTarget: self) { _ in XCTFail("The window's own entries must be gone too") }
+
+        registrar.clear()
+
+        for manager in [window, field] {
+            XCTAssertFalse(manager.canUndo)
+            XCTAssertFalse(manager.canRedo)
+            manager.undo()
+            manager.redo()
+        }
+        XCTAssertEqual(model.undoCalls, 1, "Only the undo before the clearing reached the model")
+        XCTAssertEqual(model.redoCalls, 0)
+        XCTAssertEqual(model.clearCalls, 1)
+
+        registrar.follow(field)
+        XCTAssertFalse(field.canUndo, "A change of before the clearing must not come back with a move")
+    }
+
+    @MainActor
+    func testAChangeIsKeptForTheUndoManagerOfItsSessionAndLeftOutAfterTheSession() async throws {
+        let model = ScriptedUndoModel()
+        let registrar = UndoRegistrar(model: model)
+        let window = UndoManager()
+        let observing = Task { await registrar.observe() }
+        defer { observing.cancel() }
+        model.record(.addTask)
+        try await Task.sleep(for: .milliseconds(100))
+        registrar.beginSession(in: window)
+        XCTAssertEqual(window.undoActionName, UndoKind.addTask.actionName, "Stored before the manager was known")
+
+        registrar.clear()
+        model.record(.editTask)
+        try await Task.sleep(for: .milliseconds(100))
+        registrar.beginSession(in: window)
+        XCTAssertFalse(window.canUndo, "Told after the session was cleared")
+
+        model.record(.flagTask)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(window.undoActionName, UndoKind.flagTask.actionName)
+        window.undo()
+        XCTAssertFalse(window.canUndo)
+    }
+
+    @MainActor
+    func testAChangeRegisteredInTheWindowBringsTheOlderOnesBackFromATextInput() {
+        let model = ScriptedUndoModel()
+        let registrar = UndoRegistrar(model: model)
+        let window = UndoManager()
+        let field = UndoManager()
+        registrar.register(.addTask, back: true, in: window)
+        registrar.register(.editTask, back: true, in: window)
+        registrar.follow(field)
+
+        registrar.register(.deleteTask, back: true, in: window)
+
+        XCTAssertFalse(field.canUndo, "The older changes must leave the text input's manager")
+        for (step, kind) in [UndoKind.deleteTask, .editTask, .addTask].enumerated() {
+            XCTAssertEqual(window.undoActionName, kind.actionName)
+            window.undo()
+            XCTAssertEqual(model.undoCalls, step + 1, "Each change must be a step of its own")
+        }
+        XCTAssertFalse(window.canUndo)
+
+        registrar.follow(field)
+        registrar.register(.flagTask, back: true, in: window)
+        registrar.clear()
+
+        for manager in [window, field] { XCTAssertFalse(manager.canUndo) }
+    }
+
+    @MainActor
+    func testTwoWindowsKeepTheirChangesApartAndAClosedOneLeavesNone() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let windows = (0..<2).map { _ in UIWindow(windowScene: scene) }
+        let fields = windows.map { window in
+            let field = UITextField()
+            window.addSubview(field)
+            return field
+        }
+        let managers = try fields.map { try XCTUnwrap($0.undoManager) }
+        XCTAssertFalse(managers[0] === managers[1])
+        let other = UndoRegistrar(model: ScriptedUndoModel())
+        other.window = windows[1]
+        other.register(.editTask, back: true, in: managers[1])
+        weak var closed: UndoRegistrar?
+        do {
+            let registrar = UndoRegistrar(model: ScriptedUndoModel())
+            closed = registrar
+            registrar.window = windows[0]
+            let own = UndoManager()
+            registrar.register(.addTask, back: true, in: own)
+
+            registrar.followShake(to: fields[1])
+            XCTAssertTrue(own.canUndo, "The keyboard of the other window must not take the changes along")
+            XCTAssertEqual(managers[1].undoActionName, UndoKind.editTask.actionName)
+
+            registrar.followShake(to: fields[0])
+            XCTAssertFalse(own.canUndo)
+            XCTAssertTrue(managers[0].canUndo, "The keyboard of its own window must")
+            other.followShake(to: fields[0], clearing: true)
+            XCTAssertEqual(managers[0].undoActionName, UndoKind.addTask.actionName)
+        }
+
+        XCTAssertNil(closed)
+        XCTAssertFalse(managers[0].canUndo, "No manager may hold an entry of a registrar that is gone")
+        XCTAssertTrue(managers[1].canUndo, "The other window keeps its own")
+    }
+
+    /// The window of Semp lies over the scene's and has an undo manager of its own.
+    @MainActor
+    func testAChangeFollowsIntoTheWindowOfSempOverItsScene() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let registrar = UndoRegistrar(model: ScriptedUndoModel())
+        let window = UIWindow(windowScene: scene)
+        registrar.window = window
+        let semp = SempLayerWindow(windowScene: scene, region: SempLayerHitRegion())
+        let field = UITextField()
+        semp.addSubview(field)
+        let own = UndoManager()
+        registrar.register(.addTask, back: true, in: own)
+
+        registrar.followShake(to: field)
+
+        XCTAssertFalse(own.canUndo)
+        XCTAssertTrue(try XCTUnwrap(field.undoManager).canUndo)
     }
 
     @MainActor

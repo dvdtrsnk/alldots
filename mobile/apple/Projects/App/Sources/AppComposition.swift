@@ -25,6 +25,8 @@ final class AppComposition: ObservableObject {
     let dropTargets = DropTargetRegistry()
     /// Whether the bubble is docked in Semp's button of the tab bar or floats.
     let sempDock = SempDock()
+    /// The changes a shake takes back: made once, for the undo managers of the window outlive each session.
+    let undo: UndoRegistrar
     /// The tab the person is on, which the pages the chat opens appear in.
     var currentTab = AppTab.overview {
         didSet { navigation.shownTab = currentTab }
@@ -55,6 +57,7 @@ final class AppComposition: ObservableObject {
         self.pause = pause
         self.notifications = notifications
         self.navigation = navigation
+        undo = UndoRegistrar(model: models.makeUndo())
         preparedTabs = PreparedTabModels(models: models)
         overviewRouter = AppOverviewRouter(context: navigation)
         calendarRouter = AppCalendarRouter(context: navigation)
