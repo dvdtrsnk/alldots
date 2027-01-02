@@ -608,13 +608,6 @@ class TypingThroughAMoveTest {
         until({ "$move read again: ${asked.takeLast(12)}" }) { arrived().zip(before).all { (now, then) -> now > then } }
     }
 
-    /**
-     * Waits until the device is done with reading ahead of the first space: it reads the spaces one after another, and
-     * only this asks the second one for the item of its project.
-     */
-    private suspend fun Account.readAheadOfFirst() =
-        until({ "read ahead: $asked" }) { Asked(SECOND, "GET", "/api/items/$SECOND") in asked }
-
     private suspend fun followsTheMove(move: Move) = coroutineScope {
         val account = Account(move, "Garden\n").also { server.accounts["follows $move"] = it }
         val sdk = window("follows $move", File(directory, "follows-$move"))
@@ -630,8 +623,6 @@ class TypingThroughAMoveTest {
         fun gone(path: String = PAGE) =
             account.asked.count { it.tenant == move.from && it.method == "GET" && path in it.path }
         until({ "told of $move" }) { told.isNotEmpty() }
-        // What the device reads ahead of the listed spaces asks the old address for the schema too.
-        if (move.from != null) account.readAheadOfFirst()
         val reads = gone()
         val schemas = gone("/api/schema")
         repeat(3) { number ->
@@ -645,7 +636,7 @@ class TypingThroughAMoveTest {
             }
         }
         assertEquals(reads, gone(), "$move: ${account.asked}")
-        // Other parts of the app go on reading the person's own schema; of a space only this editor does from there on.
+        // Other parts of the app read the person's own schema too; of a space only this editor does so far.
         if (move.from != null) assertEquals(schemas, gone("/api/schema"), "$move: ${account.asked}")
         // The end of a sharing may be learned from the list of the spaces too, which tells it of the whole space.
         val first = told.toList()
