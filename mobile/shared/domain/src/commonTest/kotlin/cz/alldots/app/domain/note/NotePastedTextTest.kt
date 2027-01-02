@@ -80,6 +80,44 @@ class NotePastedTextTest {
         for ((type, lines) in cases) assertEquals(lines, read(text, block("a", "x", type)).lines(), "$type")
     }
 
+    @Test fun `a line with a number that is no item of a list keeps it`() {
+        val kept = listOf("24. 11. 2026 zavolat", "1. 12. 2026 zavolat", "1) 12. 2026 zavolat", "5. patro", "3) c")
+        for (line in kept) assertEquals(listOf("text: Call", "text: $line"), read("Call\n$line").lines(), line)
+    }
+
+    @Test fun `a numbered list loses its numbers also around blank lines and deeper items`() {
+        val items = listOf("number: a", "number: b", "number: c")
+        val cases = mapOf(
+            "1. a\n2. b\n3. c" to items,
+            "1) a\n2) b\n3) c" to items,
+            "1. a\n\n2. b\n\n3. c" to items,
+            "1. a\n1. b\n3. c" to items,
+            "1. a\n   - x\n   - y\n2. b\n3. c" to
+                listOf("number: a", ">bullet: x", ">bullet: y", "number: b", "number: c"),
+            "1. a\n   1. x\n   2. y\n2. b\n   1. z" to
+                listOf("number: a", ">number: x", ">number: y", "number: b", ">number: z"),
+        )
+        for ((text, lines) in cases) assertEquals(listOf("text: Call") + lines, read("Call\n$text").lines(), text)
+    }
+
+    @Test fun `a number is counted among the lines pasted into a numbered list`() {
+        val item = block("a", "x", PageBlockType.NUMBER)
+        val cases = mapOf(
+            "Call\n24. 11. 2026 zavolat\nend" to listOf("number: Call", "number: 24. 11. 2026 zavolat", "number: end"),
+            "Call\n2. b\n5. patro\n4. d" to listOf("number: Call", "number: b", "number: 5. patro", "number: d"),
+            "3. c\n4. d" to listOf("number: 3. c", "number: 4. d"),
+        )
+        for ((text, lines) in cases) assertEquals(lines, read(text, item).lines(), text)
+    }
+
+    @Test fun `text or code between the items ends the count`() {
+        val cases = mapOf(
+            "1. a\nnote\n2. b" to listOf("number: a", "text: note", "text: 2. b"),
+            "1. a\n```\nx\n```\n2. b" to listOf("number: a", "text: x", "text: 2. b"),
+        )
+        for ((text, lines) in cases) assertEquals(lines, read(text).lines(), text)
+    }
+
     @Test fun `without formats only the prefixes count`() {
         val text = "**one**\n- two\n\n```"
         assertEquals(listOf("text: **one**", "bullet: two", "text: ", "text: ```"), read(text, null, false).lines())
