@@ -367,6 +367,34 @@ class RecordingOutboxTest {
         assertEquals(emptyList(), device.files(), "$inSpace")
     }
 
+    @Test fun `a refused take without its note keeps its wait`() = eachPlace { inSpace, _ ->
+        val device = device().apply { signIn("ann") }
+        device.upload = { HttpStatusCode.PayloadTooLarge to "{}" }
+        device.take(inSpace).leave()
+        device.round()
+        assertEquals(1, device.sent.size, "$inSpace")
+        assertTrue(device.files().single { it.extension == "json" }.delete())
+
+        device.round()
+        assertEquals(1, device.sent.size, "$inSpace")
+        device.now += 2.hours
+        device.round()
+        assertEquals(2, device.sent.size, "$inSpace")
+    }
+
+    @Test fun `a wait whose take an older app removed is deleted`() = eachPlace { inSpace, _ ->
+        val device = device().apply { signIn("ann") }
+        device.upload = { HttpStatusCode.PayloadTooLarge to "{}" }
+        device.take(inSpace).leave()
+        device.round()
+        device.files().filter { it.extension != "wait" }.forEach { assertTrue(it.delete()) }
+        assertEquals(1, device.files().size, "$inSpace")
+
+        device.round()
+
+        assertEquals(emptyList(), device.files(), "$inSpace")
+    }
+
     @Test fun `a take the server is busy with goes with the next round and the ones behind it do not wait`() =
         eachPlace { inSpace, place ->
             val device = device().apply { signIn("ann") }

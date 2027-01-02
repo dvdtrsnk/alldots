@@ -83,11 +83,11 @@ internal class KeptRecordingFiles(
     }
 
     /**
-     * The readable takes of [owner] but for those of [held], the ids of the takes that a screen holds. A `.bin` that has
-     * no note and is not one of them gets the note of its first line written again, and a note or a wait that has no `.bin`
-     * is deleted; a note that cannot be read stays, and so do its bytes. [held] is asked once, after the directory is
-     * listed and before a note is read: a take is held from before its first byte until its screen wrote its last note,
-     * so it then names every listed take whose files a screen may still change.
+     * The readable takes of [owner] but for those of [held], the ids of the takes that a screen holds. A `.bin` that
+     * has no note and is not one of them gets the note of its first line written again and keeps its wait, and a note
+     * or a wait that has no `.bin` is deleted; a note that cannot be read stays, and so do its bytes. [held] is asked
+     * once, after the directory is listed and before a note is read: a take is held from before its first byte until
+     * its screen wrote its last note, so it then names every listed take whose files a screen may still change.
      */
     fun list(owner: String, held: () -> Set<String>): List<RecordingNote> {
         val names = listCacheDirectory("$root/$owner")
@@ -104,21 +104,22 @@ internal class KeptRecordingFiles(
     private fun header(owner: String, id: String): RecordingNote? {
         val kept = readCacheBytes(path(owner, id, NOTE_BYTES)) ?: return null
         val end = kept.indexOf(HEADER_END)
-        return if (end < 0) null else decode(kept.copyOfRange(0, end).decodeToString(), id)
+        return if (end < 0) null else decode(owner, kept.copyOfRange(0, end).decodeToString(), id)
     }
 
     private fun read(owner: String, id: String): RecordingNote? =
-        readCacheFile(path(owner, id, NOTE_JSON))?.let { decode(it, id) }
-            ?.copy(nextAttemptAt = readCacheFile(path(owner, id, NOTE_WAIT)))
+        readCacheFile(path(owner, id, NOTE_JSON))?.let { decode(owner, it, id) }
 
     private fun encode(note: RecordingNote): String {
         val version = if (note.space == null) RECORDING_NOTE_VERSION else SPACE_NOTE_VERSION
         return json.encodeToString(RecordingNote.serializer(), note.copy(version = version))
     }
 
-    private fun decode(text: String, id: String): RecordingNote? {
+    /** The note [text] holds, with its wait. */
+    private fun decode(owner: String, text: String, id: String): RecordingNote? {
         val note = decodeCaptureOrNull { json.decodeFromString(RecordingNote.serializer(), text) }
         return note?.takeIf { it.version in KNOWN_VERSIONS && it.id == id }
+            ?.copy(nextAttemptAt = readCacheFile(path(owner, id, NOTE_WAIT)))
     }
 
     private fun path(owner: String, id: String, suffix: String) = "$root/$owner/$id$suffix"

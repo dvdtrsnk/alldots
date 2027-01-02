@@ -903,17 +903,34 @@ class OfflinePagesTest {
 
     @Test fun `no unanswered text stays when its page goes`() = runTest {
         val page = KeptPage("p1", PLAN, "\"v1\"", "$PLAN milk", FIRST_SPACE, unanswered = "$PLAN milk")
-        val removals = listOf<KeptPages.() -> Unit>(
-            { delete(account, "p1", FIRST_SPACE) },
-            { forgetSpace(account, FIRST_SPACE) },
+        val removals = listOf<OfflineStore.() -> Unit>(
+            { pages.delete(account, "p1", FIRST_SPACE) },
+            { pages.forgetSpace(account, FIRST_SPACE) },
+            {
+                // An older app deleted the page alone.
+                deleteCachePath("$root/$account/pages/${keptFileName(FIRST_SPACE, "p1")}")
+                pages.forgetSpace(account, FIRST_SPACE)
+            },
         )
         for (remove in removals) {
             val store = OfflineStore(newTestDirectory(), StandardTestDispatcher(testScheduler))
             store.pages.keep(account, page)
             val directory = "${store.root}/$account/unanswered"
             assertEquals(1, listCacheDirectory(directory).size)
-            store.using(account, keeping = true) { store.pages.remove() }
+            store.using(account, keeping = true) { store.remove() }
             assertEquals(emptyList(), listCacheDirectory(directory))
+        }
+    }
+
+    @Test fun `an unanswered text that cannot be written leaves none of an earlier save`() = runTest {
+        val store = OfflineStore(newTestDirectory(), StandardTestDispatcher(testScheduler))
+        val page = KeptPage("p1", PLAN, "\"v1\"", "$PLAN milk", unanswered = "$PLAN milk")
+        val newer = page.copy(unanswered = "$PLAN milk and eggs")
+        for ((hasRoom, expected) in listOf(true to newer.unanswered, false to null)) {
+            KeptUnanswered(store).write(account, "p1", page)
+            val files = KeptUnanswered(store) { path, text -> hasRoom && writeCacheFile(path, text) }
+            files.write(account, "p1", newer)
+            assertEquals(expected, files.textOf(account, "p1", newer))
         }
     }
 

@@ -10,15 +10,23 @@ private const val UNANSWERED = "unanswered"
  * to v0.2.2 take a page file with a field they do not know for damaged and delete it, so the text is not in that one.
  *
  * A text counts only beside a local text and the version it was sent against. It is written after its page and deleted
- * after it, so an app that ends between the two leaves one that does not count, or none. Every call is made with the
- * store's lock held.
+ * after it. An app that ends between the two leaves no text, one that does not count, or the one before of the same
+ * version, which still counts: the save of the newer one did not go out yet. Every call is made with the store's lock
+ * held.
  */
-internal class KeptUnanswered(private val store: OfflineStore) {
-    /** Writes the unanswered text of [page], which is in the file [name], or deletes the one before when it has none. */
+internal class KeptUnanswered(
+    private val store: OfflineStore,
+    private val writeFile: (path: String, text: String) -> Boolean = store::write,
+) {
+    /**
+     * Writes the unanswered text of [page], which is in the file [name], over the one before. That one is deleted when
+     * the page has none or the new one cannot be written, as it is not the text that was sent last.
+     */
     fun write(account: String, name: String, page: KeptPage) {
         if (page.unanswered == null) return delete(account, name)
         val file = UnansweredFile(OFFLINE_FILE_VERSION, account, page.itemId, page.space, page.etag, page.unanswered)
-        store.write(path(account, name), store.json.encodeToString(UnansweredFile.serializer(), file))
+        val text = store.json.encodeToString(UnansweredFile.serializer(), file)
+        if (!writeFile(path(account, name), text)) delete(account, name)
     }
 
     /** The unanswered text of [page], as its file [name] holds it. */

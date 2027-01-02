@@ -458,7 +458,7 @@ internal class KeptPages(private val store: OfflineStore) {
 
     /**
      * Writes the file of [page], whose base came from the server now when it has no order yet, and then the one of its
-     * unanswered text, which is not remembered when there is no room for it. Answers whether the page was written.
+     * unanswered text; without room for that one no unanswered text is remembered. Answers whether the page was written.
      */
     private fun write(account: String, page: KeptPage): Boolean {
         val file = KeptPageFile(

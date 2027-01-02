@@ -1,9 +1,9 @@
 ---
-status: accepted
+status: superseded
 date: 2027-01-01
 area: [mobile]
 supersedes: []
-superseded-by: null
+superseded-by: 2027-01-02-mobile-a-kept-file-stays-readable-to-the-release-before
 ---
 
 # A page remembers the save that was not answered

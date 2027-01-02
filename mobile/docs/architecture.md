@@ -1433,7 +1433,7 @@ one from the old text. Another place alone does not show that the page holds the
 and only one that took the text (`SentText.wasKept`) answers for it.
 
 A save whose answer is lost may have been taken
-(`docs/adr/2027-01-01-mobile-a-page-remembers-the-save-that-was-not-answered.md`, which adds to
+(`docs/adr/2027-01-02-mobile-a-kept-file-stays-readable-to-the-release-before.md`, which adds to
 `docs/adr/2026-11-23-note-edits-merge-three-ways-and-wait-on-the-device.md`). The text of a save is therefore in
 a file beside the page's, under `unanswered/`, before the request goes out (`KeptPage.unanswered`), and stays until a
 save of the page is taken, the server's text is merged into the page or the local text leaves the page; a refusal
