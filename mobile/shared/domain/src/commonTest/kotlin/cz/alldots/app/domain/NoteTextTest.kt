@@ -23,6 +23,8 @@ class NoteTextTest {
             "1. one\n1. two\n1. three" to "one\ntwo\nthree",
             "5. floor" to "5. floor",
             "5." to "5.",
+            "5.   floor" to "5.   floor",
+            "1. 12\\. 2026" to "1. 12. 2026",
             "1. floor" to "floor",
             "1. milk\n2. eggs" to "milk\n2. eggs",
             "<!-- alldots:block type=number indent=0 -->" to "",

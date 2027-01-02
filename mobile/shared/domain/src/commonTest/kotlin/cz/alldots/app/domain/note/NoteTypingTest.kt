@@ -153,6 +153,16 @@ class NoteTypingTest {
         assertNull(NoteTyping.applyPrefix(listOf(block("a", "# Title", PageBlockType.BULLET)), "a"))
     }
 
+    @Test fun `a number before another number with a dot starts no list`() {
+        listOf("1. 12. 2026 call", "1) 12. 2026", "1. 12.", "1. 12.2026", "1. 12.\u00a02026", "1.   12. 2026").forEach {
+            assertNull(NoteTyping.applyPrefix(listOf(block("a", it)), "a"), it)
+        }
+        listOf("1. 3.5 l", "1) 12 eggs", "1. 12.20261", "1. ").forEach {
+            val change = NoteTyping.applyPrefix(listOf(block("a", it)), "a")
+            assertEquals(PageBlockType.NUMBER, change?.blocks?.single()?.type, it)
+        }
+    }
+
     @Test fun `command enter ticks a to-do and makes any other line one`() {
         val blocks = listOf(block("a", "x", PageBlockType.TODO), block("b", "y", PageBlockType.H1))
         val once = NoteTyping.commandEnter(NoteTyping.commandEnter(blocks, "a"), "b")

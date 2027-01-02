@@ -1,6 +1,7 @@
 package cz.alldots.app.domain.note
 
 import cz.alldots.app.domain.InlineRun
+import cz.alldots.app.domain.NumberedLines
 import cz.alldots.app.domain.PageBlockType
 
 /**
@@ -88,12 +89,16 @@ object NoteTyping {
     /**
      * A Markdown prefix typed at the start of a text block turns it into its type and is removed, the cursor going
      * to the start: `#`, `##`, `###`, `-`, `*`, `•`, `1.`, `1)`, `[]`, `[ ]`, `[x]` and `>`, each with a space.
-     * `null` when [blockId] is not a text block starting with one.
+     * `null` when [blockId] is not a text block starting with one, and for `1.` and `1)` before another number with a
+     * dot: `1. 12. 2026` is a date.
      */
     fun applyPrefix(blocks: List<NoteBlock>, blockId: String): NoteChange? {
         val index = blocks.indexOfFirst { it.id == blockId }
         val block = blocks.getOrNull(index)?.takeIf { it.type == PageBlockType.TEXT }
         val match = block?.let { found -> PREFIXES.firstOrNull { found.plainText.startsWith(it.first) } }
+            ?.takeUnless { (prefix, type) ->
+                type == PageBlockType.NUMBER && NumberedLines.beginsWithNumber(block.plainText.drop(prefix.length))
+            }
         return if (block != null && match != null) {
             val (prefix, type) = match
             val done = type == PageBlockType.TODO && prefix.startsWith("[x", ignoreCase = true)
