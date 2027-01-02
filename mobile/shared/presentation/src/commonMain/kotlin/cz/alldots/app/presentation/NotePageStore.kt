@@ -13,6 +13,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -28,9 +29,9 @@ import kotlinx.coroutines.sync.withLock
  * there; a page that could not be merged is read again, and editing ends
  * (docs/adr/2026-11-23-note-edits-merge-three-ways-and-wait-on-the-device.md). A change that neither the server nor
  * the device took, as far as a write answered with [FailureKind.UNAVAILABLE] tells, counts as only in the editor: the
- * next write carries it, and a page read again that differs is merged with it. A Journal page another device created
- * and a write finds takes its place, as it does any change. Only the blocks a change touched are written anew; the
- * others keep the Markdown lines they were read from.
+ * next write carries it, and a page read again that differs is merged with it. So is a Journal page another device
+ * created and the first write finds. Only the blocks a change touched are written anew; the others keep the Markdown
+ * lines they were read from.
  *
  * Writes run in a scope of their own, which closing the ViewModel does not cancel: a write already sent finishes, and
  * a change still waiting for its pause when the ViewModel closes is written then. It is written for the
@@ -71,7 +72,7 @@ internal class NotePageStore(
     /** The Markdown the next write is edited from. */
     private val base: String get() = refused ?: saved
 
-    /** The Markdown a page read again is merged over with what was typed; `null` when it takes the editor's place. */
+    /** The Markdown a page read again keeps what was typed after; `null` when it takes the editor's place. */
     private val typedOver: String? get() = base.takeIf { onlyHere || refused != null }
 
     /** The Markdown of the write under way; `null` while there is none. */
@@ -171,7 +172,7 @@ internal class NotePageStore(
                 answered !is Answer.Done -> Unit
                 // What came meanwhile may be older than the change this answer was dropped for telling of.
                 !current -> reread()
-                answered.value.isNews(host.state, etag, base) -> apply(answered.value, inPlace = true, typedOver)
+                answered.value.isNews(host.state, etag, base) -> showFound(answered.value, typedOver)
             }
         }
     }
@@ -243,9 +244,14 @@ internal class NotePageStore(
 
     /**
      * Shows [snapshot]; [inPlace] keeps the ids of the blocks it holds unchanged. What was typed after the Markdown
-     * [typedSince], if any, is merged into it and written next.
+     * [typedSince], if any, is merged into it, both read as changes of [over], and written next.
      */
-    private fun apply(snapshot: NoteSnapshot, inPlace: Boolean = false, typedSince: String? = null) {
+    private fun apply(
+        snapshot: NoteSnapshot,
+        inPlace: Boolean = false,
+        typedSince: String? = null,
+        over: String? = typedSince,
+    ) {
         val before = blocks
         val typed = NoteDocument.markdown(blocks, origin)
         generation++
@@ -272,10 +278,21 @@ internal class NotePageStore(
                 saving = false,
             )
         }
-        if (typedSince != null && typed != typedSince) {
-            val merged = NoteDocument.parse(NoteMerge.merge(typedSince, typed, saved), newId)
+        if (typedSince != null && over != null && typed != typedSince) {
+            val merged = NoteDocument.parse(NoteMerge.merge(over, typed, saved), newId)
             show(NoteMerge.adopt(before, merged).blocks, isReplay = false)
         }
+    }
+
+    /**
+     * Shows [found] in place, with what was typed after [typedSince], if any, merged into it. A page the server holds no
+     * block of shows an empty one, which is no line of either text: merged over it, the first lines of both would be
+     * taken for one block, so the two are merged over a page without any. A [found] that is blank shows that block too,
+     * and is merged over it.
+     */
+    private fun showFound(found: NoteSnapshot, typedSince: String?) {
+        val hadNoBlock = serverBlank && refused == null && found.markdown.isNotBlank()
+        apply(found, inPlace = true, typedSince, over = if (hadNoBlock) "" else typedSince)
     }
 
     private suspend fun persist(ensurePage: Boolean): Boolean = writes.withLock {
@@ -291,7 +308,7 @@ internal class NotePageStore(
             markdown == saved && refused == null && !(ensurePage && (itemId == null || serverBlank)) -> true
             else -> {
                 writing = markdown
-                write(markdown).also { writing = null }
+                write(markdown, ensurePage).also { writing = null }
             }
         }
     }.also {
@@ -299,9 +316,9 @@ internal class NotePageStore(
         if (missed && (refused != null || NoteDocument.markdown(blocks, origin) == saved)) reread()
     }
 
-    private suspend fun write(markdown: String): Boolean {
+    private suspend fun write(markdown: String, ensurePage: Boolean): Boolean {
         val typedBy = author
-        val id = itemId ?: created()
+        val id = itemId ?: created(ensurePage)
         val token = etag
         val before = saved
         if (id == null || token == null) return false
@@ -362,10 +379,12 @@ internal class NotePageStore(
     }
 
     /**
-     * Creates the page of a Journal period on its first change. A page another device created meanwhile is not
-     * written over: it is shown instead.
+     * Creates the page of a Journal period on its first change; `null` when that failed or found a page another device
+     * wrote on meanwhile. That page is not written over: what was typed is merged into it, in place, and the merge is
+     * written after the pause, or at once when the editor is closed, as no pause starts then. With [ensurePage] an
+     * action asked for the page and is not done, which the banner of a page read again tells.
      */
-    private suspend fun created(): String? {
+    private suspend fun created(ensurePage: Boolean): String? {
         val period = (source as? NoteEditorSource.Journal)?.let { JournalPeriod(it.kind.toType(), it.period) }
             ?: return null
         val answered = answer {
@@ -386,8 +405,9 @@ internal class NotePageStore(
                 etag = document.value.etag
                 itemId
             } else {
-                apply(document.value)
-                host.update { it.reloaded() }
+                showFound(document.value, typedSince = base)
+                if (ensurePage) host.update { it.reloaded() }
+                if (!host.scope.isActive) flush()
                 null
             }
         }
