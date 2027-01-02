@@ -17,11 +17,15 @@ Production has held the owner's real data since 2026-12-28:
   hash and refuses another one.
 - Never run `alldots-deploy prod reset-database`: it destroys the data.
 - An issue that cannot do without a change of the schema or of stored data:
-  stop and ask the owner first. With consent, take a full backup of the
-  database and the files, try the conversion on a copy, then convert in place.
-- No mechanism for such a change exists; it is decided with the first one. Do
-  not invent a migration framework or a file scheme.
-- Dev, preview and test databases are still made from the baseline.
+  stop and ask the owner first. With consent, try the change on a copy restored
+  from a backup, and back up the database and the files in full before the
+  release that carries it.
+- An index the owner agreed to is a new file `NNNN_<name>.sql` next to the
+  baseline, listed in the `schemaCore` manifest; the next deploy applies it in
+  place. Never edit a file an environment has applied.
+- No mechanism for any other change exists; it is decided with the first one. Do
+  not invent a migration framework.
+- Dev, preview and test databases are made from the baseline and the later files.
 
 ## Always
 

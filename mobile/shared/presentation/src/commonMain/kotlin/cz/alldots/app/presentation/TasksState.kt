@@ -18,6 +18,8 @@ data class TaskRow(
     val title: String,
     /** The task's notes as written, empty for none. */
     val notes: String = "",
+    /** The text a person reads of [notes], without the marks of its Markdown; empty when there is nothing to read. */
+    val notesText: String = "",
     val done: Boolean,
     val flagged: Boolean,
     val date: String?,

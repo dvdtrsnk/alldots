@@ -87,7 +87,8 @@ extension TakeCenter: MacWorkKeeping {
     var hasWork: Bool { question != nil }
 
     /// Asks what becomes of the recording until it reached the server or was discarded; false when the person stays,
-    /// and when the recording they wanted to save left no file, which its bar tells them.
+    /// and when the recording they wanted to save left no file, which its bar tells them. What became of a saved one is
+    /// read before the app goes.
     func finish() async -> Bool {
         while let question {
             switch await ask(question) {
@@ -105,14 +106,23 @@ extension TakeCenter: MacWorkKeeping {
                 if self.question == nil, take?.store.currentState.phase == .failed { return false }
             }
         }
+        await told()
         return true
     }
 
-    /// The session is over: nobody is left to send the recording for, and the next person must not get it.
+    /// The session is over: the recorder leaves the recording to this Mac, which keeps it for its person, and what
+    /// became of it is told. It is lost only when this Mac could not keep it or the microphone left no file.
     func sessionEnded() {
-        let isLost = hasWork
-        discard()
-        if isLost { tellLoss() }
+        guard let take else { return }
+        let hadRecording = hasWork
+        letGo()
+        take.store.send(.leave)
+        let left = take.store.currentState
+        if left.keptForItsPerson {
+            tellOnceKept(take)
+        } else if hadRecording, left.phase == .failed {
+            tellLoss()
+        }
     }
 
     // MARK: - Private
@@ -131,5 +141,15 @@ extension TakeCenter: MacWorkKeeping {
             }
             try? await Task.sleep(for: .milliseconds(50))
         }
+    }
+
+    /// Waits until the person closed what is said of a recording that is over. The recorder is over a moment before
+    /// this lets go of it, and only then is everything told.
+    private func told() async {
+        let end = ContinuousClock.now + patience
+        while ContinuousClock.now < end, take?.store.currentState.phase == .idle {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        await messagesClosed()
     }
 }

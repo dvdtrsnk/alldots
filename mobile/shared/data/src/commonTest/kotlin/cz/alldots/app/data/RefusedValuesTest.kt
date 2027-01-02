@@ -2,11 +2,15 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.domain.ItemChange
+import cz.alldots.app.domain.RefusedValue
 import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.SessionUser
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -97,6 +101,41 @@ class RefusedValuesTest : SpaceConflictFixture() {
     @Test fun `a refused repetition is listed by its property alone`() = runTest {
         val values = refusedValues(ItemChange.Repeat(TaskRepeat.DAILY)) { repeat("weekly") }
         assertEquals(listOf(Triple("Repeat", null, null)), values)
+    }
+
+    @Test fun `a refused description is listed as its words and sent again as it is stored`() = runTest {
+        val stored = "<!-- alldots:block type=text indent=0 -->\n*a*&#x20;"
+        val cases = listOf(
+            Triple("description", RefusedValue("Notes", "a ", "b"), ItemChange.Description(stored)),
+            Triple("name", RefusedValue("Name", stored, "**b**"), ItemChange.Title(stored)),
+            Triple("place", RefusedValue("Place", stored, "**b**"), ItemChange.Place(stored)),
+        )
+        cases.forEach { (key, listed, change) ->
+            server.edit(key to "before")
+            val device = offlineChange(change) { edit(key to "**b**") }
+            val value = device.layer.status.first().refused.single().values.single()
+            assertEquals(listed, value)
+            // v0.2.2 takes a queue with any other field here for damaged, and overwrites it.
+            val file = readCacheFile("${device.layer.store.root}/$account/queue.json").orEmpty()
+            val kept = parseJsonObject(file)?.getValue("failures")?.jsonArray?.single()?.jsonObject
+            val fields = kept?.getValue("values")?.jsonArray?.single()?.jsonObject?.keys
+            assertEquals(setOf("property", "mine", "theirs"), fields)
+
+            device.sendRefusedAgain()
+            assertEquals(stored, server.text(key))
+            assertTrue(device.refused().isEmpty())
+        }
+    }
+
+    @Test fun `a refused value is listed as it was kept and also with a field the app does not know`() = runTest {
+        val written = """{"version":$OFFLINE_FILE_VERSION,"account":"$account","writes":[],""" +
+            """"failures":[{"route":"PATCH /api/items/:id","kind":"REJECTED","at":"$QUEUED_AT",""" +
+            """"values":[{"property":"Notes","mine":"*a*","theirs":"24. 11. 2026","isNote":true}]}]}"""
+        assertTrue(writeCacheFile("${layer().store.root}/$account/queue.json", written))
+        val device = Device(this)
+        device.read()
+        val values = device.layer.status.first().refused.single().values
+        assertEquals(listOf(RefusedValue("Notes", "*a*", "24. 11. 2026")), values)
     }
 
     @Test fun `without a kept schema a refused change is listed without values`() = runTest {

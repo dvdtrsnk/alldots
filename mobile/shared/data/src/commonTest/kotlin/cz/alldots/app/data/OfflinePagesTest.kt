@@ -14,6 +14,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -21,6 +22,8 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -45,6 +48,9 @@ private class PageServer : QueueSender {
 
     /** What happens once a `PUT` was written and before its answer arrives. */
     var afterPut: suspend () -> Unit = {}
+
+    /** Answers the next `PUT` that was written in place of its success: the answer that was lost. */
+    var losing: ApiResponse.Failure? = null
     val sent = mutableListOf<String>()
     val scripted = mutableMapOf<Int, ApiResponse>()
     val gone = mutableSetOf<String>()
@@ -112,7 +118,8 @@ private class PageServer : QueueSender {
                 ApiResponse.Failure(FailureKind.REJECTED, 409)
             else -> {
                 put(itemId, request.body.orEmpty())
-                ApiResponse.Success(200, "{}", etag(itemId)).also { afterPut() }
+                val saved = ApiResponse.Success(200, "{}", etag(itemId)).also { afterPut() }
+                losing?.also { losing = null } ?: saved
             }
         }
 }
@@ -632,7 +639,7 @@ class OfflinePagesTest {
 
         assertEquals(false, layer.pages.writeWaiting(personalOnly = true))
 
-        assertEquals(listOf("PUT p1"), server.sent)
+        assertEquals(listOf("GET p1", "PUT p1"), server.sent)
         assertEquals("# Ours", layer.pages.localText("p2", SPACE_A))
         assertEquals(false, layer.pages.writeWaiting())
         assertEquals("# Ours", server.pages["p2"])
@@ -760,6 +767,334 @@ class OfflinePagesTest {
         assertEquals(listOf<StoredSession?>(PAGE_SESSION, PAGE_SESSION), server.sentBy)
         assertTrue(layer.store.pages.waiting(accountKey(next)).isEmpty())
         assertEquals("$PLAN\n\nTheirs", server.pages["p1"])
+    }
+
+    /** The page is read, [text] is saved and the answer to that save is [lost]. */
+    private suspend fun savedWithoutAnswer(
+        layer: OfflineLayer,
+        text: String,
+        lost: ApiResponse.Failure = NO_PAGE_ANSWER,
+    ) {
+        layer.pages.read("p1", null).content()
+        server.losing = lost
+        layer.pages.write("p1", text, "\"v1\"", PLAN, null).content()
+    }
+
+    private suspend fun kept(layer: OfflineLayer) = layer.store.pages.page(account, "p1", null)
+
+    /** The server and the device hold [text], nothing waits and no save is without an answer. */
+    private suspend fun assertSaved(layer: OfflineLayer, text: String, row: String = "") {
+        assertEquals(text, server.pages["p1"], row)
+        val page = checkNotNull(kept(layer)) { row }
+        assertEquals(text, page.text, row)
+        assertNull(page.local, row)
+        assertNull(page.unanswered, row)
+    }
+
+    /** What the person goes on with after "First idea milk" was stored and its answer lost. */
+    private enum class GoesOn(val text: String) {
+        BEHIND_IT("$PLAN milk and eggs"),
+        IN_ITS_MIDDLE("$PLAN mi and lk"),
+        TAKES_IT_BACK(PLAN),
+        A_PARAGRAPH("$PLAN milk\n\nMore"),
+    }
+
+    @Test fun `a stored text whose answer was lost is there once when the person goes on`() = runTest {
+        for (next in GoesOn.entries) {
+            for (lost in listOf(NO_PAGE_ANSWER, ApiResponse.Failure(FailureKind.UNAVAILABLE, 503))) {
+                with(OfflinePagesTest()) {
+                    val layer = layer()
+                    savedWithoutAnswer(layer, "$PLAN milk", lost)
+
+                    val written = layer.pages.write("p1", next.text, "\"v1\"", "$PLAN milk", null).content()
+
+                    assertEquals(PageWrite.Merged("\"v3\"", next.text), written, "$next $lost")
+                    assertSaved(layer, next.text, "$next $lost")
+                    // The save after the read names the old version, and its refusal leads to the merge.
+                    val saves = List(3) { listOf("GET p1", "PUT p1") }.flatten()
+                    assertEquals(saves, server.sent, "$next $lost")
+                }
+            }
+        }
+    }
+
+    @Test fun `a stored text whose answer was lost is there once after more was typed without a connection`() =
+        runTest {
+            val layer = layer()
+            savedWithoutAnswer(layer, "$PLAN milk")
+            server.down = true
+            layer.pages.write("p1", "$PLAN milk and", "\"v1\"", "$PLAN milk", null).content()
+            layer.pages.write("p1", "$PLAN milk and eggs", "\"v1\"", "$PLAN milk and", null).content()
+            assertEquals("$PLAN milk", kept(layer)?.unanswered)
+            server.down = false
+
+            assertEquals(false, layer.pages.writeWaiting())
+
+            assertSaved(layer, "$PLAN milk and eggs")
+        }
+
+    @Test fun `a text stored as the app ended before the answer is there once in the next app`() = runTest {
+        val first = layer()
+        first.pages.read("p1", null)
+        server.afterPut = { awaitCancellation() }
+        val write = launch { first.pages.write("p1", "$PLAN milk", "\"v1\"", PLAN, null) }
+        runCurrent()
+        assertEquals("$PLAN milk", server.pages["p1"])
+        write.cancel()
+        server.afterPut = {}
+
+        val next = layer()
+        next.pages.write("p1", "$PLAN milk and eggs", "\"v1\"", "$PLAN milk", null).content()
+
+        assertSaved(next, "$PLAN milk and eggs")
+    }
+
+    /** The page file as v0.2.2 reads it: one with any other field is damaged to it, and deleted with its text. */
+    @Serializable
+    private data class OlderPageFile(
+        val version: Int,
+        val account: String,
+        val itemId: String,
+        val base: String? = null,
+        val etag: String? = null,
+        val local: String? = null,
+        val space: String? = null,
+        val order: Long = 0,
+    )
+
+    @Test fun `an older app reads the page whose save was not answered with its text`() = runTest {
+        val layer = layer()
+        savedWithoutAnswer(layer, "$PLAN milk")
+        assertEquals("$PLAN milk", kept(layer)?.unanswered)
+
+        val file = Json.decodeFromString(OlderPageFile.serializer(), readCacheFile(pagePath(layer)).orEmpty())
+
+        assertEquals(OlderPageFile(1, account, "p1", PLAN, "\"v1\"", "$PLAN milk", order = 1), file)
+    }
+
+    @Test fun `a page file with a field the app does not know keeps its text`() = runTest {
+        val layer = layer()
+        savedWithoutAnswer(layer, "$PLAN milk")
+        val text = readCacheFile(pagePath(layer)).orEmpty()
+        assertTrue(writeCacheFile(pagePath(layer), text.removeSuffix("}") + ""","later":1}"""))
+
+        assertEquals("$PLAN milk", kept(layer())?.local)
+    }
+
+    @Test fun `an unanswered text counts only beside the version and the local text it was sent with`() = runTest {
+        val page = KeptPage("p1", PLAN, "\"v1\"", "$PLAN milk", unanswered = "$PLAN milk")
+        val answered = page.copy(unanswered = null)
+        for (left in listOf(answered.copy(etag = "\"v2\""), answered.copy(local = null))) {
+            // Without a layer, which would send the page in the background.
+            val store = OfflineStore(newTestDirectory(), StandardTestDispatcher(testScheduler))
+            val path = "${store.root}/$account/unanswered/${keptFileName(null, "p1")}"
+            store.pages.keep(account, page)
+            assertEquals("$PLAN milk", store.pages.page(account, "p1", null)?.unanswered)
+            val remembered = readCacheFile(path).orEmpty()
+            store.pages.keep(account, left)
+            assertNull(readCacheFile(path))
+
+            // The app ended between the two files, or an older app wrote the page.
+            assertTrue(writeCacheFile(path, remembered))
+
+            assertNull(store.pages.page(account, "p1", null)?.unanswered, "$left")
+        }
+    }
+
+    @Test fun `no unanswered text stays when its page goes`() = runTest {
+        val page = KeptPage("p1", PLAN, "\"v1\"", "$PLAN milk", FIRST_SPACE, unanswered = "$PLAN milk")
+        val removals = listOf<OfflineStore.() -> Unit>(
+            { pages.delete(account, "p1", FIRST_SPACE) },
+            { pages.forgetSpace(account, FIRST_SPACE) },
+            {
+                // An older app deleted the page alone.
+                deleteCachePath("$root/$account/pages/${keptFileName(FIRST_SPACE, "p1")}")
+                pages.forgetSpace(account, FIRST_SPACE)
+            },
+        )
+        for (remove in removals) {
+            val store = OfflineStore(newTestDirectory(), StandardTestDispatcher(testScheduler))
+            store.pages.keep(account, page)
+            val directory = "${store.root}/$account/unanswered"
+            assertEquals(1, listCacheDirectory(directory).size)
+            store.using(account, keeping = true) { store.remove() }
+            assertEquals(emptyList(), listCacheDirectory(directory))
+        }
+    }
+
+    @Test fun `an unanswered text that cannot be written leaves none of an earlier save`() = runTest {
+        val store = OfflineStore(newTestDirectory(), StandardTestDispatcher(testScheduler))
+        val page = KeptPage("p1", PLAN, "\"v1\"", "$PLAN milk", unanswered = "$PLAN milk")
+        val newer = page.copy(unanswered = "$PLAN milk and eggs")
+        for ((hasRoom, expected) in listOf(true to newer.unanswered, false to null)) {
+            KeptUnanswered(store).write(account, "p1", page)
+            val files = KeptUnanswered(store) { path, text -> hasRoom && writeCacheFile(path, text) }
+            files.write(account, "p1", newer)
+            assertEquals(expected, files.textOf(account, "p1", newer))
+        }
+    }
+
+    private fun pagePath(layer: OfflineLayer) =
+        "${layer.store.root}/$account/pages/${keptFileName(null, "p1")}"
+
+    @Test fun `a stored text and what another device wrote after it are both there once`() = runTest {
+        val rows = mapOf(
+            "$PLAN milk\n\nTheirs" to "$PLAN milk and eggs\n\nTheirs",
+            "# Plan\n\nTheir First idea milk" to "# Plan\n\nTheir First idea milk and eggs",
+        )
+        for ((theirs, both) in rows) {
+            with(OfflinePagesTest()) {
+                val layer = layer()
+                server.afterPut = {
+                    server.afterPut = {}
+                    server.put("p1", theirs)
+                }
+                savedWithoutAnswer(layer, "$PLAN milk")
+
+                layer.pages.write("p1", "$PLAN milk and eggs", "\"v1\"", "$PLAN milk", null).content()
+
+                assertSaved(layer, both, theirs)
+            }
+        }
+    }
+
+    @Test fun `a stored text another device wrote into loses nothing of either`() = runTest {
+        val layer = layer()
+        savedWithoutAnswer(layer, "$PLAN milk")
+        server.put("p1", "$PLAN mi THEIRS lk")
+
+        layer.pages.write("p1", "$PLAN milk and eggs", "\"v1\"", "$PLAN milk", null).content()
+
+        val page = server.pages["p1"].orEmpty()
+        for (text in listOf("First idea", "mi THEIRS lk", "milk and eggs")) assertTrue(text in page, page)
+        assertSaved(layer, page)
+    }
+
+    @Test fun `after a save that never reached the server the next one goes out against the old version`() = runTest {
+        val layer = layer()
+        layer.pages.read("p1", null)
+        server.scripted[2] = NO_PAGE_ANSWER
+        assertEquals(PageWrite.Kept, layer.pages.write("p1", "$PLAN milk", "\"v1\"", PLAN, null).content())
+
+        val written = layer.pages.write("p1", "$PLAN milk and eggs", "\"v1\"", "$PLAN milk", null).content()
+
+        assertEquals(PageWrite.Saved("\"v2\""), written)
+        assertSaved(layer, "$PLAN milk and eggs")
+        assertEquals(listOf("GET p1", "PUT p1", "GET p1", "PUT p1"), server.sent)
+    }
+
+    @Test fun `a text that was not stored and one of another device are both there`() = runTest {
+        val layer = layer()
+        layer.pages.read("p1", null)
+        server.scripted[2] = NO_PAGE_ANSWER
+        layer.pages.write("p1", "$PLAN\n\nMine", "\"v1\"", PLAN, null).content()
+        server.put("p1", "$PLAN\n\nTheirs")
+
+        layer.pages.write("p1", "$PLAN\n\nMine and more", "\"v1\"", "$PLAN\n\nMine", null).content()
+
+        assertSaved(layer, "$PLAN\n\nMine and more\n\nTheirs")
+    }
+
+    @Test fun `a refused text and one of another device at the same place of a line are merged whole`() = runTest {
+        val layer = layer()
+        layer.pages.read("p1", null)
+        server.put("p1", "$PLAN silk")
+
+        layer.pages.write("p1", "$PLAN milk", "\"v1\"", PLAN, null).content()
+
+        assertSaved(layer, "$PLAN milk silk")
+    }
+
+    /** The client repeats a request whose connection broke, and the refusal answers the repetition. */
+    @Test fun `a stored text whose repetition was refused is there once`() = runTest {
+        val refused = ApiResponse.Failure(FailureKind.REJECTED, 409)
+        for (isReadLost in listOf(false, true)) {
+            with(OfflinePagesTest()) {
+                val layer = layer()
+                if (isReadLost) server.scripted[3] = NO_PAGE_ANSWER
+                savedWithoutAnswer(layer, "$PLAN milk", refused)
+                assertEquals("$PLAN milk", server.pages["p1"], "$isReadLost")
+                assertEquals("$PLAN milk".takeIf { isReadLost }, kept(layer)?.unanswered, "$isReadLost")
+                val page = checkNotNull(kept(layer)).document()
+
+                layer.pages.write("p1", "$PLAN milk and eggs", page.etag, page.markdown, null).content()
+
+                assertSaved(layer, "$PLAN milk and eggs", "$isReadLost")
+            }
+        }
+    }
+
+    @Test fun `a save that is taken ends the reads before the next ones`() = runTest {
+        val layer = layer()
+        savedWithoutAnswer(layer, "$PLAN milk")
+        layer.pages.write("p1", "$PLAN milk and", "\"v1\"", "$PLAN milk", null).content()
+        assertSaved(layer, "$PLAN milk and")
+        server.sent.clear()
+
+        layer.pages.write("p1", "$PLAN milk and eggs", server.etag("p1"), "$PLAN milk and", null).content()
+
+        assertEquals(listOf("PUT p1"), server.sent)
+        assertSaved(layer, "$PLAN milk and eggs")
+    }
+
+    @Test fun `a refused read before a save keeps both texts and the next save reads again`() = runTest {
+        val layer = layer()
+        savedWithoutAnswer(layer, "$PLAN milk")
+        server.scripted[3] = ApiResponse.Failure(FailureKind.REJECTED, 403)
+
+        val written = layer.pages.write("p1", "$PLAN milk and", "\"v1\"", "$PLAN milk", null).content()
+
+        assertEquals(PageWrite.Refused(FailureKind.REJECTED), written)
+        assertEquals("$PLAN milk and", kept(layer)?.local)
+        assertEquals("$PLAN milk", kept(layer)?.unanswered)
+        server.sent.clear()
+        server.scripted.clear()
+        layer.pages.write("p1", "$PLAN milk and eggs", "\"v1\"", "$PLAN milk and", null).content()
+        // The refusal is an answer, so the waiting texts may be written in the background before this save.
+        assertEquals(listOf("GET p1", "PUT p1"), server.sent.distinct())
+        assertSaved(layer, "$PLAN milk and eggs")
+    }
+
+    @Test fun `a read before a save that finds the item gone lists the text once and forgets the page`() = runTest {
+        val layer = layer()
+        savedWithoutAnswer(layer, "# Mine")
+        server.gone += "p1"
+
+        val written = layer.pages.write("p1", "# Mine and more", "\"v1\"", "# Mine", null)
+
+        assertEquals(FailureKind.NOT_FOUND, written.failure())
+        assertNull(kept(layer))
+        assertEquals(listOf<String?>("# Mine and more"), layer.status.first().refused.map { it.text })
+    }
+
+    @Test fun `the read before a save is none of the rounds of a stale page`() = runTest {
+        val layer = layer()
+        savedWithoutAnswer(layer, "$PLAN milk")
+        server.sent.clear()
+        server.alwaysStale = true
+
+        val written = layer.pages.write("p1", "$PLAN milk and", "\"v1\"", "$PLAN milk", null).content()
+
+        assertEquals(PageWrite.Conflict, written)
+        assertEquals(listOf("GET p1", "PUT p1") + List(3) { listOf("GET p1", "PUT p1") }.flatten(), server.sent)
+        server.alwaysStale = false
+        layer.pages.writeWaiting()
+        assertSaved(layer, "$PLAN milk and")
+    }
+
+    @Test fun `a text refused for a viewer leaves nothing that is remembered as sent`() = runTest {
+        val layer = layer()
+        server.put("p1", PLAN)
+        val opened = layer.pages.read("p1", SPACE_A).content()
+        server.losing = NO_PAGE_ANSWER
+        layer.pages.write("p1", "$PLAN milk", opened.etag, PLAN, SPACE_A).content()
+        server.refusing = ApiResponse.Failure(FailureKind.REJECTED, 403, """{"error":{"code":"space_read_only"}}""")
+
+        layer.pages.write("p1", "$PLAN milk and", opened.etag, "$PLAN milk", SPACE_A).failure()
+
+        val page = checkNotNull(layer.store.pages.page(account, "p1", SPACE_A))
+        assertNull(page.local)
+        assertNull(page.unanswered)
     }
 
     private val account = accountKey(PAGE_SESSION)

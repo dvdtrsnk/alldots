@@ -10,6 +10,8 @@ final class DeviceAudioPlayer: NSObject {
 
     // MARK: - Properties
     private var player: AVPlayer?
+    /// The use of the audio session, from `prepare` to `dispose`; nil when the system refused it.
+    private var session: UUID?
     private var listener: (any SharedSDK.PlayerListener)?
     private var timeObserver: Any?
     private var statusObservation: NSKeyValueObservation?
@@ -27,7 +29,7 @@ extension DeviceAudioPlayer: @preconcurrency SharedSDK.AudioPlayer {
             return
         }
         self.listener = listener
-        AudioSessionConfiguration.activate(recording: false)
+        session = AudioSessionConfiguration.shared.join(.playing)
         let headers = ["Authorization": source.authorization]
         let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
         let item = AVPlayerItem(asset: asset)
@@ -66,11 +68,10 @@ extension DeviceAudioPlayer: @preconcurrency SharedSDK.AudioPlayer {
         statusObservation = nil
         timeObserver = nil
         endObserver = nil
-        if let player {
-            player.pause()
-            self.player = nil
-            AudioSessionConfiguration.deactivate()
-        }
+        player?.pause()
+        player = nil
+        if let session { AudioSessionConfiguration.shared.leave(session) }
+        session = nil
         listener = nil
         rate = 1
     }

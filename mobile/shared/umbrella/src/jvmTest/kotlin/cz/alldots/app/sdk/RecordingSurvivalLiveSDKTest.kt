@@ -37,6 +37,7 @@ import java.io.File
 import java.net.ServerSocket
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -78,6 +79,9 @@ private class SurvivalServer {
     val spacePosts = CopyOnWriteArrayList<Post>()
     val personalPosts = CopyOnWriteArrayList<Post>()
 
+    /** How often the list of spaces was read. */
+    val listReads = AtomicInteger()
+
     /** What the personal tenant holds: it takes the same bytes once. */
     val taken = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
@@ -105,6 +109,7 @@ private class SurvivalServer {
                 )
             }
             get("/api/spaces") {
+                listReads.incrementAndGet()
                 val entry = """{"id":"$SPACE","role":"$role","timezone":"UTC","locale":"en",""" +
                     """"project":{"id":"$ROOT","name":"Root"}}"""
                 call.json(spacesStatus, """{"spaces":[${if (listed) entry else ""}]}""")
@@ -199,7 +204,7 @@ internal class FileRecorder(private val folder: File) : AudioRecorder {
         if (answers) answer(allowed) else waiting += answer
     }
 
-    override fun start(): Boolean {
+    override fun start(onStopped: () -> Unit): Boolean {
         if (!starts || open != null) return false
         opened += 1
         open = newFile()
@@ -487,15 +492,15 @@ class RecordingSurvivalLiveSDKTest {
             }
         }
 
-    @Test fun `a note of a space the person still has goes and one they only read is handed over`() =
+    @Test fun `a note of a space the person may write in is sent there and one they only read is handed over`() =
         runBlocking<Unit> {
-            for ((role, sent) in listOf("editor" to 0, "viewer" to 1)) {
+            for ((role, sent) in listOf("editor" to (1 to 0), "viewer" to (0 to 1))) {
                 val server = server().also { it.role = role }
                 val data = leftBehind(server, note(SPACE))
                 val app = app(server, data)
                 until({ "L428" }) { app.kept().isEmpty() }
                 delay(SETTLE_MILLIS)
-                assertEquals(sent, server.personalPosts.size, role)
+                assertEquals(sent, server.spaceTaken.size to server.personalPosts.size, role)
             }
         }
 
@@ -519,7 +524,7 @@ class RecordingSurvivalLiveSDKTest {
         release.complete(Unit)
     }
 
-    @Test fun `a note of a project that came back to an earlier run is not sent as the person's own`() =
+    @Test fun `a note of a project that came back to an earlier run is sent to the person's own recordings`() =
         runBlocking<Unit> {
             // The device knows nothing of the space, as after a run that moved what it kept of it.
             val server = server().apply {
@@ -534,7 +539,8 @@ class RecordingSurvivalLiveSDKTest {
             ownTake(server, data)
             val app = app(server, data)
             until({ "returned ${app.kept()}" }) { app.kept().isEmpty() }
-            assertEquals(listOf("audio-marker"), server.personalPosts.map { it.bytes })
+            assertEquals(setOf("audio-marker", "audio-1"), server.personalPosts.map { it.bytes }.toSet())
+            assertEquals(2, server.personalPosts.size)
         }
 
     @Test fun `a note stays while the project it names cannot be told and the answer then decides`() =
@@ -555,6 +561,10 @@ class RecordingSurvivalLiveSDKTest {
             delay(SETTLE_MILLIS)
             assertEquals(2, app.kept().size)
             assertEquals(listOf("audio-marker"), server.personalPosts.map { it.bytes })
+            // Nothing changes meanwhile, so no round follows another.
+            val reads = server.listReads.get()
+            delay(SETTLE_MILLIS)
+            assertEquals(reads, server.listReads.get())
 
             server.itemStatus = HttpStatusCode.NotFound
             App(server, app.data, app.takes, app.storage)
@@ -562,9 +572,9 @@ class RecordingSurvivalLiveSDKTest {
             assertEquals(listOf("audio-marker", "audio-1"), server.personalPosts.map { it.bytes })
         }
 
-    @Test fun `an upload that succeeded, a take thrown away and a failed one that is left send nothing of their own`() =
+    @Test fun `an upload that succeeded and a take thrown away send nothing more`() =
         runBlocking<Unit> {
-            for (end in listOf("success", "discard", "leave")) {
+            for (end in listOf("success", "discard")) {
                 val server = server()
                 val app = app(server)
                 val screen = app.recorderScreen()
@@ -578,7 +588,7 @@ class RecordingSurvivalLiveSDKTest {
                 if (end == "discard") onMain { screen.onAction(RecorderAction.Discard) }
                 onMain { screen.close() }
                 delay(SETTLE_MILLIS)
-                assertEquals(emptyList<Post>(), server.personalPosts.toList(), end)
+                assertEquals(1 to 0, server.spacePosts.size to server.personalPosts.size, end)
                 assertEquals(emptyList<File>(), app.kept(), end)
                 assertEquals(emptyList<String>(), app.takes.list()?.toList(), end)
             }
@@ -592,7 +602,9 @@ class RecordingSurvivalLiveSDKTest {
                 val app = app(server, data)
                 until({ "L475" }) { server.personalPosts.size >= 1 }
                 delay(SETTLE_MILLIS)
-                assertEquals(2, app.kept().size, "$status")
+                // A refusal is kept with the time it waits for, and an unavailable server is no refusal.
+                val kept = setOf("bin", "json") + if (status == HttpStatusCode.BadRequest) setOf("wait") else emptySet()
+                assertEquals(kept, app.kept().map { it.extension }.toSet(), "$status")
 
                 val other = InMemorySessionStorage().apply { save(StoredSession(server.url, OTHER_TOKEN)) }
                 server.personalPosts.clear()
@@ -610,8 +622,14 @@ class RecordingSurvivalLiveSDKTest {
                 App(server, app.data, app.takes, app.storage).signIn()
                 // A window that starts, now that the device knows the person again.
                 App(server, app.data, app.takes, app.storage)
-                until({ "back" }) { app.kept().none { it.name.startsWith("n1") } }
-                assertEquals(1, server.personalPosts.size, "$status")
+                if (status == HttpStatusCode.BadRequest) {
+                    // The server refused it, so it waits for longer than a server that is unavailable.
+                    delay(SETTLE_MILLIS)
+                    assertEquals(0 to kept.size, server.personalPosts.size to app.kept().size, "$status")
+                } else {
+                    until({ "back" }) { app.kept().none { it.name.startsWith("n1") } }
+                    assertEquals(1, server.personalPosts.size, "$status")
+                }
             }
         }
 

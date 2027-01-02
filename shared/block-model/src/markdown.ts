@@ -15,7 +15,9 @@ import { BlockInputError, validateBlockInput, type BlockIssue, type TextRun } fr
  * but this module's own files, so the WebView editor runs the same code.
  *
  * Raw outer line whitespace is normalized; canonical content whitespace is escaped.
- * A number block is always written as `1.`.
+ * A number block is always written as `1.`. A line with a number and a dot is read as an item only
+ * when the number is `1` or the item's place in its list, and what follows does not begin as the rest
+ * of a date does (`12. 2026`, `12.2026`); any other such line is text and keeps its number.
  *
  * Inline marks nest, outermost first: link, `<span data-color>` (color), `<mark data-color>`
  * (highlight), `<u>` (underline), `~~` (strike), bold, italic, and the code span innermost. Each
@@ -77,6 +79,34 @@ export interface ParsedBlock {
 
 function clampIndent(value: number): number {
   return Math.min(MAX_INDENT, Math.max(MIN_INDENT, Math.floor(value)));
+}
+
+// Numbered lists
+
+/** Whether `content` begins with a number and a dot of its own, as the rest of a date does (`12. 2026`, `12.2026`). */
+function beginsWithNumber(content: string): boolean {
+  return /^\d+\.(?:[ \u00a0]|\d{4}(?!\d)|$)/.test(content);
+}
+
+function escapeFirstDot(content: string): string {
+  return content.replace(".", "\\.");
+}
+
+/** Counts the numbered items at each indent as the editors number them: any other block ends the count from its indent on. */
+class ListPlaces {
+  private readonly counts: number[] = Array.from({ length: MAX_INDENT + 1 }, () => 0);
+
+  /** Whether a line `number. rest` at `indent` is the next item there, or the first of a list. */
+  takes(number: string, rest: string, indent: number): boolean {
+    const place = (this.counts[indent] ?? 0) + 1;
+    return (number === "1" || number === String(place)) && !beginsWithNumber(rest);
+  }
+
+  add(type: string, indent: number): void {
+    const isItem = type === "number";
+    if (isItem) this.counts[indent] = (this.counts[indent] ?? 0) + 1;
+    this.counts.fill(0, isItem ? indent + 1 : indent);
+  }
 }
 
 // Serializer
@@ -408,11 +438,7 @@ function escapeLineStart(content: string): string {
   if (/^[-+](?: |$)/.test(content)) {
     return `\\${content}`;
   }
-  const number = /^(\d+)\.(?: |$)/.exec(content);
-  if (number) {
-    return `${number[1]}\\.${content.slice((number[1] as string).length + 1)}`;
-  }
-  return content;
+  return /^\d+\.(?: |$)/.test(content) ? escapeFirstDot(content) : content;
 }
 
 function withMarker(marker: string, content: string): string {
@@ -470,7 +496,7 @@ export function serializeBlocks(blocks: readonly SerializableBlock[], options: S
         line = indentPrefix + withMarker("-", content);
         break;
       case "number":
-        line = indentPrefix + withMarker("1.", content);
+        line = indentPrefix + withMarker("1.", beginsWithNumber(content) ? escapeFirstDot(content) : content);
         break;
       case "todo":
         line = indentPrefix + withMarker(block.done === true ? "- [x]" : "- [ ]", content);
@@ -881,7 +907,7 @@ interface ParsedLine {
   pageId?: string;
 }
 
-function parseLine(raw: string): ParsedLine {
+function parseLine(raw: string, places: ListPlaces): ParsedLine {
   const spaces = /^ */.exec(raw)?.[0].length ?? 0;
   const line = raw.trim();
   const page = /^\[(?:\\.|[^\]\\])*\]\(alldots:\/\/page\/([^)\s]+)\)$/.exec(line);
@@ -901,9 +927,9 @@ function parseLine(raw: string): ParsedLine {
   if (bullet) {
     return { type: "bullet", lineIndent: listIndent, text: parseInline(bullet[1] ?? "") };
   }
-  const number = /^\d+\.(?: +([\s\S]*))?$/.exec(line);
-  if (number) {
-    return { type: "number", lineIndent: listIndent, text: parseInline(number[1] ?? "") };
+  const number = /^(\d+)\.(?: +([\s\S]*))?$/.exec(line);
+  if (number && places.takes(number[1] as string, number[2] ?? "", listIndent)) {
+    return { type: "number", lineIndent: listIndent, text: parseInline(number[2] ?? "") };
   }
   const quote = /^> ?([\s\S]*)$/.exec(line);
   if (quote) {
@@ -933,13 +959,20 @@ export function parseMarkdown(markdown: string, options: ParseOptions = {}): Par
   const allowPage = options.allowPage ?? true;
   const drafts: DraftBlock[] = [];
   const lineNumbers: number[] = [];
+  const places = new ListPlaces();
   let pending: { attributes: CommentAttributes; lineNumber: number } | null = null;
+
+  const addDraft = (lineNumber: number, draft: DraftBlock): void => {
+    drafts.push(draft);
+    lineNumbers.push(lineNumber);
+    places.add(draft.type, draft.indent);
+  };
 
   const flushPending = (): void => {
     if (pending === null) return;
     const { attributes, lineNumber } = pending;
     const preserved = attributes.type !== undefined && !isBlockType(attributes.type);
-    drafts.push({
+    addDraft(lineNumber, {
       id: attributes.id,
       type: preserved
         ? (attributes.type as string)
@@ -951,7 +984,6 @@ export function parseMarkdown(markdown: string, options: ParseOptions = {}): Par
       ...(attributes.type === "todo" ? { done: false } : {}),
       ...(attributes.toggle === true ? { toggle: true } : {}),
     });
-    lineNumbers.push(lineNumber);
     pending = null;
   };
 
@@ -969,7 +1001,7 @@ export function parseMarkdown(markdown: string, options: ParseOptions = {}): Par
       pending = { attributes: parseComment(comment[1] as string), lineNumber };
       return;
     }
-    const parsed = parseLine(line);
+    const parsed = parseLine(line, places);
     const attributes: CommentAttributes = (pending as { attributes: CommentAttributes } | null)?.attributes ?? {};
     pending = null;
     if (parsed.type === "page" && !allowPage) {
@@ -983,7 +1015,7 @@ export function parseMarkdown(markdown: string, options: ParseOptions = {}): Par
       (attributes.type === "toggle" || !isBlockType(attributes.type))
         ? attributes.type
         : null;
-    drafts.push({
+    addDraft(lineNumber, {
       id: attributes.id,
       type: commentType ?? parsed.type,
       indent: parsed.lineIndent ?? attributes.indent ?? 0,
@@ -992,7 +1024,6 @@ export function parseMarkdown(markdown: string, options: ParseOptions = {}): Par
       ...(parsed.text === undefined ? {} : { text: parsed.text }),
       ...(parsed.pageId === undefined ? {} : { pageId: parsed.pageId }),
     });
-    lineNumbers.push(lineNumber);
   });
   flushPending();
 

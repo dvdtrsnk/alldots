@@ -11,7 +11,8 @@ enum class ChangeKind { CREATED, CHANGED, DELETED, OTHER }
 /**
  * One property that a refused change of a space did not write, since another member wrote it: what the [property] is
  * called, what the change set ([mine]) and what the other member has there ([theirs]). A text is empty for no value;
- * both are `null` for values the device has no words for.
+ * both are `null` for values the device has no words for. Both are shown as they are: those of a note are the text a
+ * person reads, not its Markdown.
  */
 data class RefusedValue(val property: String, val mine: String?, val theirs: String?)
 
@@ -20,7 +21,7 @@ data class RefusedValue(val property: String, val mine: String?, val theirs: Str
  * [OfflineStatusSource.discard], [title] is what the item it was made to is called when the device knew it, [kind]
  * what it did and [reason] why the server refused it; [inboxItem] says more for a captured Inbox item whose card is in
  * a space, and [values] what it did not write over another member's. [text] is what the person wrote in a page that
- * the server never took. A change with no [canRetry] cannot be sent again.
+ * the server never took, as Markdown. A change with no [canRetry] cannot be sent again.
  */
 data class RefusedChange(
     val id: String,

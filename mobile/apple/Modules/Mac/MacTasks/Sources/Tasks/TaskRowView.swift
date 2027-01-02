@@ -114,8 +114,7 @@ private extension TaskRowView {
     /// The tasks above a subtask that is not shown under its parent, then the first line of the note.
     var detail: Text? {
         let trail = row.parentTrail.isEmpty ? nil : "↳ " + row.parentTrail.joined(separator: " › ")
-        let note = row.notes.split(whereSeparator: \.isNewline).first.map(String.init)
-        let parts = [trail, note].compactMap { $0 }
+        let parts = [trail, Self.note(of: row)].compactMap { $0 }
         guard !parts.isEmpty else { return nil }
         return Text(verbatim: parts.joined(separator: "  ·  "))
             .font(MacTypography.caption)
@@ -251,6 +250,15 @@ private extension TaskRowView {
         .opacity(isHovering ? 1 : 0)
         .macHelp(Text(label, bundle: .module))
         .accessibilityIdentifier(identifier + row.id)
+    }
+}
+
+// MARK: - Words
+extension TaskRowView {
+
+    /// The first line of the words of the task's note; `nil` when there is nothing to read.
+    static func note(of row: TaskRow) -> String? {
+        row.notesText.split(whereSeparator: \.isNewline).first.map(String.init)
     }
 }
 

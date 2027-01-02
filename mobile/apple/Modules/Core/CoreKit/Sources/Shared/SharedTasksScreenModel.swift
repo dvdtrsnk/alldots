@@ -121,6 +121,7 @@ extension SharedTasksScreenModel {
             id: row.id,
             title: row.title,
             notes: row.notes,
+            notesText: row.notesText,
             done: row.done,
             flagged: row.flagged,
             date: row.date,

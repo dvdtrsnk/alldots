@@ -63,20 +63,27 @@ export function mailThreadCopyCtes(
       ? ""
       : `\n      AND (${threadIds} IS NULL OR (CASE WHEN fd.email_is_a THEN r.item_a ELSE r.item_b END) IN (
         SELECT t.item_id FROM mail_message_meta t WHERE t.tenant_id = app_tenant_default() AND t.thread_id = ANY(${threadIds})))`;
+  // The predicate on `read` is that of the partial index `items_unread_idx`.
   const unreadCandidates = options.unreadCandidatesOnly
     ? `unread_candidates AS (
   SELECT DISTINCT m.thread_id FROM mail_message_meta m
   JOIN items i ON i.tenant_id = m.tenant_id AND i.id = m.item_id AND i.database_id = (SELECT emails FROM schema_ids)
   WHERE m.tenant_id = app_tenant_default() AND m.thread_id IS NOT NULL AND i.deleted_at IS NULL
     AND NOT COALESCE(i.properties->'read' = 'true'::jsonb, false)
+), candidate_items AS (
+  SELECT t.item_id FROM mail_message_meta t
+  WHERE t.tenant_id = app_tenant_default() AND t.thread_id IN (SELECT thread_id FROM unread_candidates)
 ), `
     : "";
   const candidateFilter = options.unreadCandidatesOnly
     ? "\n    AND m.thread_id IN (SELECT thread_id FROM unread_candidates)"
     : "";
-  const candidateEdgeFilter = options.unreadCandidatesOnly
-    ? `\n      AND (CASE WHEN fd.email_is_a THEN r.item_a ELSE r.item_b END) IN (SELECT t.item_id FROM mail_message_meta t
-        WHERE t.tenant_id = app_tenant_default() AND t.thread_id IN (SELECT thread_id FROM unread_candidates))`
+  // Few emails are candidates, so their edges are looked up by email: the OR lets the item_a and item_b indexes find
+  // them, and the CASE keeps the email's own side.
+  const candidateEdges = options.unreadCandidatesOnly
+    ? `
+      JOIN candidate_items ci ON (r.item_a = ci.item_id OR r.item_b = ci.item_id)
+        AND (CASE WHEN fd.email_is_a THEN r.item_a ELSE r.item_b END) = ci.item_id`
     : "";
   return `schema_ids AS (
   SELECT (SELECT id FROM databases WHERE tenant_id = app_tenant_default() AND system AND owner_module_id = 'emails') AS emails,
@@ -115,7 +122,7 @@ export function mailThreadCopyCtes(
     SELECT NULLIF(p.date, '')::timestamptz AS date, p.name, p.read, p.flagged
     FROM jsonb_to_record(i.properties) AS p(date text, name text, read jsonb, flagged jsonb)
   ) pr
-  -- One aggregate per email over every folder edge, hash-joined; per-email lookups cost a loop per copy.
+  -- One aggregate per email over the folder edges, hash-joined; over every email, per-email lookups cost a loop per copy.
   LEFT JOIN (
     SELECT CASE WHEN fd.email_is_a THEN r.item_a ELSE r.item_b END AS email_id,
       count(*) AS n, bool_and(COALESCE(folder.properties->>'specialPurpose' = 'drafts', false)) AS only_drafts,
@@ -126,11 +133,11 @@ export function mailThreadCopyCtes(
           AND bool_or(COALESCE(folder.properties->>'specialPurpose' NOT IN ('sent', 'drafts'), true))) AS delivered,
       bool_or(COALESCE(folder.properties->>'specialPurpose' NOT IN ('junk', 'trash'), true)) AS has_non_junk,
       array_agg(folder.id) AS folder_ids
-    FROM folder_definition fd JOIN item_relations r ON r.relation_definition_id = fd.id AND r.tenant_id = app_tenant_default()
+    FROM folder_definition fd JOIN item_relations r ON r.relation_definition_id = fd.id AND r.tenant_id = app_tenant_default()${candidateEdges}
     JOIN items folder ON folder.tenant_id = r.tenant_id AND folder.database_id = (SELECT folders FROM schema_ids)
       AND folder.id = CASE WHEN fd.email_is_a THEN r.item_b ELSE r.item_a END AND folder.deleted_at IS NULL
     WHERE (${threadId}::uuid IS NULL OR (CASE WHEN fd.email_is_a THEN r.item_a ELSE r.item_b END) IN (
-      SELECT t.item_id FROM mail_message_meta t WHERE t.tenant_id = app_tenant_default() AND t.thread_id = ${threadId}::uuid))${candidateEdgeFilter}${threadIdsEdgeFilter}
+      SELECT t.item_id FROM mail_message_meta t WHERE t.tenant_id = app_tenant_default() AND t.thread_id = ${threadId}::uuid))${threadIdsEdgeFilter}
     GROUP BY 1
   ) f ON f.email_id = i.id
   WHERE m.tenant_id = app_tenant_default() AND m.thread_id IS NOT NULL AND i.deleted_at IS NULL

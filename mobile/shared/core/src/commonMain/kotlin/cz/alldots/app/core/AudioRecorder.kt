@@ -24,15 +24,17 @@ interface AudioRecorder {
 
     /**
      * Starts a new recording; `false` when the device could not start one, or while one is open or paused, which goes
-     * on untouched.
+     * on untouched. [onStopped] is called when this recording ends by itself, also while it is paused: something else
+     * took the microphone, or the device gave up. [stop] then answers what was recorded until then. It is let go before
+     * [stop] and [cancel] return, and never called inside another call of this interface.
      */
-    fun start(): Boolean
+    fun start(onStopped: () -> Unit): Boolean
 
     fun pause()
 
     fun resume()
 
-    /** Ends the recording and answers the file it wrote, or `null` when there is none. */
+    /** Ends the recording and answers the file it wrote, or `null` when nothing was recorded. */
     fun stop(): CapturedAudio?
 
     /** Ends the recording in progress, if any, and deletes what it wrote. */
@@ -55,7 +57,7 @@ interface AudioRecorder {
 class UnavailableAudioRecorder : AudioRecorder {
     override fun requestPermission(answer: (Boolean) -> Unit) = answer(false)
 
-    override fun start(): Boolean = false
+    override fun start(onStopped: () -> Unit): Boolean = false
 
     override fun pause() = Unit
 

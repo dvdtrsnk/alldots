@@ -1,9 +1,11 @@
 package cz.alldots.app.domain.note
 
 import cz.alldots.app.domain.InlineRun
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 
 private const val TEAL = "Mind the <span data-color=\"teal\">teal</span> note"
 
@@ -11,7 +13,269 @@ private fun note(vararg blocks: String) = blocks.joinToString("\n\n")
 
 private const val EMPTY_LINE = "<!-- alldots:block id=e1 type=text indent=0 -->"
 
+/**
+ * A text [sent] over [base] without an answer, what the server holds ([remote]) and the [local] text the device goes
+ * on with: the [mergeBase] they give and the text [merged] over it.
+ */
+private class Unanswered(
+    val base: String,
+    val sent: String,
+    val remote: String,
+    val local: String,
+    val mergeBase: String,
+    val merged: String,
+)
+
+private val UNANSWERED = mapOf(
+    "the server holds just the sent text" to Unanswered(
+        base = note("A", "Owner of it&#x20;"),
+        sent = note("A", "Owner of it milk"),
+        remote = note("A", "Owner of it milk"),
+        local = note("A", "Owner of it milk and eggs"),
+        mergeBase = note("A", "Owner of it milk"),
+        merged = note("A", "Owner of it milk and eggs"),
+    ),
+    "another paragraph before the person's" to Unanswered(
+        base = note("A", "B"),
+        sent = note("A one", "B", "Mine"),
+        remote = note("Theirs", "A one", "B", "Mine"),
+        local = note("A one two", "B", "Mine too"),
+        mergeBase = note("A one", "B", "Mine"),
+        merged = note("Theirs", "A one two", "B", "Mine too"),
+    ),
+    "another paragraph after the person's" to Unanswered(
+        base = note("A", "B"),
+        sent = note("A one", "B", "Mine"),
+        remote = note("A one", "B", "Mine", "Theirs"),
+        local = note("A one two", "B", "Mine too"),
+        mergeBase = note("A one", "B", "Mine"),
+        merged = note("A one two", "B", "Mine too", "Theirs"),
+    ),
+    "another paragraph between two of the person's" to Unanswered(
+        base = "A",
+        sent = note("A", "Mine", "Also"),
+        remote = note("A", "Mine", "Theirs", "Also"),
+        local = note("A", "Mine too", "Also this"),
+        mergeBase = note("A", "Mine", "Also"),
+        merged = note("A", "Mine too", "Theirs", "Also this"),
+    ),
+    "another change in the same line, away from the piece" to Unanswered(
+        base = "Buy milk today",
+        sent = "Buy milk today at ten",
+        remote = "Please buy oat milk today at ten",
+        local = "Buy milk today at ten sharp",
+        mergeBase = "Buy milk today at ten",
+        merged = "Please buy oat milk today at ten sharp",
+    ),
+    "a paragraph the other one removed and the person left alone" to Unanswered(
+        base = note("A", "B", "C"),
+        sent = note("A", "B", "C mine"),
+        remote = note("A", "C mine"),
+        local = note("A", "B", "C mine too"),
+        mergeBase = note("A", "B", "C mine"),
+        merged = note("A", "C mine too"),
+    ),
+    "a base and a piece that both end in a space" to Unanswered(
+        base = "Owner of it&#x20;",
+        sent = "Owner of it milk&#x20;",
+        remote = "X Owner of it milk&#x20;",
+        local = "Owner of it milk and",
+        mergeBase = "Owner of it milk&#x20;",
+        merged = "X Owner of it milk and",
+    ),
+    "a piece that ends like the base" to Unanswered(
+        base = "Buy milk",
+        sent = "Buy milk and silk",
+        remote = "Please Buy milk and silk",
+        local = "Buy milk and silk now",
+        mergeBase = "Buy milk and silk",
+        merged = "Please Buy milk and silk now",
+    ),
+    "a line written anew with a paragraph of the other one behind it" to Unanswered(
+        base = note("A", "Garden"),
+        sent = note("A", "Quite other words"),
+        remote = note("A", "Quite other words", "Theirs"),
+        local = note("A", "Quite other words here"),
+        mergeBase = note("A", "Quite other words"),
+        merged = note("A", "Quite other words here", "Theirs"),
+    ),
+    "an added paragraph with one of the other one right beside it" to Unanswered(
+        base = note("A", "B"),
+        sent = note("A", "Mine", "B"),
+        remote = note("A", "Theirs", "Mine", "B"),
+        local = note("A", "Mine too", "B"),
+        mergeBase = note("A", "Mine", "B"),
+        merged = note("A", "Theirs", "Mine too", "B"),
+    ),
+    "a paragraph removed and put back with one of the other one in its place" to Unanswered(
+        base = note("A", "Water the beans", "C"),
+        sent = note("A", "C"),
+        remote = note("A", "Theirs", "C"),
+        local = note("A", "Water the beans", "C"),
+        mergeBase = note("A", "C"),
+        merged = note("A", "Water the beans", "Theirs", "C"),
+    ),
+    "a paragraph the person removed and the other one changed" to Unanswered(
+        base = note("A", "Water the beans", "C"),
+        sent = note("A", "C"),
+        remote = note("A", "Water the beans twice", "C"),
+        local = note("A", "C mine"),
+        mergeBase = note("A", "Water the beans", "C"),
+        merged = note("A", "Water the beans twice", "C mine"),
+    ),
+    "two texts at one place of a line that share letters" to Unanswered(
+        base = "Buy&#x20;",
+        sent = "Buy milk",
+        remote = "Buy silk",
+        local = "Buy milk",
+        mergeBase = "Buy&#x20;",
+        merged = "Buy milksilk",
+    ),
+    "the server holds the base" to Unanswered(
+        base = note("A", "Gone", "B"),
+        sent = note("A mine", "B", "Mine"),
+        remote = note("A", "Gone", "B"),
+        local = note("A mine too", "B", "Mine too"),
+        mergeBase = note("A", "Gone", "B"),
+        merged = note("A mine too", "B", "Mine too"),
+    ),
+    "the server holds the base with a change of its own" to Unanswered(
+        base = note("A", "B"),
+        sent = note("A mine", "B"),
+        remote = note("A", "B theirs", "Theirs"),
+        local = note("A mine too", "B"),
+        mergeBase = note("A", "B"),
+        merged = note("A mine too", "B theirs", "Theirs"),
+    ),
+    "the same word typed by both" to Unanswered(
+        base = note("Buy&#x20;", "B"),
+        sent = note("Buy milk", "B"),
+        remote = note("Buy milk", "B theirs"),
+        local = note("Buy milk and eggs", "B"),
+        mergeBase = note("Buy milk", "B"),
+        merged = note("Buy milk and eggs", "B theirs"),
+    ),
+    "a changed type and a ticked box" to Unanswered(
+        base = note("Idea", "- [ ] Task"),
+        sent = note("# Idea", "- [x] Task"),
+        remote = note("# Idea two", "- [x] Task today"),
+        local = note("Idea", "- [ ] Task"),
+        mergeBase = note("# Idea", "- [x] Task"),
+        merged = note("Idea two", "- [ ] Task today"),
+    ),
+    "one of two equal letters taken away, and the save was not taken" to Unanswered(
+        base = "comming home",
+        sent = "coming home",
+        remote = "Please comming home",
+        local = "coming home",
+        mergeBase = "comming home",
+        merged = "Please coming home",
+    ),
+    "one of two equal letters taken away, and the save was taken" to Unanswered(
+        base = "comming home",
+        sent = "coming home",
+        remote = "Please coming home",
+        local = "coming home now",
+        mergeBase = "coming home",
+        merged = "Please coming home now",
+    ),
+    "a second equal letter typed, and the save was not taken" to Unanswered(
+        base = "coming home",
+        sent = "comming home",
+        remote = "Please coming home",
+        local = "comming home",
+        mergeBase = "coming home",
+        merged = "Please comming home",
+    ),
+    "one of two equal paragraphs taken away, and the save was not taken" to Unanswered(
+        base = note("A", "A"),
+        sent = "A",
+        remote = note("Theirs", "A", "A"),
+        local = "A",
+        mergeBase = note("A", "A"),
+        merged = note("Theirs", "A"),
+    ),
+    "a second equal paragraph, and the save was not taken" to Unanswered(
+        base = "A",
+        sent = note("A", "A"),
+        remote = note("Theirs", "A"),
+        local = note("A", "A"),
+        mergeBase = "A",
+        merged = note("Theirs", "A", "A"),
+    ),
+)
+
+/** What each side added to one place of [base], and the text both are merged to. */
+private class Added(val base: String, val local: String, val remote: String, val merged: String)
+
+private val HEADED = note("# Home", "Milk", "# Work", "Milk")
+
+private val ADDED = mapOf(
+    "twice by the other side, over a blank page" to
+        Added("", "Milk", HEADED, note("Milk", "# Home", "# Work", "Milk")),
+    "twice by the other side, over a line" to
+        Added("Plan", note("Plan", "Milk"), note("Plan", HEADED), note("Plan", "Milk", "# Home", "# Work", "Milk")),
+    "once by each side" to
+        Added("", "Milk", note("# Home", "Milk"), note("Milk", "# Home")),
+    "twice by the local side" to
+        Added("", note("Milk", "Bread", "Milk"), note("# Home", "Milk"), note("Milk", "Bread", "Milk", "# Home")),
+)
+
+private val LINES = listOf("Milk", "Bread", "# Home", "# Work")
+
+/** A base and two sides of it that only add lines. */
+private class AddedLines(val base: List<String>, val local: List<String>, val remote: List<String>)
+
+/** The same 5,000 pairs of sides on each call, every other one over a page with one line that neither side adds. */
+private fun addedLines(): List<AddedLines> {
+    val random = Random(20_270_102)
+    return List(5_000) { index ->
+        val base = if (index % 2 == 0) emptyList() else listOf("Plan")
+        fun side(): List<String> {
+            val added = List(random.nextInt(1, 7)) { LINES.random(random) }
+            val before = random.nextInt(added.size + 1)
+            return added.take(before) + base + added.drop(before)
+        }
+        AddedLines(base, side(), side())
+    }
+}
+
+/** Fails when [merge] leaves a line there less often than one of the sides has it. */
+private fun assertKeepsLines(merge: (base: String, local: String, remote: String) -> String) {
+    val lost = addedLines().filter { sides ->
+        val (base, local, remote) = listOf(sides.base, sides.local, sides.remote).map { it.joinToString("\n\n") }
+        val merged = merge(base, local, remote).split("\n\n")
+        LINES.any { line ->
+            merged.count { it == line } < maxOf(sides.local.count { it == line }, sides.remote.count { it == line })
+        }
+    }
+    val first = lost.firstOrNull()
+    assertTrue(lost.isEmpty(), "${lost.size} lost a line, first ${first?.base} ${first?.local} ${first?.remote}")
+}
+
 class NoteMergeTest {
+    @Test fun `a text sent without an answer is merged once`() {
+        val wrong = UNANSWERED.mapNotNull { (name, row) ->
+            val base = NoteMerge.mergeBase(row.base, row.sent, row.remote)
+            val merged = NoteMerge.merge(base, row.local, row.remote)
+            "$name: base <$base> merged <$merged>".takeUnless { base == row.mergeBase && merged == row.merged }
+        }
+        assertEquals(emptyList(), wrong)
+    }
+
+    @Test fun `a sent text equal to the server's is the base as it was sent`() {
+        val sent = note(TEAL, "* one", "B")
+        assertEquals(sent, NoteMerge.mergeBase("Anything", sent, sent))
+    }
+
+    @Test fun `what is too much to compare stays as in the base`() {
+        val start = "s".repeat(4000)
+        val (base, sent, remote) = listOf("a", "b", "c").map { start + it.repeat(2001) }
+        assertEquals(base, NoteMerge.mergeBase(base, sent, remote))
+        val (before, mine, theirs) = listOf("base", "sent", "remote").map { side -> note(*Array(2001) { "$side $it" }) }
+        assertEquals(before, NoteMerge.mergeBase(before, mine, theirs))
+    }
+
     @Test fun `blocks only one side changed take that side`() {
         val base = note("A", "B", "C")
         val changed = note("A", "B changed", "C")
@@ -128,6 +392,16 @@ class NoteMergeTest {
     @Test fun `blocks both sides added are kept with the local ones first`() {
         assertEquals(note("A", "Mine", "Theirs"), NoteMerge.merge("A", note("A", "Mine"), note("A", "Theirs")))
         assertEquals(note("A", "Same"), NoteMerge.merge("A", note("A", "Same"), note("A", "Same")))
+    }
+
+    @Test fun `a line is there as often as on the side that added it more often`() {
+        for ((name, row) in ADDED) assertEquals(row.merged, NoteMerge.merge(row.base, row.local, row.remote), name)
+    }
+
+    @Test fun `no line is lost where both sides add lines`() = assertKeepsLines(NoteMerge::merge)
+
+    @Test fun `no line is lost where the text of a refused save is merged`() = assertKeepsLines { base, sent, remote ->
+        NoteMerge.merge(NoteMerge.mergeBase(base, sent, remote), sent, remote)
     }
 
     @Test fun `a block both sides added beside a block both changed is kept once`() {

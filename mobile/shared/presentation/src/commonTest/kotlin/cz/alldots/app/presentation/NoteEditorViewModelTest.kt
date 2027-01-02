@@ -2,6 +2,8 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.JournalPeriodType
+import cz.alldots.app.domain.PageWrite
+import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempChangeKind
 import cz.alldots.app.domain.SempChangeMarks
 import cz.alldots.app.domain.SempReview
@@ -321,7 +323,7 @@ class NoteEditorViewModelTest : NoteEditorTest() {
         vm.close()
     }
 
-    @Test fun `a Journal page another device created meanwhile is shown and not written over`() = runTest(dispatcher) {
+    @Test fun `what was typed is merged into a Journal page another device created meanwhile`() = runTest(dispatcher) {
         journal.onPeriod = { content(periodPage(it, markdown = null, itemId = null)) }
         journal.onEnsure = {
             pages.put("j1", "From the laptop")
@@ -329,8 +331,12 @@ class NoteEditorViewModelTest : NoteEditorTest() {
         }
         val vm = loaded(NoteEditorSource.Journal(JournalPeriodKind.DAY, "2026-11-19"))
         typed(vm, 0, "Mine")
+        assertEquals(listOf("Mine", "From the laptop"), vm.texts())
         assertEquals("From the laptop", pages.markdown["j1"])
-        assertEquals(NoteEditorProblem.RELOADED, vm.state.value.problem)
+        assertNull(vm.state.value.problem)
+        settle()
+        assertEquals("Mine\n\nFrom the laptop", pages.markdown["j1"])
+        assertNull(vm.state.value.problem)
         vm.close()
     }
 
@@ -496,5 +502,166 @@ class NoteEditorReviewTest : NoteEditorTest() {
         pages.failing = "info"
 
         assertNull(factory.pagePath("p1"))
+    }
+}
+
+/** A day of the Journal that two devices write on at once: this one types while the other one's page is found. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class NoteEditorJournalDayTest : NoteEditorTest() {
+    private class Found(val name: String, val typed: List<String>, val page: String, val end: String)
+
+    private val twoLines = listOf(
+        Found("two lines each", listOf("A", "B"), "C\n\nD", "A\n\nB\n\nC\n\nD"),
+        Found("the second typed line", listOf("A", "B"), "B", "A\n\nB"),
+        Found("the typed line is the second", listOf("B"), "A\n\nB", "B\n\nA"),
+    )
+
+    @Test fun `a day ends with what was typed and with the page that was found`() = runTest(dispatcher) {
+        val rows = listOf(
+            Found("another text", listOf("Mine"), "From the laptop", "Mine\n\nFrom the laptop"),
+            Found("a blank page", listOf("Mine"), "", "Mine"),
+            Found("the same words", listOf("Mine"), "Mine", "Mine"),
+            Found("the same words and a block more", listOf("Mine"), "Mine\n\nMore", "Mine\n\nMore"),
+            Found("written on", listOf("Call Petr"), "Call Petr today", "Call Petr\n\nCall Petr today"),
+            Found("headings", listOf("Mine"), "# Plan\n\n## Notes", "Mine\n\n# Plan\n\n## Notes"),
+            Found(
+                "the typed line twice",
+                listOf("Milk"),
+                "# Home\n\nMilk\n\n# Work\n\nMilk",
+                "Milk\n\n# Home\n\n# Work\n\nMilk",
+            ),
+        ) + twoLines
+        for (row in rows) {
+            val vm = emptyDay()
+            journal.onEnsure = { found(row.page) }
+            type(vm, row.typed)
+            settle()
+            settle()
+            assertEquals(row.end, pages.markdown["j1"], row.name)
+            assertNull(vm.state.value.problem, row.name)
+            assertFalse(vm.state.value.saving, row.name)
+            vm.close()
+        }
+    }
+
+    @Test fun `a text only in the editor is merged into its day's page that is read again`() = runTest(dispatcher) {
+        val rows = twoLines + Found("a blank page", listOf("A", "B"), "", "A\n\nB")
+        for (isCreated in listOf(false, true)) {
+            for (row in rows) {
+                val name = "${row.name}, created $isCreated"
+                val vm = if (isCreated) blankDay() else emptyDay()
+                journal.onEnsure = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
+                pages.failing = "replace"
+                type(vm, row.typed)
+                settle()
+                assertEquals(FailureKind.UNAVAILABLE, vm.state.value.problemFailure, name)
+                pages.failing = null
+                found(row.page)
+                journal.onPeriod = { content(periodPage(it, markdown = row.page, itemId = "j1")) }
+                vm.onAction(NoteEditorAction.Refresh)
+                settle()
+                settle()
+                assertEquals(row.end, pages.markdown["j1"], name)
+                vm.close()
+            }
+        }
+    }
+
+    @Test fun `a refused text of a blank day that was typed on is on the page once`() = runTest(dispatcher) {
+        val vm = blankDay()
+        pages.writeAnswer = { _, _ -> PageWrite.Refused(FailureKind.REJECTED) }
+        type(vm, listOf("A", "B"))
+        settle()
+        pages.writeAnswer = null
+        pages.failing = "replace"
+        type(vm, listOf("A, more"))
+        settle()
+        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.problemFailure)
+        pages.failing = null
+        found("A\n\nB\n\nFrom the laptop")
+        vm.onAction(NoteEditorAction.Refresh)
+        settle()
+        assertEquals("A, more\n\nB\n\nFrom the laptop", pages.markdown["j1"])
+        vm.close()
+    }
+
+    @Test fun `what is typed while the page is created and after the merge is shown stays`() = runTest(dispatcher) {
+        val vm = emptyDay()
+        val gate = CompletableDeferred<Unit>()
+        journal.onEnsure = {
+            gate.await()
+            found("From the laptop")
+        }
+        type(vm, listOf("Mine"))
+        settle()
+        type(vm, listOf("Mine, more"))
+        val typedBlock = vm.block(0).id
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(typedBlock, vm.block(0).id)
+        assertEquals(listOf("Mine, more", "From the laptop"), vm.texts())
+        type(vm, listOf("Mine, more and more"))
+        settle()
+        assertEquals("Mine, more and more\n\nFrom the laptop", pages.markdown["j1"])
+        assertEquals(listOf("Mine, more and more", "From the laptop"), vm.texts())
+        vm.close()
+    }
+
+    @Test fun `an editor that closes leaves both texts on the page its write found`() = runTest(dispatcher) {
+        for (isMergeShown in listOf(false, true)) {
+            val vm = emptyDay()
+            journal.onEnsure = { found("From the laptop") }
+            type(vm, listOf("Mine"))
+            if (isMergeShown) settle()
+            assertEquals("From the laptop".takeIf { isMergeShown }, pages.markdown["j1"])
+            vm.close()
+            runCurrent()
+            assertEquals("Mine\n\nFrom the laptop", pages.markdown["j1"], "merge shown $isMergeShown")
+        }
+    }
+
+    @Test fun `a subpage asked for on a day that has a page is not made and it is told`() = runTest(dispatcher) {
+        for (typed in listOf(emptyList(), listOf("Mine"))) {
+            val vm = emptyDay()
+            pages.calls.clear()
+            journal.onEnsure = { found("From the laptop") }
+            type(vm, typed)
+            vm.onAction(NoteEditorAction.MakeSubpage(vm.block(0).id))
+            runCurrent()
+            assertEquals(NoteEditorProblem.RELOADED, vm.state.value.problem, "$typed")
+            assertEquals(typed + "From the laptop", vm.texts(), "$typed")
+            settle()
+            assertEquals((typed + "From the laptop").joinToString("\n\n"), pages.markdown["j1"], "$typed")
+            assertEquals(typed.size, pages.calls.count { it.startsWith("replace") }, "$typed")
+            assertFalse(pages.calls.any { it.startsWith("subpage") }, "$typed")
+            assertEquals(NoteEditorProblem.RELOADED, vm.state.value.problem, "$typed")
+            vm.close()
+        }
+    }
+
+    /** A day nobody wrote on, which has no page. */
+    private fun TestScope.emptyDay(): NoteEditorViewModel {
+        pages.markdown.remove("j1")
+        journal.onPeriod = { content(periodPage(it, markdown = null, itemId = null)) }
+        return loaded(NoteEditorSource.Journal(JournalPeriodKind.DAY, "2026-11-19"))
+    }
+
+    /** A day whose page is there and blank. */
+    private fun TestScope.blankDay(): NoteEditorViewModel {
+        pages.put("j1", "")
+        journal.onPeriod = { content(periodPage(it, markdown = "", itemId = "j1")) }
+        return loaded(NoteEditorSource.Journal(JournalPeriodKind.DAY, "2026-11-19"))
+    }
+
+    /** The other device's page of the day, which holds [page]. */
+    private fun found(page: String): RepositoryResult<String> {
+        pages.put("j1", page)
+        return content("j1")
+    }
+
+    /** Types [lines] from the first block on, each but the first into a new one, before the pause ends. */
+    private fun type(vm: NoteEditorViewModel, lines: List<String>) = lines.forEachIndexed { index, line ->
+        if (index > 0) vm.onAction(NoteEditorAction.Enter(vm.block(index - 1).id, lines[index - 1].length))
+        vm.onAction(NoteEditorAction.SetRuns(vm.block(index).id, listOf(NoteEditorRun(line))))
     }
 }

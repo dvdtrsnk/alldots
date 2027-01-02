@@ -71,6 +71,9 @@ internal class PeopleServer {
     /** Whether the person is no member of the shared project any more. */
     @Volatile var projectGone = false
 
+    /** Whether the events are gone: their pages are not found, and neither is an upload to one. */
+    @Volatile var eventsGone = false
+
     /** Runs before the page of an event is answered. */
     @Volatile var page: suspend () -> Unit = {}
 
@@ -95,7 +98,8 @@ internal class PeopleServer {
 
     private suspend fun ApplicationCall.answerUpload(isReadOnly: Boolean) {
         val body = if (isReadOnly) """{"error":{"code":"space_read_only"}}""" else "{}"
-        json(body, if (isReadOnly) HttpStatusCode.Forbidden else upload())
+        val isGone = eventsGone && request.headers["X-Event-Id"] != null
+        json(body, if (isReadOnly) HttpStatusCode.Forbidden else if (isGone) HttpStatusCode.NotFound else upload())
     }
 
     private suspend fun ApplicationCall.answerSpaces(person: String) {
@@ -103,6 +107,12 @@ internal class PeopleServer {
             """"project":{"id":"$ROOT_PROJECT","name":"Root"}}"""
         val spaces = if (projectGone) "" else space
         if (spacesFail) json("{}", HttpStatusCode.InternalServerError) else json("""{"spaces":[$spaces]}""")
+    }
+
+    private suspend fun ApplicationCall.answerPage(path: String) {
+        page()
+        val page = if (path.endsWith("ev-2")) OTHER_EVENT_PAGE else EVENT_PAGE
+        if (eventsGone) json("{}", HttpStatusCode.NotFound) else json("""{"eventId":"$page"}""")
     }
 
     private suspend fun ApplicationCall.answer() {
@@ -121,10 +131,7 @@ internal class PeopleServer {
             path == "/api/auth/logout" -> json("{}")
             path == "/api/spaces" -> answerSpaces(person)
             projectGone && path != asked -> json("{}", HttpStatusCode.NotFound)
-            path.startsWith("/api/events/pages/") -> {
-                page()
-                json("""{"eventId":"${if (path.endsWith("ev-2")) OTHER_EVENT_PAGE else EVENT_PAGE}"}""")
-            }
+            path.startsWith("/api/events/pages/") -> answerPage(path)
             path == "/api/recordings" -> {
                 arrived += Arrived(token, path != asked, request.headers["X-Event-Id"], bytes)
                 answerUpload(isReadOnly = path != asked && roles[person] == "viewer")
@@ -145,10 +152,107 @@ private suspend fun until(what: () -> String, condition: () -> Boolean) {
 }
 
 /** Where a recording is made: among the person's own things, at an event of theirs, or at one of the shared project. */
-private enum class MadeAt(val event: String?, val inProject: Boolean) {
+internal enum class MadeAt(val event: String?, val inProject: Boolean) {
     OWN(null, false),
     AT_EVENT("ev-1", false),
     IN_PROJECT("ev-1", true),
+}
+
+/** A device with two windows over one directory: the person changes in one, and the other holds the recorder. */
+internal class RecordingDevice(private val closers: MutableList<suspend () -> Unit>) {
+    val server = PeopleServer().also { server -> closers += { server.stop() } }
+    val storage = InMemorySessionStorage()
+    val data: File = Files.createTempDirectory("alldots-data").toFile()
+    private val takes: File = Files.createTempDirectory("alldots-takes").toFile()
+    val recorder = FileRecorder(takes)
+    private val microphone = Microphone(recorder)
+    private val front = window()
+    private val behind = window()
+    private val session = front.sessionViewModel().also { closers += { main { it.close() } } }
+
+    val token: String get() = checkNotNull(storage.load()).token
+
+    private fun window() = HomeSDK(
+        sessionStorage = storage,
+        microphone = microphone,
+        dataDirectory = data.path,
+        previewServerUrl = { server.url },
+    )
+
+    /** Signs [person] in, whoever was signed in before, and returns the token of the new session. */
+    suspend fun signIn(person: String): String {
+        if (storage.load() != null) signOut()
+        val login = main { front.loginViewModel() }
+        main { login.onAction(LoginAction.SignIn("$person@example.com", "secret")) }
+        until({ "$person signed in: ${login.state.value}" }) { session.state.value.phase == SessionPhase.SIGNED_IN }
+        main { login.close() }
+        return token
+    }
+
+    suspend fun signOut() {
+        main { session.onAction(SessionAction.SignOut) }
+        until({ "signed out" }) { session.state.value.phase == SessionPhase.SIGNED_OUT && storage.load() == null }
+    }
+
+    /** The server refuses the session, which the window in front learns from a request of its own. */
+    suspend fun sessionRefused() {
+        server.end(token)
+        val list = main { front.recordings.recordingsViewModel() }
+        until({ "refused" }) { storage.load() == null }
+        main { list.close() }
+    }
+
+    suspend fun recorder(made: MadeAt, inFront: Boolean = false): RecorderViewModel {
+        val window = if (inFront) front else behind
+        val screen = main {
+            val space = if (made.inProject) window.space(PROJECT_SPACE) else null
+            space?.recorderViewModel(made.event) ?: window.recordings.recorderViewModel(made.event)
+        }
+        closers += { main { screen.close() } }
+        // The role is read before anything is recorded.
+        delay(SETTLE_MILLIS)
+        return screen
+    }
+
+    fun kept(): List<String> = File(data, "recordings").walkTopDown().filter { it.isFile }.map { it.name }.toList()
+
+    /** The files the microphone wrote that are still there. */
+    fun recorded(): List<String> = takes.list().orEmpty().toList()
+
+    suspend fun RecorderViewModel.start() {
+        main { onAction(RecorderAction.Start) }
+        // The name is read from the files of the device.
+        delay(SETTLE_MILLIS)
+    }
+
+    /** A recording of the person signed in that is sent, so that the recorder has made requests for them. */
+    suspend fun RecorderViewModel.sentOnce() {
+        start()
+        main { onAction(RecorderAction.Stop) }
+        until({ "sent once ${state.value}" }) { state.value == RecorderState() }
+        server.arrived.clear()
+    }
+
+    suspend fun RecorderViewModel.saysItIsKept(label: String) {
+        until({ "$label: said, but ${state.value}, ${server.arrived}" }) { state.value.keptForItsPerson }
+        assertEquals(RecorderState(keptForItsPerson = true), state.value, label)
+    }
+
+    /** Kept until `ann` is back and a window is connected, and then sent once, as her own unless [inProject]. */
+    suspend fun reachesAnn(
+        label: String,
+        bytes: String = "audio-1",
+        inProject: Boolean = false,
+        event: String? = null,
+    ) {
+        assertEquals(2, kept().size, "$label: kept for ann")
+        server.arrived.clear()
+        val ann = signIn("ann")
+        window()
+        until({ "$label: sent ${kept()}" }) { kept().isEmpty() }
+        delay(SETTLE_MILLIS)
+        assertEquals(listOf(Arrived(ann, inProject, event, bytes)), server.arrived.toList(), label)
+    }
 }
 
 /** Whose a recording is when the person changes in one window of the iPad while another holds the recorder. */
@@ -163,95 +267,11 @@ class RecordingPersonLiveSDKTest {
         Dispatchers.resetMain()
     }
 
-    /** A device with two windows over one directory: the person changes in one, and the other holds the recorder. */
-    private inner class Device {
-        val server = PeopleServer().also { server -> closers += { server.stop() } }
-        val storage = InMemorySessionStorage()
-        val data: File = Files.createTempDirectory("alldots-data").toFile()
-        private val microphone = Microphone(FileRecorder(Files.createTempDirectory("alldots-takes").toFile()))
-        private val front = window()
-        private val behind = window()
-        private val session = front.sessionViewModel().also { closers += { main { it.close() } } }
-
-        val token: String get() = checkNotNull(storage.load()).token
-
-        private fun window() = HomeSDK(
-            sessionStorage = storage,
-            microphone = microphone,
-            dataDirectory = data.path,
-            previewServerUrl = { server.url },
-        )
-
-        /** Signs [person] in, whoever was signed in before, and returns the token of the new session. */
-        suspend fun signIn(person: String): String {
-            if (storage.load() != null) signOut()
-            val login = main { front.loginViewModel() }
-            main { login.onAction(LoginAction.SignIn("$person@example.com", "secret")) }
-            until({ "$person signed in: ${login.state.value}" }) { session.state.value.phase == SessionPhase.SIGNED_IN }
-            main { login.close() }
-            return token
-        }
-
-        suspend fun signOut() {
-            main { session.onAction(SessionAction.SignOut) }
-            until({ "signed out" }) { session.state.value.phase == SessionPhase.SIGNED_OUT && storage.load() == null }
-        }
-
-        /** The server refuses the session, which the window in front learns from a request of its own. */
-        suspend fun sessionRefused() {
-            server.end(token)
-            val list = main { front.recordings.recordingsViewModel() }
-            until({ "refused" }) { storage.load() == null }
-            main { list.close() }
-        }
-
-        suspend fun recorder(made: MadeAt, inFront: Boolean = false): RecorderViewModel {
-            val window = if (inFront) front else behind
-            val screen = main {
-                val space = if (made.inProject) window.space(PROJECT_SPACE) else null
-                space?.recorderViewModel(made.event) ?: window.recordings.recorderViewModel(made.event)
-            }
-            closers += { main { screen.close() } }
-            // The role is read before anything is recorded.
-            delay(SETTLE_MILLIS)
-            return screen
-        }
-
-        fun kept(): List<String> = File(data, "recordings").walkTopDown().filter { it.isFile }.map { it.name }.toList()
-
-        suspend fun RecorderViewModel.start() {
-            main { onAction(RecorderAction.Start) }
-            // The name is read from the files of the device.
-            delay(SETTLE_MILLIS)
-        }
-
-        /** A recording of the person signed in that is sent, so that the recorder has made requests for them. */
-        suspend fun RecorderViewModel.sentOnce() {
-            start()
-            main { onAction(RecorderAction.Stop) }
-            until({ "sent once ${state.value}" }) { state.value == RecorderState() }
-            server.arrived.clear()
-        }
-
-        suspend fun RecorderViewModel.saysItIsKept(label: String) {
-            until({ "$label: said, but ${state.value}, ${server.arrived}" }) { state.value.keptForItsPerson }
-            assertEquals(RecorderState(keptForItsPerson = true), state.value, label)
-        }
-
-        /** Kept until `ann` is back and a window is connected, and then sent once, as her own. */
-        suspend fun reachesAnn(label: String, bytes: String = "audio-1") {
-            assertEquals(2, kept().size, "$label: kept for ann")
-            server.arrived.clear()
-            val ann = signIn("ann")
-            window()
-            until({ "$label: sent ${kept()}" }) { kept().isEmpty() }
-            delay(SETTLE_MILLIS)
-            assertEquals(listOf(Arrived(ann, false, null, bytes)), server.arrived.toList(), label)
-        }
-    }
-
-    private fun each(places: List<MadeAt> = MadeAt.entries, test: suspend Device.(MadeAt) -> Unit) = runBlocking<Unit> {
-        for (made in places) Device().test(made)
+    private fun each(
+        places: List<MadeAt> = MadeAt.entries,
+        test: suspend RecordingDevice.(MadeAt) -> Unit,
+    ) = runBlocking<Unit> {
+        for (made in places) RecordingDevice(closers).test(made)
     }
 
     @Test fun `a recording stopped after another person signed in is kept for the one who started it`() = each { made ->

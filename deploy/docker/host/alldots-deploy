@@ -169,12 +169,13 @@ deploy() {
   docker build --pull -q -f "$context/deploy/docker/postgres.Dockerfile" -t "$postgres_image" "$context/deploy/docker" >/dev/null
 
   local baseline
-  baseline="$(cat "$context"/backend/packages/data/src/db/migrations/*.sql | sha256sum | cut -d' ' -f1)"
+  # The baseline alone: `migrate` applies the later files to a database that already holds data.
+  baseline="$(sha256sum <"$context/backend/packages/data/src/db/migrations/0001_baseline.sql" | cut -d' ' -f1)"
   COMPOSE_ENV="$work/compose.env"
   write_compose_env "$COMPOSE_ENV" "$image" "$postgres_image" "$label"
 
   if pgdata_exists && [[ "$(cat "$STATE/baseline.sha256" 2>/dev/null)" != "$baseline" ]]; then
-    # The backend carries no migrations: a changed baseline needs a fresh database
+    # Nothing converts a database to another baseline: it needs a fresh one
     # (docs/architecture/migrations-and-seeding.md).
     if [[ "$ENV_NAME" != dev ]]; then
       die "the baseline schema differs from the one the $ENV_NAME database was created from, and that database holds real data: do not reset it; the change needs the owner, see docs/architecture/migrations-and-seeding.md"

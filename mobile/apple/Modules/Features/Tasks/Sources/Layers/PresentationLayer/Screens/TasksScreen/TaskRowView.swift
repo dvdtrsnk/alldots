@@ -28,8 +28,8 @@ struct TaskRowView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.title)
                     .foregroundStyle(isClosed ? Theme.Colors.secondaryText : Color.primary)
-                if !row.notes.isEmpty {
-                    Text(row.notes).font(.subheadline).foregroundStyle(Theme.Colors.secondaryText).lineLimit(2)
+                if let note = Self.note(of: row) {
+                    Text(verbatim: note).font(.subheadline).foregroundStyle(Theme.Colors.secondaryText).lineLimit(2)
                 }
                 detailLine
             }
@@ -187,6 +187,11 @@ private extension TaskRowView {
 
 // MARK: - Words
 extension TaskRowView {
+
+    /// The words of the task's note; `nil` when there is nothing to read.
+    static func note(of row: TaskRow) -> String? {
+        row.notesText.isEmpty ? nil : row.notesText
+    }
 
     /// The names of the people a task is assigned to, a former member marked.
     static func assigneeNames(_ row: TaskRow) -> [String] {

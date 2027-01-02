@@ -32,11 +32,14 @@ class HttpRecordingsRepository internal constructor(
 
     override suspend fun upload(audio: CapturedAudio, eventId: String?): RepositoryResult<Unit> {
         val bytes = readFile(audio.path) ?: return RepositoryResult.Failure(FailureKind.NOT_FOUND)
-        val headers = buildList {
-            add("X-Filename" to audio.fileName)
-            add("X-Recorded-At" to audio.recordedAt)
-            eventId?.let { add("X-Event-Id" to it) }
-        }
-        return api.upload("/api/recordings", RawBody(audio.mimeType, bytes), headers).ignoreBody()
+        val body = RawBody(audio.mimeType, bytes)
+        return api.upload(RECORDING_UPLOAD_PATH, body, recordingHeaders(audio, eventId)).ignoreBody()
     }
+}
+
+/** What the server is told beside the bytes of [audio]: its name, its time and the event [eventId], if any. */
+internal fun recordingHeaders(audio: CapturedAudio, eventId: String?): List<Pair<String, String>> = buildList {
+    add("X-Filename" to audio.fileName)
+    add("X-Recorded-At" to audio.recordedAt)
+    eventId?.let { add("X-Event-Id" to it) }
 }

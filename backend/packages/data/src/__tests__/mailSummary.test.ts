@@ -2,7 +2,7 @@ import "../domainWriteHooks.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { runAsSystem, runInTenant } from "@alldots/shared";
@@ -265,6 +265,26 @@ describe("GET /api/mail/summary (issue gh-1688)", () => {
     expect(counts.unreadInbox).toBe(unread.length);
     expect(counts.flagged).toBe(flagged.length);
     expect({ unreadInbox: counts.unreadInbox, flagged: counts.flagged }).toEqual({ unreadInbox: 4, flagged: 2 });
+  });
+
+  it("finds the unread candidates through the partial index of the items that are not read", async () => {
+    await seedThreads(tenant, "plan");
+    await admin.query("VACUUM (ANALYZE) items, item_relations, mail_message_meta");
+
+    const plan = await inTenant(tenant, async (client) => {
+      const sent = vi.spyOn(client, "query");
+      await countUnreadInboxThreads(client);
+      const text = z.string().parse(sent.mock.calls[0]?.[0]);
+      sent.mockRestore();
+      // A table this small is as cheap to read whole, so only the plain index scans are left to choose from.
+      await client.query("SET LOCAL enable_seqscan = off");
+      await client.query("SET LOCAL enable_bitmapscan = off");
+      // `text` is the captured production statement with its value bound; nothing is interpolated from input.
+      const { rows } = await client.query<{ "QUERY PLAN": string }>(`EXPLAIN ${text}`, [null]);
+      return rows.map((row) => row["QUERY PLAN"]).join("\n");
+    });
+
+    expect(plan).toContain("items_unread_idx");
   });
 
   it("answers the counts, sempDrafts 0, the accounts and the ones that need a new sign-in", async () => {

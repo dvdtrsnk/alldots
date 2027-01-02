@@ -13,6 +13,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -26,8 +27,11 @@ import kotlinx.coroutines.sync.withLock
  * the blocks it left unchanged keeping their ids; a change typed while that write was under way is merged into it and
  * written after the next pause. A change the server cannot be reached for is kept on the device and counts as saved
  * there; a page that could not be merged is read again, and editing ends
- * (docs/adr/2026-11-23-note-edits-merge-three-ways-and-wait-on-the-device.md). Only the blocks a change touched are
- * written anew; the others keep the Markdown lines they were read from.
+ * (docs/adr/2026-11-23-note-edits-merge-three-ways-and-wait-on-the-device.md). A change that neither the server nor
+ * the device took, as far as a write answered with [FailureKind.UNAVAILABLE] tells, counts as only in the editor: the
+ * next write carries it, and a page read again that differs is merged with it. So is a Journal page another device
+ * created and the first write finds. Only the blocks a change touched are written anew; the others keep the Markdown
+ * lines they were read from, as [NoteDocument.markdown] writes them at their place.
  *
  * Writes run in a scope of their own, which closing the ViewModel does not cancel: a write already sent finishes, and
  * a change still waiting for its pause when the ViewModel closes is written then. It is written for the
@@ -59,8 +63,17 @@ internal class NotePageStore(
      */
     private var refused: String? = null
 
+    /**
+     * Whether the last write, or the creation of a Journal page for it, was answered with [FailureKind.UNAVAILABLE] and
+     * no page was shown since: what was typed after [base] then counts as only in the editor.
+     */
+    private var onlyHere = false
+
     /** The Markdown the next write is edited from. */
     private val base: String get() = refused ?: saved
+
+    /** The Markdown a page read again keeps what was typed after; `null` when it takes the editor's place. */
+    private val typedOver: String? get() = base.takeIf { onlyHere || refused != null }
 
     /** The Markdown of the write under way; `null` while there is none. */
     private var writing: String? = null
@@ -127,7 +140,8 @@ internal class NotePageStore(
      * The blocks the answer holds unchanged keep their ids, so the caret stays: the server tells of every write of the
      * page, this device's own included, and a reread follows each. An answer of the version the device holds already
      * changes nothing. After a write the server refused the page read holds the refused text, and what was typed since
-     * is merged into it.
+     * is merged into it. So is a text that counts as only in the editor, as no answer says that the server or the
+     * device took it; the merge is written after the pause.
      *
      * A note kept as text is not read: [text] is what its owner holds now, shown in place the same way, unless it is
      * the Markdown handed to the owner last (most often the owner's echo of it) or a change has not been handed to
@@ -142,7 +156,7 @@ internal class NotePageStore(
     fun reread(text: String? = null) {
         if (host.state.phase != NoteEditorPhase.CONTENT) return
         if (source is NoteEditorSource.Text && text != null) {
-            owner.told(text, NoteDocument.markdown(blocks, origin), saved)
+            owner.told(text, markdownOf(blocks), saved)
                 ?.let { apply(NoteSnapshot(null, null, it, "", null), inPlace = true) }
         }
         missed = host.state.saving
@@ -158,7 +172,7 @@ internal class NotePageStore(
                 answered !is Answer.Done -> Unit
                 // What came meanwhile may be older than the change this answer was dropped for telling of.
                 !current -> reread()
-                answered.value.isNews(host.state, etag, base) -> apply(answered.value, inPlace = true, refused)
+                answered.value.isNews(host.state, etag, base) -> showFound(answered.value, typedOver)
             }
         }
     }
@@ -174,7 +188,7 @@ internal class NotePageStore(
 
     /** Notes who is typing. What is added to a text that was not written yet belongs to the author of that text. */
     private fun typed() {
-        if (host.state.saving || refused != null || NoteDocument.markdown(blocks, origin) != saved) return
+        if (host.state.saving || refused != null || markdownOf(blocks) != saved) return
         author = host.scope.accountOr(repositories.pages.author())
     }
 
@@ -182,7 +196,7 @@ internal class NotePageStore(
         blocks = next
         if (!isReplay) edited = true
         generation++
-        val pending = refused != null || NoteDocument.markdown(next, origin) != saved
+        val pending = refused != null || markdownOf(next) != saved
         host.update { it.copy(blocks = next.toEditor(), wordCount = NoteDocument.wordCount(next), saving = pending) }
         waitJob?.cancel()
         waitJob = host.scope.launch {
@@ -192,6 +206,10 @@ internal class NotePageStore(
             writer.launch { persist(ensurePage = false) }
         }
     }
+
+    /** The Markdown [blocks] are written as: a text its owner keeps has the dates as they were typed. */
+    private fun markdownOf(blocks: List<NoteBlock>): String =
+        NoteDocument.markdown(blocks, origin, isOwnerText = source is NoteEditorSource.Text)
 
     /** Writes a waiting change at once. */
     fun flush() {
@@ -230,11 +248,16 @@ internal class NotePageStore(
 
     /**
      * Shows [snapshot]; [inPlace] keeps the ids of the blocks it holds unchanged. What was typed after the Markdown
-     * [typedSince], if any, is merged into it and written next.
+     * [typedSince], if any, is merged into it, both read as changes of [over], and written next.
      */
-    private fun apply(snapshot: NoteSnapshot, inPlace: Boolean = false, typedSince: String? = null) {
+    private fun apply(
+        snapshot: NoteSnapshot,
+        inPlace: Boolean = false,
+        typedSince: String? = null,
+        over: String? = typedSince,
+    ) {
         val before = blocks
-        val typed = NoteDocument.markdown(blocks, origin)
+        val typed = markdownOf(blocks)
         generation++
         itemId = snapshot.itemId
         etag = snapshot.etag
@@ -244,8 +267,9 @@ internal class NotePageStore(
         val read = if (inPlace) NoteMerge.adopt(blocks, parsed) else parsed
         blocks = read.blocks
         origin = read.source
-        saved = NoteDocument.markdown(blocks, origin)
+        saved = markdownOf(blocks)
         refused = null
+        onlyHere = false
         host.update {
             it.copy(
                 phase = NoteEditorPhase.CONTENT,
@@ -258,14 +282,25 @@ internal class NotePageStore(
                 saving = false,
             )
         }
-        if (typedSince != null && typed != typedSince) {
-            val merged = NoteDocument.parse(NoteMerge.merge(typedSince, typed, saved), newId)
+        if (typedSince != null && over != null && typed != typedSince) {
+            val merged = NoteDocument.parse(NoteMerge.merge(over, typed, saved), newId)
             show(NoteMerge.adopt(before, merged).blocks, isReplay = false)
         }
     }
 
+    /**
+     * Shows [found] in place, with what was typed after [typedSince], if any, merged into it. A page the server holds no
+     * block of shows an empty one, which is no line of either text: merged over it, the first lines of both would be
+     * taken for one block, so the two are merged over a page without any. A [found] that is blank shows that block too,
+     * and is merged over it.
+     */
+    private fun showFound(found: NoteSnapshot, typedSince: String?) {
+        val hadNoBlock = serverBlank && refused == null && found.markdown.isNotBlank()
+        apply(found, inPlace = true, typedSince, over = if (hadNoBlock) "" else typedSince)
+    }
+
     private suspend fun persist(ensurePage: Boolean): Boolean = writes.withLock {
-        val markdown = NoteDocument.markdown(blocks, origin)
+        val markdown = markdownOf(blocks)
         when {
             source is NoteEditorSource.Text -> {
                 if (markdown != saved) host.emit(NoteEditorEffect.TextChanged(markdown, owner.handed(markdown)))
@@ -277,25 +312,27 @@ internal class NotePageStore(
             markdown == saved && refused == null && !(ensurePage && (itemId == null || serverBlank)) -> true
             else -> {
                 writing = markdown
-                write(markdown).also { writing = null }
+                write(markdown, ensurePage).also { writing = null }
             }
         }
     }.also {
         // A text that was not written and that the device does not hold is only here: it stays until a write succeeds.
-        if (missed && (refused != null || NoteDocument.markdown(blocks, origin) == saved)) reread()
+        if (missed && (refused != null || markdownOf(blocks) == saved)) reread()
     }
 
-    private suspend fun write(markdown: String): Boolean {
+    private suspend fun write(markdown: String, ensurePage: Boolean): Boolean {
         val typedBy = author
-        val id = itemId ?: created()
+        val id = itemId ?: created(ensurePage)
         val token = etag
         val before = saved
         if (id == null || token == null) return false
         val hadEdits = edited
         val center = undo.takeIf { hadEdits }
         edited = false
+        val answered = answer { repositories.pages.replace(id, markdown, token, base, typedBy) }
+        onlyHere = answered.isUnavailable()
         // What the server, or the device until the server can be reached, holds now; `null` when nothing was written.
-        val holds = when (val answered = answer { repositories.pages.replace(id, markdown, token, base, typedBy) }) {
+        val holds = when (answered) {
             is Answer.Rejected -> {
                 host.update { it.failed(answered.kind) }
                 null
@@ -332,24 +369,26 @@ internal class NotePageStore(
         }
         if (holds == null) {
             // A change not written stays in the editor, so the write that succeeds later is the one undo takes back.
-            edited = edited or (hadEdits and (NoteDocument.markdown(blocks, origin) != saved))
+            edited = edited or (hadEdits and (markdownOf(blocks) != saved))
         } else {
             generation++
             saved = holds
             val solved = refused != null
             refused = null
             serverBlank = holds.isBlank()
-            val pending = NoteDocument.markdown(blocks, origin) != saved
+            val pending = markdownOf(blocks) != saved
             host.update { it.written(pending, settings.now(), solved) }
         }
         return holds != null
     }
 
     /**
-     * Creates the page of a Journal period on its first change. A page another device created meanwhile is not
-     * written over: it is shown instead.
+     * Creates the page of a Journal period on its first change; `null` when that failed or found a page another device
+     * wrote on meanwhile. That page is not written over: what was typed is merged into it, in place, and the merge is
+     * written after the pause, or at once when the editor is closed, as no pause starts then. With [ensurePage] an
+     * action asked for the page and is not done, which the banner of a page read again tells.
      */
-    private suspend fun created(): String? {
+    private suspend fun created(ensurePage: Boolean): String? {
         val period = (source as? NoteEditorSource.Journal)?.let { JournalPeriod(it.kind.toType(), it.period) }
             ?: return null
         val answered = answer {
@@ -360,14 +399,19 @@ internal class NotePageStore(
             is Answer.Done -> reads.document(made.value, "", null)
         }
         return when (document) {
-            is Answer.Rejected -> host.update { it.failed(document.kind) }.let { null }
+            is Answer.Rejected -> {
+                onlyHere = document.isUnavailable()
+                host.update { it.failed(document.kind) }
+                null
+            }
             is Answer.Done -> if (document.value.markdown.isBlank()) {
                 itemId = document.value.itemId
                 etag = document.value.etag
                 itemId
             } else {
-                apply(document.value)
-                host.update { it.reloaded() }
+                showFound(document.value, typedSince = base)
+                if (ensurePage) host.update { it.reloaded() }
+                if (!host.scope.isActive) flush()
                 null
             }
         }
@@ -451,6 +495,9 @@ internal fun NoteEditorState.reloaded() =
 
 internal fun NoteEditorState.failed(kind: FailureKind?) =
     copy(saving = false, working = false, problem = NoteEditorProblem.FAILED, problemFailure = kind)
+
+/** Whether this answer to a write leaves the text with neither the server nor the device, as far as it tells. */
+private fun Answer<*>.isUnavailable(): Boolean = (this as? Answer.Rejected)?.kind == FailureKind.UNAVAILABLE
 
 /** Whether [answered] says the page of an item is not there: deleted, or hidden by an app module that went off. */
 private fun isGone(source: NoteEditorSource, answered: Answer<*>): Boolean =

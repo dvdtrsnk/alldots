@@ -32,13 +32,15 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.ExperimentalTime
 
 private const val OWED_QUIET_MILLIS = 500L
 
 private const val SPACES = """{"spaces":[{"id":"$SPACE_A","role":"editor","timezone":"UTC","locale":"en",""" +
     """"project":{"id":"p","name":"S"}}]}"""
 
-/** A hand-over the disk refuses is remembered: a later round makes it, and none deletes the take before. */
+/** A hand-over the disk refuses is remembered: a later round makes it, and none sends the take to its space. */
+@OptIn(ExperimentalTime::class)
 internal class RecordingOwedTest {
     @Test fun `a take that could not be handed over goes to the person's own recordings in a later round`() =
         runBlocking<Unit> {

@@ -609,6 +609,22 @@
         }
       }
     },
+    "recorder.interrupted" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nahrávání se přerušilo. Nahrávka obsahuje to, co se do té chvíle nahrálo."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The recording was interrupted. It holds what was recorded until then."
+          }
+        }
+      }
+    },
     "recorder.keptForItsPerson" : {
       "localizations" : {
         "cs" : {

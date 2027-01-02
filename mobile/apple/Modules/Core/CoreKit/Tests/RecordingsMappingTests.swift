@@ -116,7 +116,8 @@ final class RecordingsMappingTests: XCTestCase {
                 problem: .uploadFailed,
                 failure: .unavailable,
                 ownPlace: false,
-                keptForItsPerson: false
+                keptForItsPerson: false,
+                interrupted: false
             )
         )
         XCTAssertEqual(state.elapsedSeconds, 42)
@@ -128,7 +129,7 @@ final class RecordingsMappingTests: XCTestCase {
         let recording = SharedRecorderScreenModel.state(
             SharedSDK.RecorderState(
                 phase: .recording, elapsedSeconds: 1, levels: [], problem: nil, failure: nil, ownPlace: false,
-                keptForItsPerson: false
+                keptForItsPerson: false, interrupted: false
             )
         )
         XCTAssertTrue(recording.busy)
@@ -136,15 +137,17 @@ final class RecordingsMappingTests: XCTestCase {
         XCTAssertFalse(recording.canRetry)
         XCTAssertFalse(recording.ownPlace)
         XCTAssertFalse(recording.keptForItsPerson)
+        XCTAssertFalse(recording.interrupted)
         let handedOver = SharedSDK.RecorderState(
             phase: .idle, elapsedSeconds: 0, levels: [], problem: nil, failure: nil, ownPlace: true,
-            keptForItsPerson: false
+            keptForItsPerson: false, interrupted: true
         )
         XCTAssertTrue(SharedRecorderScreenModel.state(handedOver).ownPlace)
+        XCTAssertTrue(SharedRecorderScreenModel.state(handedOver).interrupted)
         XCTAssertFalse(SharedRecorderScreenModel.state(handedOver).keptForItsPerson)
         let keptForItsPerson = SharedSDK.RecorderState(
             phase: .idle, elapsedSeconds: 0, levels: [], problem: nil, failure: nil, ownPlace: false,
-            keptForItsPerson: true
+            keptForItsPerson: true, interrupted: false
         )
         XCTAssertTrue(SharedRecorderScreenModel.state(keptForItsPerson).keptForItsPerson)
         XCTAssertFalse(SharedRecorderScreenModel.state(keptForItsPerson).ownPlace)
@@ -157,6 +160,7 @@ final class RecordingsMappingTests: XCTestCase {
         XCTAssertTrue(SharedRecorderScreenModel.action(.resume) is SharedSDK.RecorderActionResume)
         XCTAssertTrue(SharedRecorderScreenModel.action(.stop) is SharedSDK.RecorderActionStop)
         XCTAssertTrue(SharedRecorderScreenModel.action(.discard) is SharedSDK.RecorderActionDiscard)
+        XCTAssertTrue(SharedRecorderScreenModel.action(.leave) is SharedSDK.RecorderActionLeave)
         XCTAssertTrue(SharedRecorderScreenModel.action(.retry) is SharedSDK.RecorderActionRetry)
         let imported = SharedRecorderScreenModel.action(.importFile(path: "/a.m4a")) as? SharedSDK.RecorderActionImport
         XCTAssertEqual(imported?.path, "/a.m4a")

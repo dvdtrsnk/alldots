@@ -95,7 +95,7 @@ internal class MovedServer {
     var owner = true
     var reachable = true
 
-    /** Answers every write with a server error without doing it. */
+    /** Answers every write, and the read of a page that goes before one, with a server error without doing it. */
     var writesDown = false
     var loseNextAnswer = false
 
@@ -207,6 +207,7 @@ internal class MovedServer {
         return when {
             path == "/api/schema" -> Answer(200, schema(asked))
             method == HttpMethod.Post && QUERY_PATH.matches(path) -> query(asked, path)
+            writesDown && path.endsWith("/page.md") -> refusal(503, "unavailable")
             method == HttpMethod.Get && item != null -> read(asked, item.groupValues[1], item.groupValues[2])
             method == HttpMethod.Get -> Answer(200, "{}")
             writesDown -> refusal(503, "unavailable")

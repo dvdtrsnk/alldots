@@ -114,12 +114,19 @@ else
 fi
 
 cd "$mobile_root"
+# The Kotlin compiler links the framework inside Gradle's own process, and a release link, which optimizes the whole
+# program, does not fit into the heap gradle.properties sets. Only Release gets more, so Debug builds and test runs take
+# no more memory. The property replaces org.gradle.jvmargs as a whole, so it repeats the file encoding.
+gradle=(./gradlew)
+if [[ "$CONFIGURATION" == Release ]]; then
+    gradle+=("-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8")
+fi
 # Gradle always assesses the framework's inputs itself; a skip based on file times could keep a framework whose
 # exported API is out of date.
 if [[ "$integration_mode" == --build-only ]]; then
-    exec ./gradlew ":shared:umbrella:assemble${CONFIGURATION}AppleFrameworkForXcode${kotlin_target}" --no-daemon
+    exec "${gradle[@]}" ":shared:umbrella:assemble${CONFIGURATION}AppleFrameworkForXcode${kotlin_target}" --no-daemon
 fi
 if [[ ${WRAPPER_EXTENSION:-} != app || "$FRAMEWORKS_FOLDER_PATH" != *"$frameworks_folder_suffix" ]]; then
     fail "only the application target embeds the Kotlin framework (got FRAMEWORKS_FOLDER_PATH '$FRAMEWORKS_FOLDER_PATH')"
 fi
-exec ./gradlew :shared:umbrella:embedAndSignAppleFrameworkForXcode --no-daemon
+exec "${gradle[@]}" :shared:umbrella:embedAndSignAppleFrameworkForXcode --no-daemon

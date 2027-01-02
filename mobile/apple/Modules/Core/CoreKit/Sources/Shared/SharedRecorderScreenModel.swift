@@ -55,7 +55,8 @@ extension SharedRecorderScreenModel {
             busy: state.busy,
             canRetry: state.canRetry,
             ownPlace: state.ownPlace,
-            keptForItsPerson: state.keptForItsPerson
+            keptForItsPerson: state.keptForItsPerson,
+            interrupted: state.interrupted
         )
     }
 
@@ -88,6 +89,7 @@ extension SharedRecorderScreenModel {
         case .resume: SharedSDK.RecorderActionResume.shared
         case .stop: SharedSDK.RecorderActionStop.shared
         case .discard: SharedSDK.RecorderActionDiscard.shared
+        case .leave: SharedSDK.RecorderActionLeave.shared
         case .retry: SharedSDK.RecorderActionRetry.shared
         case .importFile(let path): SharedSDK.RecorderActionImport(path: path)
         }

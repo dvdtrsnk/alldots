@@ -1,10 +1,13 @@
 package cz.alldots.app.domain.note
 
+import cz.alldots.app.domain.ListPlaces
+import cz.alldots.app.domain.NumberedLine
 import cz.alldots.app.domain.PageBlockType
 
 /**
  * Reads Markdown as people and other apps write it: each line is a block, its indentation a level, and blank lines only
- * stand between blocks. The page's own Markdown is read by [NoteDocument].
+ * stand between blocks. A line with a number is an item only where [ListPlaces] takes it, counted over the blocks read
+ * here; any other one has no prefix and keeps its number. The page's own Markdown is read by [NoteDocument].
  */
 internal object NoteMarkdownReader {
 
@@ -12,20 +15,26 @@ internal object NoteMarkdownReader {
     fun read(lines: List<String>, inherited: PageBlockType): List<NoteBlock> {
         val blocks = mutableListOf<NoteBlock>()
         val levels = Levels()
+        val places = ListPlaces()
         var fence: MutableList<String>? = null
+        fun add(block: NoteBlock) {
+            blocks += block
+            places.add(block.type, block.indent)
+        }
         for (line in lines) {
             val content = line.trim()
             val code = fence
             when {
                 isFence(content) -> {
-                    if (code != null) blocks += NotePastedText.code(code)
+                    if (code != null) add(NotePastedText.code(code))
                     fence = if (code == null) mutableListOf() else null
                 }
                 code != null -> code += line
                 content.isNotEmpty() && !isRule(content) -> {
-                    val (type, done, text) = line(content)
-                    val indent = levels.of(line, isList = type in LISTS).coerceAtMost(NOTE_MAX_INDENT)
-                    blocks += NoteBlock("", type ?: inherited, indent, done, NoteInlineReader.read(text))
+                    val indent = levels.of(line).coerceAtMost(NOTE_MAX_INDENT)
+                    val (type, done, text) = line(content) { places.takes(it, indent) }
+                    if (type in LISTS) levels.addItem(line)
+                    add(NoteBlock("", type ?: inherited, indent, done, NoteInlineReader.read(text)))
                 }
             }
         }
@@ -42,18 +51,30 @@ internal object NoteMarkdownReader {
     private class Levels {
         private val widths = mutableListOf<Int>()
 
-        fun of(line: String, isList: Boolean): Int {
-            val width = line.takeWhile { it == ' ' || it == '\t' }.sumOf { if (it == '\t') TAB_WIDTH else 1 }
-            if (isList || width > 0) widths.removeAll { it >= width } else widths.clear()
-            return widths.size.also { if (isList) widths += width }
+        /** The level of [line], which ends the items that are not above it. */
+        fun of(line: String): Int {
+            val width = widthOf(line)
+            widths.removeAll { it >= width }
+            return widths.size
         }
+
+        /** Puts the item on [line] above the lines that follow. */
+        fun addItem(line: String) {
+            widths += widthOf(line)
+        }
+
+        private fun widthOf(line: String) =
+            line.takeWhile { it == ' ' || it == '\t' }.sumOf { if (it == '\t') TAB_WIDTH else 1 }
     }
 
     /** A line without its prefix, which gave the [type]; `null` when it had none. */
     private data class Line(val type: PageBlockType?, val done: Boolean, val text: String)
 
-    private fun line(content: String): Line {
+    private fun line(content: String, isItem: (NumberedLine) -> Boolean): Line {
         val (type, match) = PREFIXES.firstNotNullOfOrNull { (type, prefix) -> prefix.find(content)?.let { type to it } }
+            ?.takeIf { (type, match) ->
+                type != PageBlockType.NUMBER || isItem(NumberedLine(match.groupValues[1], match.groupValues.last()))
+            }
             ?: return Line(null, false, content)
         val done = type == PageBlockType.TODO && match.groupValues[1].equals("x", ignoreCase = true)
         return Line(type, done, match.groupValues.last())
@@ -70,7 +91,7 @@ internal object NoteMarkdownReader {
         PageBlockType.H2 to Regex("^## +(.*?)(?: +#+)?$"),
         PageBlockType.H3 to Regex("^#{3,6} +(.*?)(?: +#+)?$"),
         PageBlockType.BULLET to Regex("^[-*+•◦▪‣] +(.*)$"),
-        PageBlockType.NUMBER to Regex("^\\d{1,3}[.)] +(.*)$"),
+        PageBlockType.NUMBER to Regex("^(\\d{1,3})[.)] +(.*)$"),
         PageBlockType.QUOTE to Regex("^> ?(.*)$"),
     )
 }

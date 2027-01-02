@@ -6588,6 +6588,16 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
         expect(await docUpdateAuthors(existing.itemId)).toEqual(["ai_agent", "user"]);
       });
 
+      it("keeps the day of a date at the start of a line of the entry", async () => {
+        const card = await journalCard(entry({ markdown: "24. 11. 2026 zavolat" }));
+
+        await confirmCard(card.id);
+
+        const itemId = await theDay();
+        const page = await withTransaction(pool, (client) => readPageMarkdown(client, itemId));
+        expect(page.markdown).toBe("24\\. 11. 2026 zavolat");
+      });
+
       it("persists the inserted block ids exactly in the primary result, without the blocks the day already had", async () => {
         const existing = await dayWithBlocks(DAY, "Morning.");
         const card = await journalCard(entry({ markdown: "Evening.\n\n- ran\n- read" }));

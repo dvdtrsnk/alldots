@@ -50,7 +50,7 @@ struct AppScene: View {
                 }
                 .environment(\.itemZoomNamespace, itemZoom)
                 .modifier(LiveUpdates(models: composition.models))
-                .modifier(UndoBridge(model: composition.models.makeUndo()))
+                .modifier(UndoBridge(registrar: composition.undo))
                 .modifier(
                     NotificationUpkeep(
                         notifications: composition.notifications,
@@ -69,6 +69,7 @@ struct AppScene: View {
         }
         .modifier(PreviewFallbackNotice(support: composition.preview))
         .task { await composition.preview.start(models: composition.models) }
+        .task { await composition.undo.observe() }
         .passwordResetLinks(models: composition.models, navigation: composition.navigation)
         .serverEnvironmentMenu(models: composition.models, navigation: composition.navigation) {
             composition.preview.refresh(models: composition.models)
@@ -97,6 +98,8 @@ private extension AppScene {
         composition.navigation.reset()
         // The chat of the ended session must not open again with the next one.
         composition.sempChat.dismiss()
+        // The window and its undo manager stay, and a shake must not offer the changes of the ended session.
+        composition.undo.clear()
         // Last, as the next tabs do not wait for it: the reconcile they ask for does.
         await composition.notifications?.signedOut(of: ended)
     }

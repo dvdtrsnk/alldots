@@ -5,7 +5,7 @@ private const val ENCODE_WIDTH = 4
 private val LIST_TYPES = setOf(PageBlockType.BULLET, PageBlockType.NUMBER, PageBlockType.TODO)
 private val HEADING_TYPES = setOf(PageBlockType.H1, PageBlockType.H2, PageBlockType.H3)
 private val ENCODE_SAFE = Regex("[A-Za-z0-9._:~-]")
-private val NUMBER_START = Regex("^(\\d+)\\.(?: |$)")
+private val NUMBER_START = Regex("^\\d+\\.(?: |$)")
 private val LIST_START = Regex("^[-+](?: |$)")
 
 /** The lines the canonical Markdown has for one block, for a block the person edited or added. */
@@ -15,8 +15,11 @@ object PageMarkdownWriter {
     /** Whether [type] is a heading, the only type that can be a toggle heading ([PageBlock.toggle]). */
     fun isHeading(type: PageBlockType): Boolean = type in HEADING_TYPES
 
-    /** The content line of [block], without a comment line. Empty for an empty text block. */
-    fun contentLine(block: PageBlock): String {
+    /**
+     * The content line of [block], without a comment line. Empty for an empty text block. In a text its owner keeps
+     * ([isOwnerText]) a date at the start of a line of text stands as it was typed; in a page its first dot is escaped.
+     */
+    fun contentLine(block: PageBlock, isOwnerText: Boolean = false): String {
         val content = PageInlineWriter.serialize(block.runs)
         val indentPrefix = if (isList(block.type)) "  ".repeat(block.indent) else ""
         return when (block.type) {
@@ -25,10 +28,13 @@ object PageMarkdownWriter {
             PageBlockType.H2 -> withMarker("##", content)
             PageBlockType.H3 -> withMarker("###", content)
             PageBlockType.BULLET -> indentPrefix + withMarker("-", content)
-            PageBlockType.NUMBER -> indentPrefix + withMarker("1.", content)
+            PageBlockType.NUMBER -> {
+                val isNumber = NumberedLines.beginsWithNumber(content)
+                indentPrefix + withMarker("1.", if (isNumber) NumberedLines.escaped(content) else content)
+            }
             PageBlockType.TODO -> indentPrefix + withMarker(if (block.done) "- [x]" else "- [ ]", content)
             PageBlockType.QUOTE -> withMarker(">", content)
-            PageBlockType.TEXT, PageBlockType.TOGGLE -> escapeLineStart(content)
+            PageBlockType.TEXT, PageBlockType.TOGGLE -> escapeLineStart(content, isOwnerText)
         }
     }
 
@@ -54,21 +60,20 @@ object PageMarkdownWriter {
     private fun isToggleHeading(block: PageBlock): Boolean = block.toggle && isHeading(block.type)
 
     /** All lines of a new block: its comment when it needs one, then its content line. */
-    fun blockLines(block: PageBlock): List<String> {
-        val line = contentLine(block)
+    fun blockLines(block: PageBlock, isOwnerText: Boolean = false): List<String> {
+        val line = contentLine(block, isOwnerText)
         return listOfNotNull(commentLine(block).takeIf { needsComment(block, line) }, line.takeIf { it.isNotEmpty() })
     }
 
     private fun withMarker(marker: String, content: String): String =
         if (content.isEmpty()) marker else "$marker $content"
 
-    private fun escapeLineStart(content: String): String = when {
+    private fun escapeLineStart(content: String, isOwnerText: Boolean): String = when {
         content.startsWith("#") || content.startsWith(">") -> "\\$content"
         LIST_START.containsMatchIn(content) -> "\\$content"
-        else -> NUMBER_START.find(content)?.let {
-            val digits = it.groupValues[1]
-            "$digits\\." + content.substring(digits.length + 1)
-        } ?: content
+        isOwnerText && NumberedLines.isDate(content) -> content
+        NUMBER_START.containsMatchIn(content) -> NumberedLines.escaped(content)
+        else -> content
     }
 
     private fun encodeField(value: String): String = value.map {

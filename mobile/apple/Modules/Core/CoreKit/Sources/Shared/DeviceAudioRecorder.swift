@@ -11,8 +11,7 @@ import UniformTypeIdentifiers
 final class DeviceAudioRecorder: NSObject {
 
     // MARK: - Properties
-    private var recorder: AVAudioRecorder?
-    private var startedAt: Date?
+    private var open: OpenRecording?
     private let folder: URL
 
     // MARK: - Init
@@ -32,9 +31,8 @@ extension DeviceAudioRecorder: @preconcurrency SharedSDK.AudioRecorder {
         }
     }
 
-    func start() -> Bool {
-        guard recorder == nil else { return false }
-        guard AudioSessionConfiguration.activate(recording: true) else { return false }
+    func start(onStopped: @escaping () -> Void) -> Bool {
+        guard open == nil, let session = AudioSessionConfiguration.shared.join(.recording) else { return false }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let file = folder.appendingPathComponent("\(UUID().uuidString).m4a")
@@ -47,48 +45,39 @@ extension DeviceAudioRecorder: @preconcurrency SharedSDK.AudioRecorder {
             let created = try AVAudioRecorder(url: file, settings: settings)
             created.isMeteringEnabled = true
             guard created.record() else {
-                AudioSessionConfiguration.deactivate()
+                AudioSessionConfiguration.shared.leave(session)
                 return false
             }
-            recorder = created
-            startedAt = Date()
+            let end = RecordingEnd(onStopped: onStopped)
+            created.delegate = end
+            open = OpenRecording(recorder: created, startedAt: Date(), session: session, end: end)
             return true
         } catch {
-            AudioSessionConfiguration.deactivate()
+            AudioSessionConfiguration.shared.leave(session)
             return false
         }
     }
 
     func pause() {
-        recorder?.pause()
+        readTime()
+        tellIfEnded()
+        open?.isRunning = false
+        open?.recorder.pause()
     }
 
     func resume() {
-        recorder?.record()
+        open?.isRunning = true
+        open?.recorder.record()
     }
 
     func stop() -> SharedSDK.CapturedAudio? {
-        guard let recorder else { return nil }
-        let seconds = recorder.currentTime
-        recorder.stop()
-        let started = startedAt ?? Date()
-        self.recorder = nil
-        startedAt = nil
-        AudioSessionConfiguration.deactivate()
-        guard seconds > 0 else {
-            try? FileManager.default.removeItem(at: recorder.url)
-            return nil
-        }
-        return Self.audio(at: recorder.url, started: started, seconds: seconds)
+        readTime()
+        guard let ended = close() else { return nil }
+        return Self.take(at: ended.recorder.url, started: ended.startedAt, lastTime: ended.lastTime)
     }
 
     func cancel() {
-        guard let recorder else { return }
-        recorder.stop()
-        recorder.deleteRecording()
-        self.recorder = nil
-        startedAt = nil
-        AudioSessionConfiguration.deactivate()
+        close()?.recorder.deleteRecording()
     }
 
     func delete(audio: SharedSDK.CapturedAudio) {
@@ -96,11 +85,13 @@ extension DeviceAudioRecorder: @preconcurrency SharedSDK.AudioRecorder {
     }
 
     func elapsedSeconds() -> Double {
-        recorder?.currentTime ?? 0
+        readTime()
+        return open?.lastTime ?? 0
     }
 
     func level() -> Float {
-        guard let recorder, recorder.isRecording else { return 0 }
+        tellIfEnded()
+        guard let recorder = open?.recorder, recorder.isRecording else { return 0 }
         recorder.updateMeters()
         // Average power is decibels from -160 to 0; a person's voice sits in the upper part of that range.
         let decibels = max(recorder.averagePower(forChannel: 0), Self.floorDecibels)
@@ -131,8 +122,71 @@ extension DeviceAudioRecorder: @preconcurrency SharedSDK.AudioRecorder {
     }
 }
 
+// MARK: - The file
+extension DeviceAudioRecorder {
+
+    /// The recording in the file at `url`, as long as the file says. One that can be read and holds no sound is deleted
+    /// and answers nil; one whose length cannot be read is kept, with `lastTime` for its length.
+    static func take(at url: URL, started: Date, lastTime: Double) -> SharedSDK.CapturedAudio? {
+        let length = seconds(of: url)
+        if length == 0 {
+            try? FileManager.default.removeItem(at: url)
+            return nil
+        }
+        return SharedSDK.CapturedAudio(
+            path: url.path,
+            fileName: url.lastPathComponent,
+            mimeType: "audio/mp4",
+            recordedAt: timestamp(started),
+            durationSeconds: Int32(length ?? lastTime)
+        )
+    }
+
+    private static func seconds(of url: URL) -> Double? {
+        guard let file = try? AVAudioFile(forReading: url) else { return nil }
+        return Double(file.length) / file.processingFormat.sampleRate
+    }
+}
+
 // MARK: - Private
 private extension DeviceAudioRecorder {
+
+    /// The recording that is open or paused.
+    struct OpenRecording {
+
+        let recorder: AVAudioRecorder
+        let startedAt: Date
+        /// The use of the audio session.
+        let session: UUID
+        let end: RecordingEnd
+        /// Whether the recorder was told to record and not to pause since.
+        var isRunning = true
+        /// The last time read from the running recorder, the only one that says it.
+        var lastTime = 0.0
+    }
+
+    func readTime() {
+        guard let recorder = open?.recorder, recorder.isRecording else { return }
+        open?.lastTime = recorder.currentTime
+    }
+
+    /// Tells of a recorder that should run and does not, once the call that noticed it has returned: what follows a
+    /// recording that ended must come after it.
+    func tellIfEnded() {
+        guard let open, open.isRunning, !open.recorder.isRecording else { return }
+        let end = open.end
+        Task { end.tell() }
+    }
+
+    /// Ends the recording in progress, if any, and lets go of who was to be told of its end.
+    func close() -> OpenRecording? {
+        guard let ended = open else { return nil }
+        open = nil
+        ended.end.close()
+        ended.recorder.stop()
+        AudioSessionConfiguration.shared.leave(ended.session)
+        return ended
+    }
 
     static let floorDecibels: Float = -60
     static let fileNameBytes = 150
@@ -141,16 +195,6 @@ private extension DeviceAudioRecorder {
     static func headerSafe(_ name: String) -> String {
         let ascii = name.unicodeScalars.map { $0.isASCII ? Character($0) : "_" }
         return String(ascii.prefix(fileNameBytes))
-    }
-
-    static func audio(at url: URL, started: Date, seconds: Double) -> SharedSDK.CapturedAudio {
-        SharedSDK.CapturedAudio(
-            path: url.path,
-            fileName: url.lastPathComponent,
-            mimeType: "audio/mp4",
-            recordedAt: timestamp(started),
-            durationSeconds: Int32(seconds)
-        )
     }
 
     /// An ISO date-time with the offset of the device's time zone, as the server's upload route reads it.

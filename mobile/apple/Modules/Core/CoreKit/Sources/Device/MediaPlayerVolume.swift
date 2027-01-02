@@ -14,12 +14,17 @@ final class MediaPlayerVolume: ObservableObject {
     // MARK: - Properties
     /// The view the system volume control lives in; `MediaPlayerVolumeHost` puts it in the window out of sight.
     let view = MPVolumeView(frame: .zero)
+    private let session: UUID?
 
     // MARK: - Init
     init() {
-        // `outputVolume` is only reported while the app's audio session is active, in the same playback category as
-        // the guard's beep, so the hold does not depend on the beep having started first.
-        AudioSessionConfiguration.activate(recording: false)
+        // `outputVolume` is only reported while the app's audio session is active. The hold uses the session as the
+        // guard's beep does, so it does not depend on the beep having started first.
+        session = AudioSessionConfiguration.shared.join(.playing)
+    }
+
+    isolated deinit {
+        if let session { AudioSessionConfiguration.shared.leave(session) }
     }
 }
 

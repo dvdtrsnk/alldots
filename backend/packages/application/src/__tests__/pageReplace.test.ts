@@ -77,4 +77,29 @@ describe("page.replace through the generic application service (issue #1765)", (
       expect(byPerson.etag).toBe((await read()).etag);
     });
   });
+
+  it("keeps the day of a date at the start of a line that page.insert or page.replace writes", async () => {
+    const person: AuthenticatedActor = { userId: randomUUID(), restSession: true };
+    await runInTenant(tenant, async () => {
+      const chokePoint = createChokePoint(runtime);
+      const database = await chokePoint.createDatabase({ name: `Hosts ${randomUUID()}` });
+      const host = (await chokePoint.createItem({ databaseId: database.id, properties: {} })).id;
+      const read = async () => {
+        const page = await service.getPage(person, { itemId: host, format: "markdown" });
+        if (!("markdown" in page)) throw new Error("Missing markdown");
+        return page;
+      };
+
+      await service.insertPage(person, { itemId: host, placement: "end", markdown: "24. 11. 2026 zavolat" });
+      const inserted = await read();
+      expect(inserted.markdown).toBe("24\\. 11. 2026 zavolat");
+
+      await service.replacePage(person, {
+        itemId: host,
+        markdown: "1. milk\n24. 11. 2026 zavolat",
+        expectedEtag: inserted.etag,
+      });
+      expect((await read()).markdown).toBe("1. milk\n\n24\\. 11. 2026 zavolat");
+    });
+  });
 });

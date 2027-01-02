@@ -770,6 +770,14 @@ decision and its rejected alternatives are in
   readers normalize at read time with a pure function; reading never writes.
 - Markdown is only a serialization; the canonical serializer/parser in `shared/block-model/` is the
   one format every consumer uses. No native block JSON API exists.
+- A Markdown line `<number>. <rest>` is an item of a numbered list only when the number is `1` or the item's place (one
+  more than the numbered items before it at its indent, counted as the editor counts them) and `<rest>` does not begin as
+  the rest of a date does: with a number and a dot that a space, the end of the line or exactly four digits follow. Any
+  other such line is text and keeps its number. `parseMarkdown` and its port in the apps (`PageMarkdown`) both follow
+  this. A writer writes each item as `1.`, escapes the first dot of an item's
+  text that begins with such a number (`1. 12\. 2026`) and the dot of a text line that begins with a number
+  (`24\. 11. 2026`). The apps' note editor keeps an item's own number while that is its place, and leaves the backslash
+  out before a date in a text kept outside a page, as the description of a task or an event.
 - The package depends only on `yjs`; the backend consumes it through its pnpm workspace.
 
 ### Subpages

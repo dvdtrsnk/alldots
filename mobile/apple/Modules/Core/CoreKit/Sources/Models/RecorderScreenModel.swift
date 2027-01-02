@@ -37,9 +37,12 @@ public struct RecorderState: Equatable, Sendable {
     public var canRetry: Bool
     /// The person can only read the space now and the recording goes to their own recordings; the recorder is idle.
     public var ownPlace: Bool
-    /// The recording belongs to the person who was signed in when it began, and the device keeps it until they are
-    /// again; the recorder is idle.
+    /// The recording belongs to the person who was signed in when it began and is not any more, and the device keeps it
+    /// until they are again; the recorder is idle.
     public var keptForItsPerson: Bool
+    /// The device ended the recording by itself, and it holds what was recorded until then; true until the person's
+    /// next action.
+    public var interrupted: Bool
 
     public init(
         phase: RecorderPhase = .idle,
@@ -50,7 +53,8 @@ public struct RecorderState: Equatable, Sendable {
         busy: Bool = false,
         canRetry: Bool = false,
         ownPlace: Bool = false,
-        keptForItsPerson: Bool = false
+        keptForItsPerson: Bool = false,
+        interrupted: Bool = false
     ) {
         self.phase = phase
         self.elapsedSeconds = elapsedSeconds
@@ -61,6 +65,7 @@ public struct RecorderState: Equatable, Sendable {
         self.canRetry = canRetry
         self.ownPlace = ownPlace
         self.keptForItsPerson = keptForItsPerson
+        self.interrupted = interrupted
     }
 }
 
@@ -72,6 +77,9 @@ public enum RecorderAction: Equatable, Sendable {
     case stop
     /// Throws away the take or the file, also one on its way, and gives up a question for the microphone.
     case discard
+    /// Leaves the recording to the device at once, as the end of the screen does, and gives up a question for the
+    /// microphone. The state then says whether the device has it.
+    case leave
     case retry
     /// Sends the audio or video file at `path` as a recording.
     case importFile(path: String)

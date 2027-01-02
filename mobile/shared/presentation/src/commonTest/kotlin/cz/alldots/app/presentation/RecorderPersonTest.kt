@@ -23,8 +23,11 @@ import kotlin.test.assertTrue
 private val KEPT = RecorderState(keptForItsPerson = true)
 
 /** A device that logs for whom it keeps a take and what becomes of it. */
-private class NamedTakes : SpaceTakes {
+internal class NamedTakes : SpaceTakes {
     val log = mutableListOf<String>()
+
+    /** The event each kept take was made at. */
+    val events = mutableListOf<String?>()
     var gone = false
     var keeps = true
     var writes = true
@@ -38,6 +41,7 @@ private class NamedTakes : SpaceTakes {
     override fun keep(audio: CapturedAudio, eventId: String?, person: String): KeptTake? {
         if (!keeps) return null
         log += "keep:$person"
+        events += eventId
         return object : KeptTake {
             override fun drop() {
                 log += "drop"
@@ -60,7 +64,7 @@ private class NamedTakes : SpaceTakes {
 }
 
 /** What goes out, with the account it went out for; [answer] is given to each upload after its request went out. */
-private class AccountedRecordings(var answer: suspend () -> RepositoryResult<Unit>) : RecordingsRepository {
+internal class AccountedRecordings(var answer: suspend () -> RepositoryResult<Unit>) : RecordingsRepository {
     val sent = mutableListOf<String>()
 
     override suspend fun list(eventId: String?) = error("not used")
@@ -178,9 +182,7 @@ class RecorderPersonTest : MainDispatcherTest() {
             assertEquals(listOf("me page"), window.server.sent, "$place")
             assertEquals(if (succeeds) RecorderState() else KEPT, window.state, "$place $succeeds")
             val end = if (succeeds) "drop" else "handOver"
-            val first = listOf("keep:me").filter { place == Place.SPACE || !succeeds }
-            val expected = first + listOf(end).filter { first.isNotEmpty() }
-            assertEquals(expected, window.takes.log, "$place $succeeds")
+            assertEquals(listOf("keep:me", end), window.takes.log, "$place $succeeds")
             window.screen.close()
         }
     }
@@ -253,7 +255,7 @@ class RecorderPersonTest : MainDispatcherTest() {
         runCurrent()
         assertEquals(listOf("me page", "other page"), window.server.sent, "$place")
         assertEquals(RecorderState(), window.state, "$place")
-        if (place == Place.SPACE) assertEquals(listOf("keep:other", "drop"), window.takes.log)
+        assertEquals(listOf("keep:other", "drop"), window.takes.log, "$place")
         window.screen.close()
     }
 
@@ -459,6 +461,135 @@ class RecorderPersonTest : MainDispatcherTest() {
             window.screen.close()
         }
     }
+
+    /** Where a recording is as its screen goes or is told to leave it. */
+    private enum class At { RECORDING, PAUSED, UPLOADING, FAILED }
+
+    /** A window whose recording of `me` is at [at]. */
+    private fun TestScope.windowAt(place: Place, at: At): Window {
+        TestDevice.signedIn = "me"
+        val window = window(place, answer = { if (at == At.FAILED) off() else awaitCancellation() })
+        window.act(RecorderAction.Start)
+        runCurrent()
+        if (at == At.PAUSED) window.act(RecorderAction.Pause)
+        if (at == At.UPLOADING || at == At.FAILED) window.act(RecorderAction.Stop)
+        runCurrent()
+        return window
+    }
+
+    /** What the device is told of a take left at [at]: only a space's whose microphone was open becomes the own one. */
+    private fun left(place: Place, at: At): List<String> {
+        val isRunning = at == At.RECORDING || at == At.PAUSED
+        return listOf("keep:me", if (place == Place.SPACE && isRunning) "handOver" else "leave")
+    }
+
+    @Test fun `a screen that goes leaves its recording to the device and nothing of it is deleted`() =
+        eachPlace { place ->
+            for (at in At.entries) {
+                for (next in listOf("me", "me-again", "other", null)) {
+                    val window = windowAt(place, at)
+                    TestDevice.signedIn = next
+                    window.screen.close()
+                    runCurrent()
+                    assertEquals(left(place, at), window.takes.log, "$place $at $next")
+                    assertEquals(listOf<String?>("ev-1"), window.takes.events, "$place $at $next")
+                    assertTrue(window.fileDeleted && "cancel" !in window.recorder.log, "$place $at $next")
+                }
+            }
+        }
+
+    @Test fun `a recording the person throws away is not left to the device`() = eachPlace { place ->
+        for (at in At.entries) {
+            val window = windowAt(place, at)
+            window.act(RecorderAction.Discard)
+            window.screen.close()
+            runCurrent()
+            val isRunning = at == At.RECORDING || at == At.PAUSED
+            assertEquals(if (isRunning) emptyList() else listOf("keep:me", "drop"), window.takes.log, "$place $at")
+        }
+    }
+
+    @Test fun `a recorder told to leave closes the microphone and says who the device keeps it for`() =
+        eachPlace { place ->
+            for (at in At.entries) {
+                for (next in listOf("me", "me-again", "other", null)) {
+                    val label = "$place $at $next"
+                    val window = windowAt(place, at)
+                    TestDevice.signedIn = next
+                    window.act(RecorderAction.Leave)
+                    assertEquals(RecorderState(keptForItsPerson = next != "me"), window.state, label)
+                    assertEquals(left(place, at), window.takes.log, label)
+                    assertTrue("stop" in window.recorder.log && window.fileDeleted, label)
+                    val told = window.recorder.log.size
+                    window.act(RecorderAction.Leave)
+                    window.screen.close()
+                    runCurrent()
+                    assertEquals(left(place, at), window.takes.log, label)
+                    assertEquals(told, window.recorder.log.size, label)
+                }
+            }
+        }
+
+    @Test fun `a recorder told to leave keeps what the device cannot as a failed upload`() = eachPlace { place ->
+        for (at in At.entries) {
+            val window = windowAt(place, At.RECORDING)
+            window.takes.keeps = false
+            if (at == At.FAILED) window.server.answer = off
+            if (at == At.PAUSED) window.act(RecorderAction.Pause)
+            if (at == At.UPLOADING || at == At.FAILED) window.act(RecorderAction.Stop)
+            runCurrent()
+            TestDevice.signedIn = null
+            window.act(RecorderAction.Leave)
+            runCurrent()
+            assertEquals(RecorderPhase.FAILED, window.state.phase, "$place $at")
+            assertEquals(RecorderProblem.UPLOAD_FAILED, window.state.problem, "$place $at")
+            assertTrue(!window.fileDeleted && "stop" in window.recorder.log, "$place $at")
+            window.screen.close()
+            runCurrent()
+            assertTrue(window.fileDeleted, "$place $at: it goes with its screen")
+        }
+    }
+
+    @Test fun `leaving without a recording changes nothing but ends the question for the microphone`() =
+        eachPlace { place ->
+            val window = window(place)
+            window.recorder.answers = false
+            window.act(RecorderAction.Start, RecorderAction.Leave)
+            window.recorder.waiting.single()(true)
+            assertEquals(RecorderState(), window.state, "$place")
+            assertEquals(listOf("permission"), window.recorder.log, "$place")
+
+            window.act(RecorderAction.Start)
+            window.recorder.waiting.last()(false)
+            val refused = window.state
+            assertEquals(RecorderProblem.PERMISSION_DENIED, refused.problem, "$place")
+            window.act(RecorderAction.Leave)
+            assertEquals(refused, window.state, "$place")
+            window.screen.close()
+        }
+
+    @Test fun `a microphone that left no file as the recorder leaves is a capture problem`() = eachPlace { place ->
+        val window = windowAt(place, At.RECORDING)
+        window.recorder.stopped = null
+        TestDevice.signedIn = null
+        window.act(RecorderAction.Leave)
+        assertEquals(RecorderState(RecorderPhase.FAILED, problem = RecorderProblem.CAPTURE_FAILED), window.state)
+        assertEquals(emptyList<String>(), window.takes.log, "$place")
+        window.screen.close()
+    }
+
+    @Test fun `what the next person may do in the space says nothing of a recording whose screen goes`() =
+        runTest(dispatcher) {
+            for (next in listOf("me", "other")) {
+                val window = windowAt(Place.SPACE, At.UPLOADING)
+                TestDevice.signedIn = next
+                window.takes.gone = true
+                window.screen.close()
+                runCurrent()
+                val end = if (next == "me") "handOver" else "leave"
+                assertEquals(listOf("keep:me", end), window.takes.log, next)
+            }
+        }
 
     @Test fun `a running recording of a space whose screen goes is kept for its person whoever is signed in`() =
         runTest(dispatcher) {
