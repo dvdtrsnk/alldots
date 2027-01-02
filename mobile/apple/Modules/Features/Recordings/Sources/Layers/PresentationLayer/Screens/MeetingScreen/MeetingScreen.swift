@@ -6,9 +6,9 @@ import UniformTypeIdentifiers
 /// The page of an event: when and where it is, the tasks it hosts and the ones its transcripts suggest, a way to its
 /// notes, its recordings with the way to record or import one, its people outside a shared project, and its project and
 /// company. What the person records here belongs to the event. The app shows it beside the event's Podrobnosti, and the
-/// switch between the two edits the event. The suggestions, the recordings and the recorder belong to the Transcripts app module and
-/// are left out while it is switched off (`MeetingState.showsRecordings`, `MeetingState.showsRecorder(_:)`), except a
-/// recorder that holds a take, which stays until the take ends.
+/// switch between the two edits the event. The suggestions, the recordings and the recorder belong to the Transcripts
+/// app module and are left out while it is switched off (`MeetingState.showsRecordings`,
+/// `MeetingState.showsRecorder(_:)`), except a recorder that holds a take, which stays until the take ends.
 struct MeetingScreen: View {
 
     // MARK: - Dependencies
@@ -67,7 +67,7 @@ struct MeetingScreen: View {
             } message: {
                 Text(FailureKind.message(for: viewModel.state.writeFailure?.kind))
             }
-            .tellsOwnPlace(recorder)
+            .tellsRecordingEnd(recorder, after: leaving)
             // Also on each change, as a sheet may have forgotten the page before this one made anew told it of itself.
             .onChange(of: recorder.state.holdsATake, initial: true) { leaving.follow(recorder) }
             .task(id: sentTasks) {

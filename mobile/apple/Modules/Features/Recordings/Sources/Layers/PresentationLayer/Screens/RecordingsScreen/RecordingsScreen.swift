@@ -54,7 +54,7 @@ struct RecordingsScreen: View {
             .fileImporter(isPresented: $importing, allowedContentTypes: [.audio, .movie]) { result in
                 if case .success(let url) = result { recorder.sendImport(of: url) }
             }
-            .tellsOwnPlace(recorder)
+            .tellsRecordingEnd(recorder, after: leaving)
             .onChange(of: recorder.state.holdsATake, initial: true) { leaving.follow(recorder) }
             .asksBeforeLeavingRecording(leaving)
             .accessibilityElement(children: .contain)

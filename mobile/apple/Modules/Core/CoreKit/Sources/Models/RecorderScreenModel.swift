@@ -40,6 +40,9 @@ public struct RecorderState: Equatable, Sendable {
     /// The recording belongs to the person who was signed in when it began and is not any more, and the device keeps it
     /// until they are again; the recorder is idle.
     public var keptForItsPerson: Bool
+    /// The device ended the recording by itself, and it holds what was recorded until then; true until the person's
+    /// next action.
+    public var interrupted: Bool
 
     public init(
         phase: RecorderPhase = .idle,
@@ -50,7 +53,8 @@ public struct RecorderState: Equatable, Sendable {
         busy: Bool = false,
         canRetry: Bool = false,
         ownPlace: Bool = false,
-        keptForItsPerson: Bool = false
+        keptForItsPerson: Bool = false,
+        interrupted: Bool = false
     ) {
         self.phase = phase
         self.elapsedSeconds = elapsedSeconds
@@ -61,6 +65,7 @@ public struct RecorderState: Equatable, Sendable {
         self.canRetry = canRetry
         self.ownPlace = ownPlace
         self.keptForItsPerson = keptForItsPerson
+        self.interrupted = interrupted
     }
 }
 

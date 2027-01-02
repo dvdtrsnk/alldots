@@ -23,7 +23,7 @@ import kotlin.test.assertTrue
 private val KEPT = RecorderState(keptForItsPerson = true)
 
 /** A device that logs for whom it keeps a take and what becomes of it. */
-private class NamedTakes : SpaceTakes {
+internal class NamedTakes : SpaceTakes {
     val log = mutableListOf<String>()
 
     /** The event each kept take was made at. */
@@ -64,7 +64,7 @@ private class NamedTakes : SpaceTakes {
 }
 
 /** What goes out, with the account it went out for; [answer] is given to each upload after its request went out. */
-private class AccountedRecordings(var answer: suspend () -> RepositoryResult<Unit>) : RecordingsRepository {
+internal class AccountedRecordings(var answer: suspend () -> RepositoryResult<Unit>) : RecordingsRepository {
     val sent = mutableListOf<String>()
 
     override suspend fun list(eventId: String?) = error("not used")

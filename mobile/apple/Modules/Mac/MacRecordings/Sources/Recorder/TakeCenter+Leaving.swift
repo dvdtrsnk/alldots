@@ -87,7 +87,8 @@ extension TakeCenter: MacWorkKeeping {
     var hasWork: Bool { question != nil }
 
     /// Asks what becomes of the recording until it reached the server or was discarded; false when the person stays,
-    /// and when the recording they wanted to save left no file, which its bar tells them.
+    /// and when the recording they wanted to save left no file, which its bar tells them. What became of a saved one is
+    /// read before the app goes.
     func finish() async -> Bool {
         while let question {
             switch await ask(question) {
@@ -105,6 +106,7 @@ extension TakeCenter: MacWorkKeeping {
                 if self.question == nil, take?.store.currentState.phase == .failed { return false }
             }
         }
+        await told()
         return true
     }
 
@@ -139,5 +141,15 @@ extension TakeCenter: MacWorkKeeping {
             }
             try? await Task.sleep(for: .milliseconds(50))
         }
+    }
+
+    /// Waits until the person closed what is said of a recording that is over. The recorder is over a moment before
+    /// this lets go of it, and only then is everything told.
+    private func told() async {
+        let end = ContinuousClock.now + patience
+        while ContinuousClock.now < end, take?.store.currentState.phase == .idle {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        await messagesClosed()
     }
 }

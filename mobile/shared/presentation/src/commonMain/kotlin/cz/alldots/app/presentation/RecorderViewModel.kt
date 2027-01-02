@@ -48,6 +48,9 @@ internal const val RECORDER_LEVEL_COUNT = 40
  * keep stays as a failed upload, which a retry tries to keep again; closing the screen tries once more. What becomes of
  * a recording while the screen is open is [nextTakeStep].
  *
+ * A recording the device ends by itself, running or paused, ends as [RecorderAction.Stop] ends one, and the recorder says
+ * that it was interrupted ([RecorderState.interrupted]).
+ *
  * Only the person throws a recording away ([RecorderAction.Discard]). The device keeps each file before it is uploaded
  * ([takes] of a space, else [ownKeeper]), and a screen that goes, or [RecorderAction.Leave], closes the microphone,
  * ends an upload under way and leaves the kept copy to the device, which sends it ([leftTakeIsOwn] says as what). A
@@ -78,7 +81,7 @@ class RecorderViewModel internal constructor(
 ) : ScreenViewModel<RecorderState, RecorderAction, RecorderEffect>(RecorderState()) {
     /** Whether whoever is signed in can only read: a right belongs to a session, and this screen can outlive one. */
     private val readOnly: Boolean get() = accessNow()?.readOnly?.value == true
-    private val take = RecorderTake(viewModelScope, { isClosed }, ::abandoned) { seconds, level ->
+    private val take = RecorderTake(viewModelScope, { isClosed }, ::abandoned, ::interrupted) { seconds, level ->
         update { it.copy(elapsedSeconds = seconds, levels = (it.levels + level).takeLast(RECORDER_LEVEL_COUNT)) }
     }
     private val keeper: TakeKeeper? = takes ?: ownKeeper
@@ -102,6 +105,10 @@ class RecorderViewModel internal constructor(
 
     /** The question for the microphone that waits for its answer. */
     private var question: Any? = null
+
+    /** Whether the device ended the recording in hand, or the one last in hand, and the person did nothing since. */
+    private var wasInterrupted = false
+    override val lifelong: (RecorderState) -> RecorderState get() = { it.copy(interrupted = wasInterrupted) }
     private val sending = RecordingUpload(recordings, eventId, pageOf, handsOver = takes != null)
 
     init {
@@ -128,6 +135,7 @@ class RecorderViewModel internal constructor(
         // Retrying a recording whose person is not signed in keeps it on the device, which takes no right to write.
         val keeps = action == RecorderAction.Retry && kept != null && (away || !person.sessionGoesOn())
         if (action.ignoredBy(this, readOnly && !keeps)) return
+        forgetInterruption(action)
         when (action) {
             RecorderAction.Start -> start()
             RecorderAction.Pause -> setPaused(true)
@@ -179,12 +187,23 @@ class RecorderViewModel internal constructor(
         update { it.copy(phase = if (paused) RecorderPhase.PAUSED else RecorderPhase.RECORDING) }
     }
 
-    private fun stop() {
+    private fun stop(byDevice: Boolean = false) {
         val phase = state.value.phase
         if (phase != RecorderPhase.RECORDING && phase != RecorderPhase.PAUSED) return
         update { it.copy(phase = RecorderPhase.SAVING) }
         val audio = take.end()
+        wasInterrupted = byDevice && audio != null
         if (audio == null) fail(RecorderProblem.CAPTURE_FAILED) else upload(audio)
+    }
+
+    /** The device ended the running or paused recording by itself. */
+    private fun interrupted() = stop(byDevice = true)
+
+    /** The person did something since. It is the app that leaves a recording. */
+    private fun forgetInterruption(action: RecorderAction) {
+        if (!wasInterrupted || action == RecorderAction.Leave) return
+        wasInterrupted = false
+        update { it }
     }
 
     private fun discard() {

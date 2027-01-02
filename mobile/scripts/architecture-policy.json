@@ -1831,6 +1831,7 @@
         "recorder.retry",
         "recorder.ownPlace",
         "recorder.keptForItsPerson",
+        "recorder.interrupted",
         "recorder.leave.title",
         "recorder.leave.stay",
         "recorder.leave.discard",

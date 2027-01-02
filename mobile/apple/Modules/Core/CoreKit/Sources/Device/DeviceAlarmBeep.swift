@@ -4,8 +4,8 @@ import Foundation
 import Synchronization
 
 /// The guard's own alarm sound while the app is open: a loud repeating beep the app plays itself, on top of the
-/// system's alarms, with AVAudioEngine. On iOS it plays in the playback category, which the silent switch does not
-/// mute. The scene that owns it plays it only while that scene is the active one.
+/// system's alarms, with AVAudioEngine. On iOS it plays in a category the silent switch does not mute. The
+/// scene that owns it plays it only while that scene is the active one.
 @MainActor
 public final class DeviceAlarmBeep: ObservableObject {
 
@@ -25,6 +25,8 @@ public final class DeviceAlarmBeep: ObservableObject {
     /// the only sound.
     @discardableResult
     public func play() async -> Bool {
+        guard let session = AudioSessionConfiguration.shared.join(.playing) else { return false }
+        defer { AudioSessionConfiguration.shared.leave(session) }
         guard start() else { return false }
         let observers = observeStops()
         defer {
@@ -42,7 +44,6 @@ extension DeviceAlarmBeep {
 
     func start() -> Bool {
         guard !isPlaying else { return true }
-        guard AudioSessionConfiguration.activate(recording: false) else { return false }
         let format = engine.outputNode.inputFormat(forBus: 0)
         let source = AVAudioSourceNode(renderBlock: Self.beep(sampleRate: format.sampleRate))
         self.source = source
@@ -79,6 +80,8 @@ private extension DeviceAlarmBeep {
     /// interruption end.
     func restart() {
         stop()
+        // An interruption ends the session too. The beep still uses it, so it is activated again and not joined.
+        guard AudioSessionConfiguration.shared.activate() else { return }
         _ = start()
     }
 

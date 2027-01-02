@@ -55,7 +55,8 @@ extension SharedRecorderScreenModel {
             busy: state.busy,
             canRetry: state.canRetry,
             ownPlace: state.ownPlace,
-            keptForItsPerson: state.keptForItsPerson
+            keptForItsPerson: state.keptForItsPerson,
+            interrupted: state.interrupted
         )
     }
 

@@ -36,7 +36,7 @@ private class MuteRecorder : AudioRecorder {
         answer(true)
     }
 
-    override fun start(): Boolean = false
+    override fun start(onStopped: () -> Unit): Boolean = false
 
     override fun pause() = Unit
 

@@ -12,16 +12,19 @@ import kotlinx.coroutines.launch
 /**
  * The take of one recorder: it holds the [Microphone.Recording] that is the recorder's own, reads the clock and the
  * loudness while it runs ([onTick]) and, when [scopeClosed] says the screen is gone with the take still open, calls
- * [onAbandoned], which ends the take so that the microphone is never left open.
+ * [onAbandoned], which ends the take so that the microphone is never left open. When the device ends the recording by
+ * itself, running or paused, it calls [onInterrupted], which ends the take as well.
  */
 internal class RecorderTake(
     private val scope: CoroutineScope,
     private val scopeClosed: () -> Boolean,
     private val onAbandoned: () -> Unit,
+    private val onInterrupted: () -> Unit,
     private val onTick: (seconds: Int, level: Float) -> Unit,
 ) {
     private var ticker: Job? = null
     private var guard: Job? = null
+    private var deviceEnd: Job? = null
     private var recording: Microphone.Recording? = null
 
     /** The microphone is open and the take of [begun] runs. */
@@ -34,6 +37,11 @@ internal class RecorderTake(
             } finally {
                 if (recording != null && scopeClosed()) onAbandoned()
             }
+        }
+        deviceEnd?.cancel()
+        deviceEnd = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            begun.awaitDeviceEnd()
+            onInterrupted()
         }
         startTicker()
     }
@@ -72,6 +80,7 @@ internal class RecorderTake(
         recording = null
         ticker?.cancel()
         guard?.cancel()
+        deviceEnd?.cancel()
         return ended
     }
 }

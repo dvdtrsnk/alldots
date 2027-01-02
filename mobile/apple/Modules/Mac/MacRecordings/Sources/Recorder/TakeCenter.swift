@@ -47,6 +47,8 @@ struct Take: Equatable {
 final class TakeCenter: ObservableObject {
 
     static let shared = TakeCenter()
+    /// The message shown last, which the next one waits for.
+    private static var shown: Task<Void, Never>?
 
     // MARK: - Published Properties
     @Published private(set) var take: Take?
@@ -61,12 +63,17 @@ final class TakeCenter: ObservableObject {
     private lazy var window = TakeWindow(center: self)
     /// The recording last said to be kept for its person, by its `Take.id`.
     private var keptTold: UUID?
+    /// The recording last said to be interrupted, by its `Take.id`.
+    private var interruptionTold: UUID?
     private let openWork: MacOpenWork
     /// Asks the person about the recording, and tells that one was lost with the session.
     let ask: @MainActor (TakeQuestion) async -> TakeQuestion.Answer
     let tellLoss: @MainActor () -> Void
     let tellOwnPlace: @MainActor () -> Void
     let tellKept: @MainActor () -> Void
+    let tellInterruption: @MainActor () -> Void
+    /// Returns once the person closed every message told so far.
+    let messagesClosed: @MainActor () async -> Void
     /// How long leaving waits for the recording to be sent before it asks again.
     let patience: Duration
 
@@ -77,7 +84,9 @@ final class TakeCenter: ObservableObject {
         ask: @escaping @MainActor (TakeQuestion) async -> TakeQuestion.Answer = { $0.ask() },
         tellLoss: @escaping @MainActor () -> Void = TakeCenter.showLoss,
         tellOwnPlace: @escaping @MainActor () -> Void = TakeCenter.showOwnPlace,
-        tellKept: @escaping @MainActor () -> Void = TakeCenter.showKept
+        tellKept: @escaping @MainActor () -> Void = TakeCenter.showKept,
+        tellInterruption: @escaping @MainActor () -> Void = TakeCenter.showInterruption,
+        messagesClosed: @escaping @MainActor () async -> Void = { await TakeCenter.shown?.value }
     ) {
         self.openWork = openWork
         self.patience = patience
@@ -85,6 +94,8 @@ final class TakeCenter: ObservableObject {
         self.tellLoss = tellLoss
         self.tellOwnPlace = tellOwnPlace
         self.tellKept = tellKept
+        self.tellInterruption = tellInterruption
+        self.messagesClosed = messagesClosed
     }
 
     // MARK: - Methods
@@ -160,8 +171,10 @@ private extension TakeCenter {
             told = state.ownPlace
             let isKept = state.keptForItsPerson
             last = state.phase
+            let isInterrupted = state.interrupted
             // The publisher sends before the store holds the new state.
             Task { @MainActor in
+                if isInterrupted { self?.tellInterruptionOnce(take) }
                 if isOver { self?.finish(take, isUploaded: isUploaded) } else { self?.placeWindow() }
                 if isHandedOver { self?.tellOwnPlace() }
                 if isKept { self?.tellOnceKept(take) }
@@ -200,8 +213,10 @@ private extension TakeCenter {
 // MARK: - End
 extension TakeCenter {
 
-    /// Lets go of the recorder, which keeps what it was told last.
+    /// Lets go of the recorder, which keeps what it was told last. An interruption nobody saw in its state yet is told
+    /// first: the effect of a short upload can come before the state.
     func letGo() {
+        if let take, take.store.currentState.interrupted { tellInterruptionOnce(take) }
         tasks.forEach { $0.cancel() }
         tasks = []
         observations = []
@@ -216,30 +231,54 @@ extension TakeCenter {
         tellKept()
     }
 
+    /// Says that the recording `ended` was interrupted, unless that was said already.
+    func tellInterruptionOnce(_ ended: Take) {
+        guard interruptionTold != ended.id else { return }
+        interruptionTold = ended.id
+        tellInterruption()
+    }
+
+    /// Says that the device ended the recording by itself.
+    static func showInterruption() {
+        show(String(localized: "recorder.interrupted", bundle: .module))
+    }
+
     /// Says that the recording goes to the person's own recordings, as they can only read the project now.
     static func showOwnPlace() {
-        let alert = NSAlert()
-        alert.messageText = String(localized: "recorder.ownPlace", bundle: .module)
-        alert.runModal()
+        show(String(localized: "recorder.ownPlace", bundle: .module))
     }
 
     /// Says that the recording waits on this Mac for the person who was signed in when it began, once the sign-out it
     /// happens in is over.
     static func showKept() {
-        Task { @MainActor in
-            let alert = NSAlert()
-            alert.messageText = String(localized: "recorder.keptForItsPerson", bundle: .module)
-            alert.runModal()
-        }
+        show(String(localized: "recorder.keptForItsPerson", bundle: .module))
     }
 
     /// Says that the recording went with the session, once the sign-out it happens in is over.
     static func showLoss() {
-        Task { @MainActor in
-            let alert = NSAlert()
-            alert.messageText = String(localized: "recorder.lost", bundle: .module)
-            alert.informativeText = String(localized: "recorder.lost.message", bundle: .module)
-            alert.runModal()
+        show(
+            String(localized: "recorder.lost", bundle: .module),
+            String(localized: "recorder.lost.message", bundle: .module)
+        )
+    }
+
+    /// Shows a message once what is running now is over and the messages before it were closed. The run loop opens it
+    /// and not the task, where an alert would hold up everything else on the main actor, also an upload under way.
+    private static func show(_ title: String, _ message: String = "") {
+        let before = shown
+        shown = Task { @MainActor in
+            await before?.value
+            await withCheckedContinuation { closed in
+                RunLoop.main.perform(inModes: [.common]) {
+                    MainActor.assumeIsolated {
+                        let alert = NSAlert()
+                        alert.messageText = title
+                        alert.informativeText = message
+                        alert.runModal()
+                    }
+                    closed.resume()
+                }
+            }
         }
     }
 }

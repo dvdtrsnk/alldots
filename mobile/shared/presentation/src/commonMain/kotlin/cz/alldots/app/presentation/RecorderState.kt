@@ -29,6 +29,8 @@ enum class RecorderProblem {
  * recorder is idle then, until the next action that changes it. [keptForItsPerson] says, in the same way, that the
  * device keeps the recording for the person who was signed in when it began, and that the session of then is over; after
  * [RecorderAction.Leave] that holds also when the same person signed in again meanwhile.
+ * [interrupted] says that the device ended the recording by itself and that it holds what was recorded until then. It
+ * stays through whatever becomes of the recording until the person's next action.
  */
 data class RecorderState(
     val phase: RecorderPhase = RecorderPhase.IDLE,
@@ -38,6 +40,7 @@ data class RecorderState(
     val failure: FailureKind? = null,
     val ownPlace: Boolean = false,
     val keptForItsPerson: Boolean = false,
+    val interrupted: Boolean = false,
 ) {
     /** True while the screen must not be left: the take is open or its file is still on its way. */
     val busy: Boolean
