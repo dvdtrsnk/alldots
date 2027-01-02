@@ -45,7 +45,9 @@ data class NoteChange(val blocks: List<NoteBlock>, val caret: NoteCaret?)
 /**
  * The Markdown lines each block of a read note came from. [NoteDocument.markdown] writes a block that no edit changed
  * with these lines, so what this app does not model (a color key it does not know) stays as the server wrote it, and
- * only changed blocks are written anew. A numbered item keeps the number it was read with also when it was changed.
+ * only changed blocks are written anew. In a kept line it changes at most what its new place asks for: the number of an
+ * item or the dot after the number of a text. An item, changed or not, keeps the number it was read with only while
+ * that is its place in its list.
  */
 class NoteSource internal constructor(private val kept: Map<String, Pair<NoteBlock, List<String>>>) {
 
