@@ -42,16 +42,22 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.io.IOException
+import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -64,6 +70,11 @@ private const val PAGE = "10000000-0000-4000-8000-000000000004"
 private const val PROJECT = "10000000-0000-4000-8000-000000000005"
 private const val KEY_MILLIS = 30L
 private const val WAIT_MILLIS = 20_000L
+private const val NONE_LOST = "no answer was lost"
+
+/** How many rows type at a time: with many more the server turns connections away. */
+private const val ROWS_AT_A_TIME = 12
+private const val WAITING_CONNECTIONS = 200
 private val SPACE_PATH = Regex("^/api/spaces/([0-9a-f-]{36})(/api/.*)$")
 
 /** The server's frame that the page changed in [space]. */
@@ -75,6 +86,9 @@ private fun pageFrame(space: String?): String {
 
 /** A request as the server got it: the tenant asked, the method and the path without the tenant. */
 private data class Asked(val tenant: String?, val method: String, val path: String)
+
+/** A save as the server got it: the version it names and its text. */
+private data class Save(val version: String?, val text: String)
 
 /** What the server holds for one person: a page of a project that is in one tenant at a time. */
 private class Account(private val move: Move, @Volatile var page: String) {
@@ -91,9 +105,67 @@ private class Account(private val move: Move, @Volatile var page: String) {
 
     @Volatile var arrived = 0
 
+    /** The next save is taken, and its connection ends without an answer. */
+    @Volatile var losesNextSave = false
+
+    /** The save whose answer was lost: a repetition of it by the HTTP client gets no answer either. */
+    @Volatile var lost: Save? = null
+
+    /** Whether the connection ends with that save. */
+    @Volatile var endsWithASave = false
+
+    /** Every request ends without an answer, as without a connection. */
+    @Volatile var isDown = false
+    val answered = CopyOnWriteArrayList<Save>()
+    val connections: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+
     fun holds(text: String) {
         page = text
         version += 1
+    }
+}
+
+/**
+ * Passes what the app and the server on [port] send each other, so that a connection can end without an answer. A
+ * connection is known by the port the server sees it come from.
+ */
+private class Relay(private val port: Int) {
+    private val loopback = InetAddress.getLoopbackAddress()
+    private val listener = ServerSocket(0, WAITING_CONNECTIONS, loopback)
+    private val connections = ConcurrentHashMap<Int, List<Socket>>()
+    val url = "http://127.0.0.1:${listener.localPort}"
+
+    init {
+        thread(isDaemon = true) { untilClosed { while (true) connect(listener.accept()) } }
+    }
+
+    private fun connect(app: Socket) {
+        val server = Socket(loopback, port)
+        listOf(app, server).forEach { it.tcpNoDelay = true }
+        connections[server.localPort] = listOf(app, server)
+        pass(app, server)
+        pass(server, app)
+    }
+
+    private fun pass(from: Socket, to: Socket) = thread(isDaemon = true) {
+        untilClosed { from.getInputStream().copyTo(to.getOutputStream()) }
+        cut(if (from.localPort == listener.localPort) to.localPort else from.localPort)
+    }
+
+    /** Ends the connection the server sees come from [port], the side of the app first. */
+    fun cut(port: Int) {
+        connections.remove(port)?.forEach { it.close() }
+    }
+
+    fun stop() {
+        listener.close()
+        connections.keys.forEach(::cut)
+    }
+
+    private fun untilClosed(work: () -> Unit) = try {
+        work()
+    } catch (_: IOException) {
+        // One of the sides closed the connection, which is how each of them ends.
     }
 }
 
@@ -104,7 +176,8 @@ private class Account(private val move: Move, @Volatile var page: String) {
 private class PageServer {
     val accounts = ConcurrentHashMap<String, Account>()
     private val port = ServerSocket(0).use { it.localPort }
-    val url = "http://127.0.0.1:$port"
+    private val relay = Relay(port)
+    val url = relay.url
     private val server = embeddedServer(CIO, port = port, host = "127.0.0.1") {
         install(WebSockets)
         routing {
@@ -116,7 +189,13 @@ private class PageServer {
         }
     }.start(wait = false)
 
-    fun stop() = server.stop(gracePeriodMillis = 0, timeoutMillis = 500)
+    fun stop() {
+        relay.stop()
+        server.stop(gracePeriodMillis = 0, timeoutMillis = 500)
+    }
+
+    /** Ends every connection of [account]. */
+    fun disconnect(account: Account) = account.connections.forEach(relay::cut)
 
     private fun ApplicationCall.account() =
         accounts[request.headers[HttpHeaders.Authorization]?.removePrefix("Bearer ")]
@@ -125,6 +204,8 @@ private class PageServer {
         val account = account() ?: return json("{}", HttpStatusCode.Unauthorized)
         val method = request.httpMethod
         val body = if (method == HttpMethod.Get) "" else receiveText()
+        account.connections += request.local.remotePort
+        if (account.isDown) return relay.cut(request.local.remotePort)
         val match = SPACE_PATH.matchEntire(request.path())
         val asked = match?.groupValues?.get(1)
         val path = match?.groupValues?.get(2) ?: request.path()
@@ -174,14 +255,24 @@ private class PageServer {
     private suspend fun ApplicationCall.save(account: Account, asked: String?, body: String) {
         account.arrived += 1
         account.heldSave?.also { account.heldSave = null }?.await()
-        val tenant = account.tenant
-        if (asked != tenant) response.header("X-Alldots-Space", tenant ?: "personal")
-        if (request.headers[HttpHeaders.IfMatch] != "\"${account.version}\"") {
-            return json("""{"error":{"code":"version_conflict"}}""", HttpStatusCode.Conflict)
+        val save = Save(request.headers[HttpHeaders.IfMatch], body)
+        // A request that was let in before the connection ended waits here too.
+        val isCut = save == account.lost || account.isDown
+        val isStale = save.version != "\"${account.version}\""
+        if (!isCut && !isStale) account.holds(body)
+        if (!isCut && !isStale && account.losesNextSave) {
+            account.losesNextSave = false
+            account.lost = save
+            account.isDown = account.endsWithASave
         }
-        account.holds(body)
+        if (isCut || save == account.lost) return relay.cut(request.local.remotePort)
+        account.answered += save
+        if (asked != account.tenant) response.header("X-Alldots-Space", account.tenant ?: "personal")
         response.header(HttpHeaders.ETag, "\"${account.version}\"")
-        json("{}")
+        when {
+            isStale -> json("""{"error":{"code":"version_conflict"}}""", HttpStatusCode.Conflict)
+            else -> json("{}")
+        }
     }
 
     private suspend fun ApplicationCall.json(body: String, status: HttpStatusCode = HttpStatusCode.OK) =
@@ -208,7 +299,28 @@ private enum class Typed(val parts: List<String>, val isCheckbox: Boolean = fals
 /** When the last save before or over the move goes out. */
 private enum class Saved { BEFORE, DURING, AFTER }
 
-private data class TypedRow(val move: Move, val caret: Caret, val typed: Typed, val saved: Saved) {
+/** What happens to the second save: the server takes it in each case. */
+private enum class Loss {
+    NONE,
+
+    /** Its answer is lost, and the connection is good after it. */
+    ITS_ANSWER,
+
+    /** Its answer is lost, and there is no connection from then on until everything was typed. */
+    THE_CONNECTION,
+}
+
+private data class TypedRow(
+    val move: Move,
+    val caret: Caret,
+    val typed: Typed,
+    val saved: Saved,
+    val loss: Loss = Loss.NONE,
+    val stays: Boolean = false,
+) {
+    /** Where the page is once everything was typed. */
+    val to = if (stays) move.from else move.to
+
     /** The paragraph typed in repeats its words, and the older copy ends earlier in it. */
     val repeats = typed == Typed.ENDS_WITH_SPACE || saved == Saved.DURING
     val paragraph = if (repeats) "Owner 000 001 000 001 000 001 " else "Owner of it "
@@ -326,86 +438,156 @@ class TypingThroughAMoveTest {
             .map { Seen(it.plainText, it.type == PageBlockType.TODO, it.done) }
     }
 
-    /** Types over the move of [row] and answers what is wrong afterwards, or `null`. */
-    private suspend fun typedThrough(row: TypedRow): String? {
-        val token = row.toString()
-        val account = Account(row.move, row.older).also { server.accounts[token] = it }
+    /** The editor of a page that the device also holds an older copy of, where the page goes. */
+    private suspend fun HomeSDK.openOverOlder(account: Account, row: TypedRow): NoteEditorViewModel {
         account.tenant = row.move.to
-        val sdk = window(token, File(directory, token.hashCode().toUInt().toString()))
-        sdk.open(row.move.to).closed()
+        open(row.move.to).closed()
         account.tenant = row.move.from
         account.holds(row.before)
-        val editor = sdk.open(row.move.from)
-        val keys = Keys(editor, row)
+        return open(row.move.from)
+    }
 
-        suspend fun saved() {
+    /** One row under way: its keys, what the server holds and the editor typed in. */
+    private inner class Typing(val row: TypedRow, val account: Account, val editor: NoteEditorViewModel) {
+        private val keys = Keys(editor, row)
+
+        private suspend fun flush() {
             keys.act(NoteEditorAction.Flush)
             until({ "saved ${editor.state.value}" }) { !editor.state.value.saving }
+        }
+
+        private suspend fun saved() {
+            flush()
             // The server tells of every save, and the page is read again.
             keys.act(NoteEditorAction.Refresh)
         }
-        val (first, second, third) = row.typed.parts
-        keys.place()
-        keys.type(first)
-        saved()
-        when (row.saved) {
+
+        /** Types the three parts over the move, and answers what is wrong with the save whose answer was to be lost. */
+        suspend fun all(): String? {
+            val (first, second, third) = row.typed.parts
+            keys.place()
+            keys.type(first)
+            saved()
+            second(second)
+            if (row.typed.isCheckbox) keys.toggleDone()
+            flush()
+            val wrong = lostAnswer()
+            keys.act(NoteEditorAction.Refresh)
+            keys.type(third)
+            saved()
+            // A page that moves right before its save waits, and its text goes out, without an answer, with the next one.
+            return if (wrong == NONE_LOST) lostAnswer() else wrong
+        }
+
+        /** The second save goes out after this, or was held back in it. */
+        private suspend fun second(text: String) = when (row.saved) {
             Saved.BEFORE -> {
-                account.tenant = row.move.to
-                keys.type(second)
+                account.losesNextSave = row.loss != Loss.NONE
+                account.tenant = row.to
+                keys.type(text)
             }
             Saved.DURING -> {
-                keys.type(second.dropLast(2))
+                keys.type(text.dropLast(2))
                 val held = CompletableDeferred<Unit>()
+                account.losesNextSave = row.loss != Loss.NONE
                 account.heldSave = held
                 val sent = account.arrived
                 keys.act(NoteEditorAction.Flush)
                 until({ "sent" }) { account.arrived > sent }
-                keys.type(second.takeLast(2))
-                account.tenant = row.move.to
+                keys.type(text.takeLast(2))
+                account.tenant = row.to
                 held.complete(Unit)
             }
             Saved.AFTER -> {
-                keys.type(second)
-                account.tenant = row.move.to
+                account.losesNextSave = row.loss != Loss.NONE
+                keys.type(text)
+                account.tenant = row.to
             }
         }
-        if (row.typed.isCheckbox) keys.toggleDone()
-        saved()
-        keys.type(third)
-        saved()
 
+        /** The app is done with the save by now, so what it sends from here on is no repetition of it. */
+        private fun lostAnswer(): String? {
+            val lost = account.lost
+            account.lost = null
+            return when {
+                row.loss == Loss.NONE -> null
+                lost == null -> NONE_LOST
+                lost in account.answered -> "the lost save was answered"
+                else -> null
+            }
+        }
+    }
+
+    /** Types over the move of [row] and answers what is wrong afterwards, or `null`. */
+    private suspend fun typedThrough(row: TypedRow): String? {
+        val token = row.toString()
+        val account = Account(row.move, row.older).also { server.accounts[token] = it }
+        account.endsWithASave = row.loss == Loss.THE_CONNECTION
+        val sdk = window(token, File(directory, token.hashCode().toUInt().toString()))
+        val typing = Typing(row, account, sdk.openOverOlder(account, row))
+        val editor = typing.editor
+        val unlost = typing.all()
         val expected = row.expected()
+        if (row.loss == Loss.THE_CONNECTION) {
+            account.isDown = false
+            // The connection is back once the socket is, which writes what waits.
+            withContext(Dispatchers.Main) { sdk.sync.start() }
+            within(WAIT_MILLIS / 2) { account.seen() == expected && editor.seen() == expected }
+            sdk.sync.stopAndJoin()
+        }
+
         val settled = within(1_500) { account.seen() == expected }
         val shown = editor.seen()
         editor.closed()
-        val opened = sdk.open(row.move.to)
+        val opened = sdk.open(row.to)
         val reopened = opened.seen()
         opened.closed()
+        server.disconnect(account)
         return listOfNotNull(
+            unlost,
             "server ${account.seen()}".takeUnless { settled && account.seen() == expected },
             "editor $shown".takeUnless { shown == expected },
             "new editor $reopened".takeUnless { reopened == expected },
         ).takeIf { it.isNotEmpty() }?.joinToString("; ")
     }
 
-    @Test fun `every character typed over a move is on the page once and in its place`() = runBlocking<Unit> {
-        val rows = Move.entries.flatMap { move ->
-            Caret.entries.flatMap { caret ->
-                Typed.entries.flatMap { typed -> Saved.entries.map { saved -> TypedRow(move, caret, typed, saved) } }
-            }
+    private val rows = Move.entries.flatMap { move ->
+        Caret.entries.flatMap { caret ->
+            Typed.entries.flatMap { typed -> Saved.entries.map { saved -> TypedRow(move, caret, typed, saved) } }
         }
+    }
+
+    private fun assertExact(rows: List<TypedRow>, count: Int) = runBlocking {
+        assertEquals(count, rows.size)
+        val typists = Semaphore(ROWS_AT_A_TIME)
         val wrong = coroutineScope {
             rows.map { row ->
                 async(Dispatchers.Default) {
-                    val failure = runCatching { typedThrough(row) }
-                        .onFailure { ensureActive() }
-                        .fold({ it }, { "$it" })
+                    val failure = typists.withPermit {
+                        runCatching { typedThrough(row) }
+                            .onFailure { ensureActive() }
+                            .fold({ it }, { "$it" })
+                    }
                     failure?.let { "$row: $it; asked ${server.accounts[row.toString()]?.asked?.takeLast(12)}" }
                 }
             }.awaitAll().filterNotNull()
         }
         assertTrue(wrong.isEmpty(), "${wrong.size} of ${rows.size} rows:\n${wrong.joinToString("\n")}")
     }
+
+    @Test fun `every character typed over a move is on the page once and in its place`() = assertExact(rows, 108)
+
+    @Test fun `every character is there once when an answer and then the connection is lost over a move`() =
+        assertExact(rows.map { it.copy(loss = Loss.THE_CONNECTION) }, 108)
+
+    @Test fun `every character is there once when an answer and then the connection is lost without a move`() =
+        assertExact(
+            rows.filter { it.move == Move.ENDS }.map { it.copy(loss = Loss.THE_CONNECTION, stays = true) },
+            36,
+        )
+
+    @Test fun `every character typed during a save whose answer is lost is there once`() =
+        assertExact(rows.filter { it.saved == Saved.DURING }.map { it.copy(loss = Loss.ITS_ANSWER) }, 36)
 
     @Test fun `an editor opened before the move reads at the new address and tells the move once`() = runBlocking {
         for (move in Move.entries) followsTheMove(move)
