@@ -566,7 +566,9 @@ class SpacePageRefusedTest : QueueReplayFixture() {
             answerSaves(failure(503, FailureKind.UNAVAILABLE))
             layer.save("Plan mine", page)
             layer.frameArrived()
-            server.instead = { if (it.method == HttpMethod.Put) READ_ONLY else UNANSWERED }
+            var reads = 0
+            // The read before the save is answered, the one after the refusal is not.
+            server.instead = { if (it.method == HttpMethod.Put) READ_ONLY else UNANSWERED.takeIf { ++reads > 1 } }
 
             assertEquals(page, layer.pages.read("p1", SPACE_A).content())
             assertNull(layer.pages.localText("p1", SPACE_A))
@@ -615,22 +617,114 @@ class SpacePageRefusedTest : QueueReplayFixture() {
 
     @Test fun `an editor open over a refusal keeps what was typed before it when the page changed since`() = runTest {
         val milk = "Plan\n\nMilk\n"
-        server.put(SPACE_A, "p1", "Plan\n")
+        val trip = "Trip plan\n"
+        val anew: suspend (OfflineLayer) -> OfflineLayer = { layer().also { it.writes.attach(server) } }
+        val lost: suspend (OfflineLayer) -> OfflineLayer = { layer ->
+            answerSaves(UNANSWERED)
+            layer.also { it.pages.writeWaiting() }
+        }
+        // What happens between the change of the other person and the refusal.
+        val rows = mapOf<String, List<suspend (OfflineLayer) -> OfflineLayer>>(
+            "nothing" to emptyList(),
+            "the app starts again" to listOf(anew),
+            "another save without an answer" to listOf(lost),
+            "two saves without an answer, each after a start" to listOf(anew, lost, anew, lost, anew),
+        )
+        rows.forEach { (between, steps) ->
+            listOf(true, false).forEach { isChangedFirst ->
+                val row = "$between, changed ${if (isChangedFirst) "before" else "after"} the refusal"
+                server.put(SPACE_A, "p1", "Plan\n")
+                var layer = layer()
+                val page = opened(layer)
+                answerSaves(UNANSWERED)
+                layer.save(milk, page)
+                if (isChangedFirst) server.put(SPACE_A, "p1", trip)
+                steps.forEach { layer = it(layer) }
+                answerSaves(READ_ONLY)
+                layer.pages.writeWaiting()
+                server.put(SPACE_A, "p1", trip)
+                layer.frameArrived()
+                assertEquals(trip, layer.pages.read("p1", SPACE_A).content().markdown, row)
+
+                layer.save("Plan\n\nMilk\n\nEggs\n", page.copy(markdown = milk))
+
+                val listed = assertNotNull(layer.queued().failures.single().write)
+                assertEquals("Trip plan\n\nMilk\n\nEggs", listed.body, row)
+                assertEquals(listOf(listOf("If-Match", server.etag(SPACE_A, "p1"))), listed.headers, row)
+                layer.forgetSpaces(account, setOf(SPACE_A))
+                layer.writes.forgetFailures()
+            }
+        }
+    }
+
+    @Test fun `an editor goes on from the version of its own merge`() = runTest {
+        for (isMergedByEditor in listOf(true, false)) {
+            server.put(SPACE_A, "p1", "Plan")
+            val layer = layer()
+            var editor = opened(layer)
+            suspend fun types(word: String) {
+                val text = editor.markdown + "\n\n$word"
+                editor = when (val written = layer.save(text, editor)) {
+                    is RepositoryResult.Failure -> editor.copy(markdown = text)
+                    is RepositoryResult.Content -> when (val done = written.value) {
+                        is PageWrite.Saved -> PageDocument(text, done.etag)
+                        is PageWrite.Merged -> PageDocument(done.markdown, done.etag)
+                        PageWrite.Kept, is PageWrite.Refused, PageWrite.Conflict -> editor.copy(markdown = text)
+                    }
+                }
+            }
+            storesWithoutAnswer()
+            types("Milk")
+            if (!isMergedByEditor) {
+                answerSaves(UNANSWERED)
+                types("Eggs")
+                storesWithoutAnswer()
+                layer.pages.writeWaiting()
+            } else {
+                types("Eggs")
+            }
+            answerSaves(UNANSWERED)
+            types("Bread")
+            answerSaves(READ_ONLY)
+            layer.pages.writeWaiting()
+
+            types("Salt")
+
+            val listed = layer.queued().failures.single().write?.body.orEmpty().lines().filter { it.isNotBlank() }
+            assertEquals(listOf("Plan", "Milk", "Eggs", "Bread", "Salt"), listed, "$isMergedByEditor")
+            layer.forgetSpaces(account, setOf(SPACE_A))
+            layer.writes.forgetFailures()
+        }
+    }
+
+    /** The server takes each save that names its version, and no answer to it arrives. */
+    private fun storesWithoutAnswer() {
+        server.instead = { request ->
+            if (request.method == HttpMethod.Put && "If-Match" to server.etag(SPACE_A, "p1") in request.extraHeaders) {
+                server.put(SPACE_A, "p1", request.body.orEmpty())
+                UNANSWERED
+            } else {
+                null
+            }
+        }
+    }
+
+    @Test fun `a read before a save without an answer does not start the next try`() = runTest {
         val layer = layer()
         val page = opened(layer)
-        answerSaves(failure(503, FailureKind.UNAVAILABLE))
-        layer.save(milk, page)
-        answerSaves(READ_ONLY)
+        answerSaves(UNANSWERED)
+        layer.save("Plan mine", page)
+        server.sent.clear()
+        // A loop ends when the reads stop too, so the test fails and does not hang.
+        server.instead = { request ->
+            UNANSWERED.takeIf { request.method == HttpMethod.Put || server.sent.size > ARRIVAL_STEPS }
+        }
+
         layer.pages.writeWaiting()
-        server.put(SPACE_A, "p1", "Trip plan\n")
-        layer.frameArrived()
-        assertEquals("Trip plan\n", layer.pages.read("p1", SPACE_A).content().markdown)
+        runCurrent()
 
-        layer.save("Plan\n\nMilk\n\nEggs\n", page.copy(markdown = milk))
-
-        val listed = assertNotNull(layer.queued().failures.single().write)
-        assertEquals("Trip plan\n\nMilk\n\nEggs", listed.body)
-        assertEquals(listOf(listOf("If-Match", server.etag(SPACE_A, "p1"))), listed.headers)
+        assertEquals(listOf(HttpMethod.Get, HttpMethod.Put), server.sent.map { it.method })
+        assertEquals("Plan mine", layer.pages.localText("p1", SPACE_A))
     }
 
     @Test fun `a text sent again that is refused after a newer one does not take its place`() = runTest {

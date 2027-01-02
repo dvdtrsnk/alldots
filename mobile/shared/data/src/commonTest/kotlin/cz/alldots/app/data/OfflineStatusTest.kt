@@ -25,21 +25,24 @@ private val STATUS_NEXT_SESSION = StoredSession("https://s.example", "tok-next")
 private val STATUS_PERSON = SessionUser("u1", "ada@example.com", "en", "member")
 private val STATUS_NO_ANSWER = ApiResponse.Failure(FailureKind.UNAVAILABLE, null)
 
+private val STATUS_READ = ApiResponse.Success(200, "Base", "\"v1\"")
 private val STATUS_SAVED = ApiResponse.Success(200, "{}", "\"v2\"")
 private val STATUS_GONE = ApiResponse.Failure(FailureKind.NOT_FOUND, 404)
 private val STATUS_VIEWER =
     ApiResponse.Failure(FailureKind.REJECTED, 403, """{"error":{"code":"space_read_only"}}""")
 
-/** Answers everything the device sends with [answer], for the person of [signedIn]. */
+/** Answers everything the device sends with [answer], for the person of [signedIn], and a read with [read] if set. */
 private class StatusSender : QueueSender {
     var answer: ApiResponse = STATUS_NO_ANSWER
+    var read: ApiResponse? = null
     var signedIn = STATUS_SESSION
 
     override fun account(): String = accountKey(signedIn)
 
     override fun session(): StoredSession = signedIn
 
-    override suspend fun send(account: String, request: ApiRequest): ApiResponse = answer
+    override suspend fun send(account: String, request: ApiRequest): ApiResponse =
+        read?.takeIf { request.method == HttpMethod.Get } ?: answer
 
     override suspend fun upload(account: String, path: String, body: RawBody): ApiResponse = answer
 }
@@ -201,11 +204,15 @@ class OfflineStatusTest {
 
     @Test fun `a text that leaves its page is not one a sign-out deletes any more`() = runTest {
         val leaves: Map<String, suspend (OfflineLayer) -> Unit> = mapOf(
-            "refused for a viewer" to { sender.answer = STATUS_VIEWER },
+            "refused for a viewer" to {
+                sender.read = STATUS_READ
+                sender.answer = STATUS_VIEWER
+            },
             "the item is gone" to { sender.answer = STATUS_GONE },
             "the space is lost" to { it.forgetSpaces(sender.account(), setOf(SPACE_A)) },
         )
         for ((name, leave) in leaves) {
+            sender.read = null
             sender.answer = STATUS_NO_ANSWER
             val layer = layer()
             layer.typed("p1", space = SPACE_A)
