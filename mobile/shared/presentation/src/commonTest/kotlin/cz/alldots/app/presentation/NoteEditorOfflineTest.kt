@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.PageWrite
+import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -173,5 +174,130 @@ class NoteEditorOfflineTest : NoteEditorTest() {
         changes.tryEmit("p1")
         runCurrent()
         assertEquals(before, pages.calls.size)
+    }
+
+    /** A page read after a write that neither the server nor the device took. */
+    private class Reread(val name: String, val put: String?, val shown: List<String>, val writesItself: Boolean)
+
+    @Test fun `a text that is only in the editor is merged into the page that is read again`() = runTest(dispatcher) {
+        val rows = listOf(
+            Reread("the same page", null, listOf("Plan", "Only here", "one", "two"), writesItself = false),
+            Reread("another version", NOTE_PAGE, listOf("Plan", "Only here", "one", "two"), writesItself = true),
+            Reread(
+                "another block changed",
+                NOTE_PAGE.replace("- two", "- two, from the phone"),
+                listOf("Plan", "Only here", "one", "two, from the phone"),
+                writesItself = true,
+            ),
+        )
+        for (row in rows) {
+            pages.put("p1", NOTE_PAGE)
+            val vm = loaded()
+            failedToType(vm, 1, "Only here")
+            row.put?.let { pages.put("p1", it) }
+            refresh(vm)
+            assertEquals(row.shown, vm.texts(), row.name)
+            pages.failing = null
+            settle()
+            val page = (row.put ?: NOTE_PAGE).replace("First idea", "Only here")
+            assertEquals(if (row.writesItself) page else NOTE_PAGE, pages.markdown["p1"], row.name)
+            vm.onAction(NoteEditorAction.Flush)
+            runCurrent()
+            assertEquals(page, pages.markdown["p1"], row.name)
+            assertEquals(row.shown, vm.texts(), row.name)
+            vm.close()
+        }
+    }
+
+    @Test fun `a text typed on after a refused one and only in the editor is merged once`() = runTest(dispatcher) {
+        val vm = loaded()
+        pages.writeAnswer = { _, _ -> PageWrite.Refused(FailureKind.REJECTED) }
+        typed(vm, 1, "First idea, refused")
+        pages.writeAnswer = null
+        failedToType(vm, 1, "First idea, refused and more")
+        pages.put("p1", "# Plan\n\nFirst idea, refused\n\n- one\n- two, from the phone")
+        refresh(vm)
+        pages.failing = null
+        settle()
+        val both = "# Plan\n\nFirst idea, refused and more\n\n- one\n- two, from the phone"
+        assertEquals(both, pages.markdown["p1"])
+        assertEquals(listOf("Plan", "First idea, refused and more", "one", "two, from the phone"), vm.texts())
+    }
+
+    @Test fun `a text that is only in the editor outlasts two rereads while writes still fail`() = runTest(dispatcher) {
+        val vm = loaded()
+        failedToType(vm, 1, "Only here")
+        pages.put("p1", NOTE_PAGE.replace("- two", "- two, changed"))
+        refresh(vm)
+        failedToType(vm, 1, "Only here and more")
+        pages.put("p1", NOTE_PAGE.replace("- two", "- two, changed again"))
+        refresh(vm)
+        pages.failing = null
+        vm.onAction(NoteEditorAction.Flush)
+        runCurrent()
+        assertEquals("# Plan\n\nOnly here and more\n\n- one\n- two, changed again", pages.markdown["p1"])
+        assertEquals(listOf("Plan", "Only here and more", "one", "two, changed again"), vm.texts())
+    }
+
+    @Test fun `a Journal page that could not be created is merged with the one another device created`() =
+        runTest(dispatcher) {
+            val rows = mapOf(
+                "not created" to suspend { RepositoryResult.Failure(FailureKind.UNAVAILABLE) },
+                "created and not read" to suspend { content("j1") },
+            )
+            for ((name, creation) in rows) {
+                pages.markdown.remove("j1")
+                journal.onPeriod = { content(periodPage(it, markdown = null, itemId = null)) }
+                journal.onEnsure = { creation() }
+                val vm = loaded(NoteEditorSource.Journal(JournalPeriodKind.DAY, "2026-11-19"))
+                pages.failing = "read j1"
+                typed(vm, 0, "Mine")
+                assertEquals(FailureKind.UNAVAILABLE, vm.state.value.problemFailure, name)
+                pages.failing = null
+                pages.put("j1", "From the laptop")
+                journal.onPeriod = { content(periodPage(it, markdown = "From the laptop", itemId = "j1")) }
+                refresh(vm)
+                settle()
+                assertEquals(setOf("Mine", "From the laptop"), vm.texts().toSet(), name)
+                assertEquals(2, vm.texts().size, name)
+                assertEquals(vm.texts().joinToString("\n\n"), pages.markdown["j1"], name)
+                vm.close()
+            }
+        }
+
+    @Test fun `a text whose last write failed otherwise gives way to the page that is read again`() =
+        runTest(dispatcher) {
+            for (wasUnavailable in listOf(false, true)) {
+                pages.put("p1", NOTE_PAGE)
+                val vm = loaded()
+                if (wasUnavailable) failedToType(vm, 1, "Mine")
+                pages.failing = null
+                vm.onAction(NoteEditorAction.SetRuns(vm.block(1).id, listOf(NoteEditorRun("Mine and more"))))
+                pages.signedIn = "other"
+                settle()
+                assertEquals(FailureKind.UNAUTHORIZED, vm.state.value.problemFailure, "$wasUnavailable")
+                pages.signedIn = "me"
+                val read = NOTE_PAGE.replace("- two", "- two, from the phone")
+                pages.put("p1", read)
+                refresh(vm)
+                settle()
+                val shown = listOf("Plan", "First idea", "one", "two, from the phone")
+                assertEquals(shown, vm.texts(), "$wasUnavailable")
+                assertEquals(read, pages.markdown["p1"], "$wasUnavailable")
+                vm.close()
+            }
+        }
+
+    /** Types [text] while neither the server nor the device takes what is written. */
+    private fun TestScope.failedToType(vm: NoteEditorViewModel, index: Int, text: String) {
+        pages.failing = "replace"
+        typed(vm, index, text)
+        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.problemFailure)
+        assertFalse(vm.state.value.saving)
+    }
+
+    private fun TestScope.refresh(vm: NoteEditorViewModel) {
+        vm.onAction(NoteEditorAction.Refresh)
+        runCurrent()
     }
 }
