@@ -265,20 +265,28 @@ class NoteEditorOfflineTest : NoteEditorTest() {
             }
         }
 
-    @Test fun `a text whose write failed otherwise gives way to the page that is read again`() = runTest(dispatcher) {
-        val vm = loaded()
-        vm.onAction(NoteEditorAction.SetRuns(vm.block(1).id, listOf(NoteEditorRun("Mine"))))
-        pages.signedIn = "other"
-        settle()
-        assertEquals(FailureKind.UNAUTHORIZED, vm.state.value.problemFailure)
-        pages.signedIn = "me"
-        val read = NOTE_PAGE.replace("- two", "- two, from the phone")
-        pages.put("p1", read)
-        refresh(vm)
-        settle()
-        assertEquals(listOf("Plan", "First idea", "one", "two, from the phone"), vm.texts())
-        assertEquals(read, pages.markdown["p1"])
-    }
+    @Test fun `a text whose last write failed otherwise gives way to the page that is read again`() =
+        runTest(dispatcher) {
+            for (wasUnavailable in listOf(false, true)) {
+                pages.put("p1", NOTE_PAGE)
+                val vm = loaded()
+                if (wasUnavailable) failedToType(vm, 1, "Mine")
+                pages.failing = null
+                vm.onAction(NoteEditorAction.SetRuns(vm.block(1).id, listOf(NoteEditorRun("Mine and more"))))
+                pages.signedIn = "other"
+                settle()
+                assertEquals(FailureKind.UNAUTHORIZED, vm.state.value.problemFailure, "$wasUnavailable")
+                pages.signedIn = "me"
+                val read = NOTE_PAGE.replace("- two", "- two, from the phone")
+                pages.put("p1", read)
+                refresh(vm)
+                settle()
+                val shown = listOf("Plan", "First idea", "one", "two, from the phone")
+                assertEquals(shown, vm.texts(), "$wasUnavailable")
+                assertEquals(read, pages.markdown["p1"], "$wasUnavailable")
+                vm.close()
+            }
+        }
 
     /** Types [text] while neither the server nor the device takes what is written. */
     private fun TestScope.failedToType(vm: NoteEditorViewModel, index: Int, text: String) {

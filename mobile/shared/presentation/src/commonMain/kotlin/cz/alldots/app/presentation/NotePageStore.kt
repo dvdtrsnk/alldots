@@ -27,9 +27,9 @@ import kotlinx.coroutines.sync.withLock
  * written after the next pause. A change the server cannot be reached for is kept on the device and counts as saved
  * there; a page that could not be merged is read again, and editing ends
  * (docs/adr/2026-11-23-note-edits-merge-three-ways-and-wait-on-the-device.md). A change that neither the server nor
- * the device took, as a write answered with [FailureKind.UNAVAILABLE] says, is only in the editor: the next write
- * carries it, and a page read again that differs is merged with it. Only the blocks a change touched are written
- * anew; the others keep the Markdown lines they were read from.
+ * the device took, as far as a write answered with [FailureKind.UNAVAILABLE] tells, counts as only in the editor: the
+ * next write carries it, and a page read again that differs is merged with it. Only the blocks a change touched are
+ * written anew; the others keep the Markdown lines they were read from.
  *
  * Writes run in a scope of their own, which closing the ViewModel does not cancel: a write already sent finishes, and
  * a change still waiting for its pause when the ViewModel closes is written then. It is written for the
@@ -63,12 +63,15 @@ internal class NotePageStore(
 
     /**
      * Whether the last write, or the creation of a Journal page for it, was answered with [FailureKind.UNAVAILABLE] and
-     * no page was shown since: what was typed after [base] is then only in the editor.
+     * no page was shown since: what was typed after [base] then counts as only in the editor.
      */
     private var onlyHere = false
 
     /** The Markdown the next write is edited from. */
     private val base: String get() = refused ?: saved
+
+    /** The Markdown a page read again is merged over with what was typed; `null` when it takes the editor's place. */
+    private val typedOver: String? get() = base.takeIf { onlyHere || refused != null }
 
     /** The Markdown of the write under way; `null` while there is none. */
     private var writing: String? = null
@@ -135,8 +138,8 @@ internal class NotePageStore(
      * The blocks the answer holds unchanged keep their ids, so the caret stays: the server tells of every write of the
      * page, this device's own included, and a reread follows each. An answer of the version the device holds already
      * changes nothing. After a write the server refused the page read holds the refused text, and what was typed since
-     * is merged into it. So is a text that is only in the editor, as neither the server nor the device took it; the
-     * merge is written after the pause.
+     * is merged into it. So is a text that counts as only in the editor, as no answer says that the server or the
+     * device took it; the merge is written after the pause.
      *
      * A note kept as text is not read: [text] is what its owner holds now, shown in place the same way, unless it is
      * the Markdown handed to the owner last (most often the owner's echo of it) or a change has not been handed to
@@ -167,8 +170,7 @@ internal class NotePageStore(
                 answered !is Answer.Done -> Unit
                 // What came meanwhile may be older than the change this answer was dropped for telling of.
                 !current -> reread()
-                answered.value.isNews(host.state, etag, base) ->
-                    apply(answered.value, inPlace = true, typedSince = if (onlyHere) base else refused)
+                answered.value.isNews(host.state, etag, base) -> apply(answered.value, inPlace = true, typedOver)
             }
         }
     }
@@ -469,7 +471,7 @@ internal fun NoteEditorState.reloaded() =
 internal fun NoteEditorState.failed(kind: FailureKind?) =
     copy(saving = false, working = false, problem = NoteEditorProblem.FAILED, problemFailure = kind)
 
-/** Whether this answer to a write says that neither the server nor the device took the text. */
+/** Whether this answer to a write leaves the text with neither the server nor the device, as far as it tells. */
 private fun Answer<*>.isUnavailable(): Boolean = (this as? Answer.Rejected)?.kind == FailureKind.UNAVAILABLE
 
 /** Whether [answered] says the page of an item is not there: deleted, or hidden by an app module that went off. */
