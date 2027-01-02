@@ -75,14 +75,6 @@ internal class NotePageStore(
     /** The Markdown a page read again keeps what was typed after; `null` when it takes the editor's place. */
     private val typedOver: String? get() = base.takeIf { onlyHere || refused != null }
 
-    /**
-     * The Markdown what was typed after [base] and [found] are merged over. A page the server holds no block of shows an
-     * empty one, which is no line of either text: over it, the first lines of both would be taken for one block. A
-     * [found] that is blank shows that block too, and is merged over it.
-     */
-    private fun mergeBase(found: NoteSnapshot): String =
-        if (serverBlank && refused == null && found.markdown.isNotBlank()) "" else base
-
     /** The Markdown of the write under way; `null` while there is none. */
     private var writing: String? = null
 
@@ -180,9 +172,7 @@ internal class NotePageStore(
                 answered !is Answer.Done -> Unit
                 // What came meanwhile may be older than the change this answer was dropped for telling of.
                 !current -> reread()
-                answered.value.isNews(host.state, etag, base) -> answered.value.let {
-                    apply(it, inPlace = true, typedOver, mergeBase(it))
-                }
+                answered.value.isNews(host.state, etag, base) -> showFound(answered.value, typedOver)
             }
         }
     }
@@ -288,10 +278,21 @@ internal class NotePageStore(
                 saving = false,
             )
         }
-        if (over != null && typedSince != null && typed != typedSince) {
+        if (typedSince != null && over != null && typed != typedSince) {
             val merged = NoteDocument.parse(NoteMerge.merge(over, typed, saved), newId)
             show(NoteMerge.adopt(before, merged).blocks, isReplay = false)
         }
+    }
+
+    /**
+     * Shows [found] in place, with what was typed after [typedSince], if any, merged into it. A page the server holds no
+     * block of shows an empty one, which is no line of either text: merged over it, the first lines of both would be
+     * taken for one block, so the two are merged over a page without any. A [found] that is blank shows that block too,
+     * and is merged over it.
+     */
+    private fun showFound(found: NoteSnapshot, typedSince: String?) {
+        val hadNoBlock = serverBlank && refused == null && found.markdown.isNotBlank()
+        apply(found, inPlace = true, typedSince, over = if (hadNoBlock) "" else typedSince)
     }
 
     private suspend fun persist(ensurePage: Boolean): Boolean = writes.withLock {
@@ -404,7 +405,7 @@ internal class NotePageStore(
                 etag = document.value.etag
                 itemId
             } else {
-                apply(document.value, inPlace = true, typedSince = base, mergeBase(document.value))
+                showFound(document.value, typedSince = base)
                 if (ensurePage) host.update { it.reloaded() }
                 if (!host.scope.isActive) flush()
                 null

@@ -537,7 +537,7 @@ class NoteEditorJournalDayTest : NoteEditorTest() {
         }
     }
 
-    @Test fun `a text only in the editor is merged into the page of its day that is read again`() = runTest(dispatcher) {
+    @Test fun `a text only in the editor is merged into its day's page that is read again`() = runTest(dispatcher) {
         val rows = twoLines + Found("a blank page", listOf("A", "B"), "", "A\n\nB")
         for (isCreated in listOf(false, true)) {
             for (row in rows) {
@@ -570,8 +570,10 @@ class NoteEditorJournalDayTest : NoteEditorTest() {
         type(vm, listOf("Mine"))
         settle()
         type(vm, listOf("Mine, more"))
+        val typedBlock = vm.block(0).id
         gate.complete(Unit)
         runCurrent()
+        assertEquals(typedBlock, vm.block(0).id)
         assertEquals(listOf("Mine, more", "From the laptop"), vm.texts())
         type(vm, listOf("Mine, more and more"))
         settle()
@@ -580,16 +582,20 @@ class NoteEditorJournalDayTest : NoteEditorTest() {
         vm.close()
     }
 
-    @Test fun `an editor closed before its first write leaves both texts on the page it finds`() = runTest(dispatcher) {
-        val vm = emptyDay()
-        journal.onEnsure = { found("From the laptop") }
-        type(vm, listOf("Mine"))
-        vm.close()
-        runCurrent()
-        assertEquals("Mine\n\nFrom the laptop", pages.markdown["j1"])
+    @Test fun `an editor that closes leaves both texts on the page its write found`() = runTest(dispatcher) {
+        for (isMergeShown in listOf(false, true)) {
+            val vm = emptyDay()
+            journal.onEnsure = { found("From the laptop") }
+            type(vm, listOf("Mine"))
+            if (isMergeShown) settle()
+            assertEquals("From the laptop".takeIf { isMergeShown }, pages.markdown["j1"])
+            vm.close()
+            runCurrent()
+            assertEquals("Mine\n\nFrom the laptop", pages.markdown["j1"], "merge shown $isMergeShown")
+        }
     }
 
-    @Test fun `a subpage asked for on a day that has a page is not made and the banner tells it`() = runTest(dispatcher) {
+    @Test fun `a subpage asked for on a day that has a page is not made and it is told`() = runTest(dispatcher) {
         for (typed in listOf(emptyList(), listOf("Mine"))) {
             val vm = emptyDay()
             pages.calls.clear()
