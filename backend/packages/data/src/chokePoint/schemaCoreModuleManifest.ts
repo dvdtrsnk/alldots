@@ -188,7 +188,7 @@ export const manifest: ModuleManifest = {
     ],
   ),
   // The baseline holds the whole schema of every module that existed before the first release.
-  migrations: ["0001_baseline.sql"],
+  migrations: ["0001_baseline.sql", "0002_items_unread_idx.sql"],
   customRoutes: [
     {
       name: "sempStatus",
