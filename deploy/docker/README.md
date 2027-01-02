@@ -108,7 +108,7 @@ key; dev accepts a full commit SHA or a release tag.
 
 1. unpacks the archive (at most 256 MB) as the environment's user and builds
    `alldots-<env>/backend:<label>` and `alldots-<env>/postgres:<label>` on the host;
-2. compares the SHA-256 of the baseline migrations with the one the database was created from.
+2. compares the SHA-256 of `0001_baseline.sql` with the one the database was created from.
    On a change, dev drops its database and data and starts from an empty one; prod refuses
    the deploy; never answer that with `reset-database`, which destroys the owner's data
    ([migrations-and-seeding.md](../../docs/architecture/migrations-and-seeding.md));

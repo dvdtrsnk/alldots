@@ -8,21 +8,25 @@ runtime DDL through security-definer functions are in
 
 ## Policy
 
-### One baseline, no versions
+### One frozen baseline
 
 Production holds the owner's real data, and that data must survive every later version:
 
-- The schema is one file, `backend/packages/data/src/db/migrations/0001_baseline.sql`. The file
-  (comments included) and the data the seed (`backend/packages/data/src/seed/`) and the module
+- The schema is `backend/packages/data/src/db/migrations/0001_baseline.sql` and the later files beside it.
+  The baseline (comments included) and the data the seed (`backend/packages/data/src/seed/`) and the module
   manifests store are frozen: no change alters them. Code of the seed may change when it stores the same.
 - Production records the hash of the baseline its database was created from and refuses a deploy
   with another one ([delivery-and-operations.md](delivery-and-operations.md#deploy)).
   `alldots-deploy prod reset-database` would destroy the data and is never the way.
 - When an issue cannot do without a change of the schema or of stored data, the owner is asked
-  first. With the owner's consent, the database and the files are backed up in full, the conversion
-  is tried on a copy, and then the data is converted in place.
-- No mechanism for such a change exists yet; it is decided with the first one.
-- Dev, preview and test databases are made from the baseline.
+  first. With the owner's consent, the change is tried on a copy restored from a backup, and the database
+  and the files are backed up in full before the release that carries it.
+- An index that changes no stored data and no table is added by a new file, `NNNN_<name>.sql`, next to the
+  baseline and listed in the `schemaCore` manifest. The next deploy applies it in place, once. A file that an
+  environment has applied never changes. `CREATE INDEX` runs inside the file's transaction, so it blocks
+  writes to the table while it builds: measure that on the copy.
+- No mechanism for any other change (a table, a column, stored data) exists yet; it is decided with the first one.
+- Dev, preview and test databases are made from the baseline and the later files.
 
 ## Migration mechanism
 
@@ -78,7 +82,7 @@ A deploy runs the migrations CLI, then the seed CLI, then `verifyTenancyCli.js` 
 tenancy invariants, `backend/packages/data/src/db/tenancyInvariants.ts`) in a one-shot container
 that loads only the environment's `migrate.env`, before the new services start. On an empty
 database this creates the schema, provisions tenant zero and verifies the catalog; on a database
-created from the same baseline it changes nothing. Any failure fails the deploy before the
+created from the same baseline it applies only the later files it lacks. Any failure fails the deploy before the
 services are replaced.
 See [delivery-and-operations.md](delivery-and-operations.md#deploy).
 
@@ -140,7 +144,7 @@ existence check:
   change does not rename a seeded type.
 - A module adds a default by appending a row with a new key to `DEFAULT_INBOX_TYPES`. The next deploy
   writes it to every existing personal tenant, so it is a change of stored data and needs the owner's consent
-  ([One baseline, no versions](#one-baseline-no-versions)).
+  ([One frozen baseline](#one-frozen-baseline)).
 
 ## Deploy-time tenant work
 

@@ -111,9 +111,10 @@ production only ever runs `main` through `main` → guarded tag → deploy.
 - **Healthy or failed.** A deploy fails unless every container runs, the api container's health
   check passes and `/healthz` answers 200; the workflow then requires the host to report the label
   and `https://<domain>/healthz` to answer 200.
-- **No migrations.** The baseline's hash is recorded per environment. When it changes, dev drops
+- **One frozen baseline.** The hash of `0001_baseline.sql` is recorded per environment; later files that add
+  an index are applied in place. When the baseline changes, dev drops
   its database and data and starts empty; prod refuses the deploy, and its database is never
-  reset, because it holds the owner's data ([migrations-and-seeding.md](migrations-and-seeding.md#one-baseline-no-versions)).
+  reset, because it holds the owner's data ([migrations-and-seeding.md](migrations-and-seeding.md#one-frozen-baseline)).
 - Mail live-sync runs inside `alldots-api` and restarts, reports and shuts down with it; it is
   not a separately deployed service. A separate process would be a new decision.
 
