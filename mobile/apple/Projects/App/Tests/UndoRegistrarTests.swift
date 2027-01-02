@@ -101,7 +101,7 @@ final class UndoRegistrarTests: XCTestCase {
         let registrar = UndoRegistrar(model: model)
         let window = UndoManager()
         let field = UndoManager()
-        registrar.windowManager = window
+        registrar.beginSession(in: window)
         registrar.register(.addTask, back: true, in: window)
         registrar.register(.editTask, back: true, in: window)
         registrar.follow(field)
@@ -124,6 +124,31 @@ final class UndoRegistrarTests: XCTestCase {
 
         registrar.follow(field)
         XCTAssertFalse(field.canUndo, "A change of before the clearing must not come back with a move")
+    }
+
+    @MainActor
+    func testAChangeIsKeptForTheUndoManagerOfItsSessionAndLeftOutAfterTheSession() async throws {
+        let model = ScriptedUndoModel()
+        let registrar = UndoRegistrar(model: model)
+        let window = UndoManager()
+        let observing = Task { await registrar.observe() }
+        defer { observing.cancel() }
+        model.record(.addTask)
+        try await Task.sleep(for: .milliseconds(100))
+        registrar.beginSession(in: window)
+        XCTAssertEqual(window.undoActionName, UndoKind.addTask.actionName, "Stored before the manager was known")
+
+        registrar.clear()
+        model.record(.editTask)
+        try await Task.sleep(for: .milliseconds(100))
+        registrar.beginSession(in: window)
+        XCTAssertFalse(window.canUndo, "Told after the session was cleared")
+
+        model.record(.flagTask)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(window.undoActionName, UndoKind.flagTask.actionName)
+        window.undo()
+        XCTAssertFalse(window.canUndo)
     }
 
     @MainActor

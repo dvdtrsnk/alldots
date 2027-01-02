@@ -21,9 +21,8 @@ struct UndoBridge: ViewModifier {
         content
             .shakesToUndo()
             .onChange(of: undoManager.map(ObjectIdentifier.init), initial: true) {
-                guard let undoManager else { return }
-                undoManager.levelsOfUndo = UndoRegistrar.levels
-                registrar.windowManager = undoManager
+                undoManager?.levelsOfUndo = UndoRegistrar.levels
+                registrar.beginSession(in: undoManager)
             }
             #if os(iOS)
                 .background { UndoWindowReader(registrar: registrar).accessibilityHidden(true) }
@@ -61,7 +60,9 @@ final class UndoRegistrar {
     static let levels = 50
     let model: any UndoModel
     /// The undo manager of the window, which `clear` empties of everything.
-    weak var windowManager: UndoManager?
+    private weak var windowManager: UndoManager?
+    /// Whether the session was cleared and the content of the next one is not shown yet.
+    private var hasEnded = false
     #if os(iOS)
         /// The window of the scene's content; the last one while the content is out of any.
         weak var window: UIWindow?
@@ -82,14 +83,26 @@ final class UndoRegistrar {
     isolated deinit { withdraw() }
 
     // MARK: - Methods
+    /// The signed-in content is shown in the window whose undo manager is `manager`. What was stored before there was
+    /// one is registered.
+    func beginSession(in manager: UndoManager?) {
+        hasEnded = false
+        guard let manager else { return }
+        windowManager = manager
+        if holder == nil, !undoable.isEmpty { move(to: manager) }
+    }
+
     /// Registers each change as it is stored, until the surrounding task ends with the window. It goes on without the
-    /// signed-in content, so that a change stored as a session ends is there for `clear` and does not wait for the next
-    /// session.
+    /// signed-in content: a change stored as a session ends is there for `clear`, and one that is told only after it is
+    /// left out, as it is not of the next session.
     func observe() async {
-        for await kind in model.recordings() {
-            guard let windowManager else { continue }
-            register(kind, back: true, in: windowManager)
-            followShake()
+        for await kind in model.recordings() where !hasEnded {
+            if let windowManager {
+                register(kind, back: true, in: windowManager)
+                followShake()
+            } else {
+                undoable.append(kind)
+            }
         }
     }
 
@@ -114,6 +127,7 @@ final class UndoRegistrar {
         withdraw()
         undoable = []
         redoable = []
+        hasEnded = true
         model.clear()
     }
 
