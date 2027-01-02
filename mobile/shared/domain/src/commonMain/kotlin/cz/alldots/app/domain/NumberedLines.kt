@@ -6,7 +6,7 @@ private const val INDENT_WIDTH = 2
 private val NUMBERED_LINE = Regex("(\\d+)\\.(?: +([\\s\\S]*))?")
 private val NUMBER_START = Regex("\\d+\\.(?:[ \u00A0]|\\d{4}(?!\\d)|(?![\\s\\S]))")
 
-/** A line `number. rest`; [rest] is what follows the spaces after the dot. */
+/** A line `number. rest`; [rest] is what follows the spaces after the dot, or after the bracket in a pasted line. */
 internal class NumberedLine(val number: String, val rest: String)
 
 /**
