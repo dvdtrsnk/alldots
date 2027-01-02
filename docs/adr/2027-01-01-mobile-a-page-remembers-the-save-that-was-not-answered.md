@@ -46,8 +46,8 @@ This adds to [[2026-11-23-note-edits-merge-three-ways-and-wait-on-the-device]], 
    place. With another version the remembered text stays, as it may have made that version. Either way the local text
    then goes out against the version of the base, so a page is still merged only after a `409` or `412`. Every other end
    of the read is what it is after a `409`. This read is none of the merge rounds. So a page remembers one text at most.
-   An answer to the read does not end an offline state, the save after it does: otherwise a connection that loses only
-   saves would start one try after another without a pause. A writer is told the version of a merge also when the merge
+   A read that succeeds does not end an offline state, the answer to the save after it does: otherwise a connection
+   that loses only saves would start one try after another without a pause. A writer is told the version of a merge also when the merge
    is the text it sent, because an editor that went on from the old version would lose text after a later refusal.
 3. **The merge starts from what both hold.** The base of that merge is the base with every change that the remembered
    and the server's text made alike (`NoteMerge.mergeBase`). Both are compared with the remembered text. A block counts

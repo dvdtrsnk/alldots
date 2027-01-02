@@ -70,7 +70,6 @@ private const val PAGE = "10000000-0000-4000-8000-000000000004"
 private const val PROJECT = "10000000-0000-4000-8000-000000000005"
 private const val KEY_MILLIS = 30L
 private const val WAIT_MILLIS = 20_000L
-private const val QUIET_MILLIS = 1_000L
 private const val NONE_LOST = "no answer was lost"
 
 /** How many rows type at a time: with many more the server turns connections away. */
@@ -609,16 +608,12 @@ class TypingThroughAMoveTest {
         until({ "$move read again: ${asked.takeLast(12)}" }) { arrived().zip(before).all { (now, then) -> now > then } }
     }
 
-    /** Waits until no request has arrived for [QUIET_MILLIS]. */
-    private suspend fun Account.quiet() {
-        var seen = -1
-        withTimeout(WAIT_MILLIS) {
-            while (asked.size != seen) {
-                seen = asked.size
-                delay(QUIET_MILLIS)
-            }
-        }
-    }
+    /**
+     * Waits until the device is done with reading ahead of the first space: it reads the spaces one after another, and
+     * only this asks the second one for the item of its project.
+     */
+    private suspend fun Account.readAheadOfFirst() =
+        until({ "read ahead: $asked" }) { Asked(SECOND, "GET", "/api/items/$SECOND") in asked }
 
     private suspend fun followsTheMove(move: Move) = coroutineScope {
         val account = Account(move, "Garden\n").also { server.accounts["follows $move"] = it }
@@ -636,7 +631,7 @@ class TypingThroughAMoveTest {
             account.asked.count { it.tenant == move.from && it.method == "GET" && path in it.path }
         until({ "told of $move" }) { told.isNotEmpty() }
         // What the device reads ahead of the listed spaces asks the old address for the schema too.
-        account.quiet()
+        if (move.from != null) account.readAheadOfFirst()
         val reads = gone()
         val schemas = gone("/api/schema")
         repeat(3) { number ->

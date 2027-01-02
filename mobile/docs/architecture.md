@@ -1431,7 +1431,8 @@ one from the old text. Another place alone does not show that the page holds the
 and only one that took the text (`SentText.wasKept`) answers for it.
 
 A save whose answer is lost may have been taken
-(`docs/adr/2027-01-01-mobile-a-page-remembers-the-save-that-was-not-answered.md`). The text of a save is therefore in
+(`docs/adr/2027-01-01-mobile-a-page-remembers-the-save-that-was-not-answered.md`, which adds to
+`docs/adr/2026-11-23-note-edits-merge-three-ways-and-wait-on-the-device.md`). The text of a save is therefore in
 the page file before the request goes out (`KeptPage.unanswered`), and stays until a save of the page is taken, the
 server's text is merged into the page or the local text leaves the page; a refusal leaves it, as it can answer a
 repetition of the request by the HTTP client. While a page has one, its next save, from an editor, from a read or in the
@@ -1441,9 +1442,10 @@ either way, so only a `409` or `412` merges, and a viewer is refused the text as
 open editor goes on from. The merge is made over the base with every change that the remembered and the server's text
 made alike (`NoteMerge.mergeBase`), so the stored piece is not taken for somebody else's. Where repeated letters or
 blocks leave open which one the server holds and its text is as near to the base as to the remembered text, the base
-stays. This read is none of the three rounds of merges. Its answer ends no offline state by itself, which the save that
-follows does. A writer of a page that was merged gets `PageWrite.Merged` with the new version also when the text is the
-one it sent, and the windows are told, so an open editor goes on from that version. A page that is carried takes the
+stays. This read is none of the three rounds of merges. When it succeeds it ends no offline state by itself, which the
+answer to the save that follows does; a refusal of it counts as the server being reached, as for any request. A writer
+of a page that was merged gets `PageWrite.Merged` with the new version also when the text is the one it sent, and the
+windows are told, so an open editor goes on from that version. A page that is carried takes the
 remembered text along. Of two copies that meet, the newer one's stays, else the older one's when both name one version,
 and the local text of the older copy is merged over the same kind of base, with the newer base as the server's text, or
 over its own base when both name one version. Somebody else's text directly at the stored piece or inside it still

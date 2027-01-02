@@ -669,7 +669,7 @@ class SpacePageRefusedTest : QueueReplayFixture() {
                     is RepositoryResult.Content -> when (val done = written.value) {
                         is PageWrite.Saved -> PageDocument(text, done.etag)
                         is PageWrite.Merged -> PageDocument(done.markdown, done.etag)
-                        else -> editor.copy(markdown = text)
+                        PageWrite.Kept, is PageWrite.Refused, PageWrite.Conflict -> editor.copy(markdown = text)
                     }
                 }
             }
