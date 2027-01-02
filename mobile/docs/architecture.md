@@ -1454,8 +1454,9 @@ over its own base when both name one version. Somebody else's text directly at t
 leaves the piece there twice, and nothing is lost.
 
 `NoteMerge` puts a block that the device added behind the nearest block of the base before it. Where both sides added
-blocks in one place, the device's go first and the others after them, each once; a page that was blank for both is one
-such place. No text is left out. A move alone never makes such a place.
+blocks in one place, the device's go first and the others after them; a page that was blank for both is one such place.
+Each of the device's takes the place of at most one alike block of the others, the first one, so a line is there as
+often as on the side that added it more often. No text is left out. A move alone never makes such a place.
 
 A note's editor stays bound to the address it was opened at while somebody types in it. Its summary and its check for a
 shared record are read through `MovedItemReads` with the api of the tenant the item is in, and a first `410` is followed

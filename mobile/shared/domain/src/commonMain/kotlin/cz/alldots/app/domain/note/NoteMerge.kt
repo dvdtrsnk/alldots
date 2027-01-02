@@ -15,7 +15,9 @@ const val NOTE_MERGE_MAX_CELLS = 4_000_000
  *   and the others with the most alike one: a block changed on both sides is merged (its type, indent, done, toggle
  *   and page id from the side that changed each, the local side when both did; its text by character), a block
  *   deleted on one side and changed on the other keeps the change, and the blocks one side added are kept, the local
- *   ones first. A block both sides wrote an unlike text in place of becomes two, the local one first.
+ *   ones first. Each of those takes the place of at most one alike block the other side added there, the first one,
+ *   so a line is there as often as on the side that added it more often. A block both sides wrote an unlike text in
+ *   place of becomes two, the local one first.
  * - Text is merged by character, each with its inline style: a stretch only one side changed takes that side's
  *   characters; in one both changed stay those neither took away, with what each wrote where it wrote it.
  * - Past [NOTE_MERGE_MAX_CELLS] cells of a comparison table, the local side is taken for that part.
@@ -226,9 +228,8 @@ object NoteMerge {
         // The blocks each side added in front of the one at [index] of the base, behind the last one at its end.
         fun add(index: Int) {
             merged += ours.added[index]
-            merged += others.added[index].filter { theirs ->
-                ours.added[index].none { blockKey(it) == blockKey(theirs) }
-            }
+            val unmatched = ours.added[index].map(::blockKey).toMutableList()
+            merged += others.added[index].filterNot { unmatched.remove(blockKey(it)) }
         }
         base.forEachIndexed { index, before ->
             add(index)

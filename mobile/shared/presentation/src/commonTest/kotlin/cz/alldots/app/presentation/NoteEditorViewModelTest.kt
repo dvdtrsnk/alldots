@@ -524,6 +524,12 @@ class NoteEditorJournalDayTest : NoteEditorTest() {
             Found("the same words and a block more", listOf("Mine"), "Mine\n\nMore", "Mine\n\nMore"),
             Found("written on", listOf("Call Petr"), "Call Petr today", "Call Petr\n\nCall Petr today"),
             Found("headings", listOf("Mine"), "# Plan\n\n## Notes", "Mine\n\n# Plan\n\n## Notes"),
+            Found(
+                "the typed line twice",
+                listOf("Milk"),
+                "# Home\n\nMilk\n\n# Work\n\nMilk",
+                "Milk\n\n# Home\n\n# Work\n\nMilk",
+            ),
         ) + twoLines
         for (row in rows) {
             val vm = emptyDay()

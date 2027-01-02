@@ -1,9 +1,11 @@
 package cz.alldots.app.domain.note
 
 import cz.alldots.app.domain.InlineRun
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 
 private const val TEAL = "Mind the <span data-color=\"teal\">teal</span> note"
 
@@ -203,6 +205,54 @@ private val UNANSWERED = mapOf(
     ),
 )
 
+/** What each side added to one place of [base], and the text both are merged to. */
+private class Added(val base: String, val local: String, val remote: String, val merged: String)
+
+private val HEADED = note("# Home", "Milk", "# Work", "Milk")
+
+private val ADDED = mapOf(
+    "twice by the other side, over a blank page" to
+        Added("", "Milk", HEADED, note("Milk", "# Home", "# Work", "Milk")),
+    "twice by the other side, over a line" to
+        Added("Plan", note("Plan", "Milk"), note("Plan", HEADED), note("Plan", "Milk", "# Home", "# Work", "Milk")),
+    "once by each side" to
+        Added("", "Milk", note("# Home", "Milk"), note("Milk", "# Home")),
+    "twice by the local side" to
+        Added("", note("Milk", "Bread", "Milk"), note("# Home", "Milk"), note("Milk", "Bread", "Milk", "# Home")),
+)
+
+private val LINES = listOf("Milk", "Bread", "# Home", "# Work")
+
+/** A base and two sides of it that only add lines. */
+private class AddedLines(val base: List<String>, val local: List<String>, val remote: List<String>)
+
+/** The same 5,000 pairs of sides on each call, every other one over a page with one line that neither side adds. */
+private fun addedLines(): List<AddedLines> {
+    val random = Random(20_270_102)
+    return List(5_000) { index ->
+        val base = if (index % 2 == 0) emptyList() else listOf("Plan")
+        fun side(): List<String> {
+            val added = List(random.nextInt(1, 7)) { LINES.random(random) }
+            val before = random.nextInt(added.size + 1)
+            return added.take(before) + base + added.drop(before)
+        }
+        AddedLines(base, side(), side())
+    }
+}
+
+/** Fails when [merge] leaves a line there less often than one of the sides has it. */
+private fun assertKeepsLines(merge: (base: String, local: String, remote: String) -> String) {
+    val lost = addedLines().filter { sides ->
+        val (base, local, remote) = listOf(sides.base, sides.local, sides.remote).map { it.joinToString("\n\n") }
+        val merged = merge(base, local, remote).split("\n\n")
+        LINES.any { line ->
+            merged.count { it == line } < maxOf(sides.local.count { it == line }, sides.remote.count { it == line })
+        }
+    }
+    val first = lost.firstOrNull()
+    assertTrue(lost.isEmpty(), "${lost.size} lost a line, first ${first?.base} ${first?.local} ${first?.remote}")
+}
+
 class NoteMergeTest {
     @Test fun `a text sent without an answer is merged once`() {
         val wrong = UNANSWERED.mapNotNull { (name, row) ->
@@ -342,6 +392,16 @@ class NoteMergeTest {
     @Test fun `blocks both sides added are kept with the local ones first`() {
         assertEquals(note("A", "Mine", "Theirs"), NoteMerge.merge("A", note("A", "Mine"), note("A", "Theirs")))
         assertEquals(note("A", "Same"), NoteMerge.merge("A", note("A", "Same"), note("A", "Same")))
+    }
+
+    @Test fun `a line is there as often as on the side that added it more often`() {
+        for ((name, row) in ADDED) assertEquals(row.merged, NoteMerge.merge(row.base, row.local, row.remote), name)
+    }
+
+    @Test fun `no line is lost where both sides add lines`() = assertKeepsLines(NoteMerge::merge)
+
+    @Test fun `no line is lost where the text of a refused save is merged`() = assertKeepsLines { base, sent, remote ->
+        NoteMerge.merge(NoteMerge.mergeBase(base, sent, remote), sent, remote)
     }
 
     @Test fun `a block both sides added beside a block both changed is kept once`() {
