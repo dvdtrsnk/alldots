@@ -45,7 +45,7 @@ private val MARKDOWN = ContentType.parse("text/markdown; charset=utf-8")
  * [unanswered] is the text that was sent against [etag] and of which the device does not know whether the server took
  * it; a page that has one has a [local] text too. It is there from before the request goes out until a save of the page
  * is taken, the server's text is merged into the page or the local text is taken out of it. While there is one, the
- * server's page is read before the next save.
+ * server's page is read before the next save. It is kept by [KeptUnanswered].
  *
  * [order] tells which of the copies of one item, one for each tenant it was read in, has the newer [base]: a base that
  * came from the server is put after every copy of the item that is kept then, and typing, a merge of two copies and a
@@ -121,6 +121,7 @@ internal class KeptPages(private val store: OfflineStore) {
     /** The files of the account in use that hold a local text, as they were last written. */
     private val unsentFiles = HashSet<String>()
     private val mutableUnsent = MutableStateFlow(0)
+    private val unanswered = KeptUnanswered(store)
 
     /** How many pages of the account in use hold a text the server does not, of every tenant. */
     val unsent: StateFlow<Int> = mutableUnsent.asStateFlow()
@@ -286,7 +287,7 @@ internal class KeptPages(private val store: OfflineStore) {
 
     /** Removes the page of [itemId] in [space]; called with the store's lock held. */
     fun delete(account: String, itemId: String, space: String?) {
-        deleteFile(store.pageFile(account, keptFileName(space, itemId)))
+        deleteFile(account, keptFileName(space, itemId))
     }
 
     /** [moved] for each of [itemIds], for a caller that does not hold the store's lock. */
@@ -422,12 +423,15 @@ internal class KeptPages(private val store: OfflineStore) {
     fun forgetSpace(account: String, space: String) {
         val prefix = spaceFilePrefix(space)
         listCacheDirectory("${store.root}/$account/$PAGES").filter { it.startsWith(prefix) }
-            .forEach { deleteFile(store.pageFile(account, it)) }
+            .forEach { deleteFile(account, it) }
+        unanswered.deleteAll(account, prefix)
     }
 
-    private fun deleteFile(path: String) {
+    private fun deleteFile(account: String, name: String) {
+        val path = store.pageFile(account, name)
         store.delete(path)
         unsentFiles -= path
+        unanswered.delete(account, name)
     }
 
     /** The pages with a local text the server does not hold yet, each with that text. */
@@ -444,12 +448,18 @@ internal class KeptPages(private val store: OfflineStore) {
     fun removeServerCopies() {
         listCacheDirectory(store.root).forEach { account ->
             listCacheDirectory("${store.root}/$account/$PAGES").forEach { name ->
-                if (read(account, name)?.local == null) deleteCachePath(store.pageFile(account, name))
+                if (read(account, name)?.local == null) {
+                    deleteCachePath(store.pageFile(account, name))
+                    unanswered.delete(account, name)
+                }
             }
         }
     }
 
-    /** Writes the file of [page], whose base came from the server now when it has no order yet. */
+    /**
+     * Writes the file of [page], whose base came from the server now when it has no order yet, and then the one of its
+     * unanswered text, which is not remembered when there is no room for it. Answers whether the page was written.
+     */
     private fun write(account: String, page: KeptPage): Boolean {
         val file = KeptPageFile(
             OFFLINE_FILE_VERSION,
@@ -460,13 +470,14 @@ internal class KeptPages(private val store: OfflineStore) {
             page.local,
             page.space,
             page.order ?: nextOrder(account, page.itemId),
-            page.unanswered,
         )
         val text = store.json.encodeToString(KeptPageFile.serializer(), file)
-        val path = store.pageFile(account, keptFileName(page.space, page.itemId))
+        val name = keptFileName(page.space, page.itemId)
+        val path = store.pageFile(account, name)
         // A file that could not be written still holds what it did.
         val written = store.write(path, text)
         if (written && page.local != null) unsentFiles += path else if (written) unsentFiles -= path
+        if (written) unanswered.write(account, name, page)
         return written
     }
 
@@ -475,7 +486,8 @@ internal class KeptPages(private val store: OfflineStore) {
         val text = readCacheFile(path) ?: return null
         val file = decoded(text)?.takeIf { it.version == OFFLINE_FILE_VERSION && it.account == account }
         if (file == null) deleteCachePath(path)
-        return file?.let { KeptPage(it.itemId, it.base, it.etag, it.local, it.space, it.order, it.unanswered) }
+        return file?.let { KeptPage(it.itemId, it.base, it.etag, it.local, it.space, it.order) }
+            ?.let { it.copy(unanswered = unanswered.textOf(account, name, it)) }
     }
 
     /** The file [text] holds, or `null` when it is not one: a file of another version, or a damaged one. */
@@ -514,7 +526,6 @@ private data class KeptPageFile(
     val local: String? = null,
     val space: String? = null,
     val order: Long = UNORDERED,
-    val unanswered: String? = null,
 )
 
 /**

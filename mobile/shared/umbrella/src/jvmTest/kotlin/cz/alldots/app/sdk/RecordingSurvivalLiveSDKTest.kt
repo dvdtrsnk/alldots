@@ -602,7 +602,9 @@ class RecordingSurvivalLiveSDKTest {
                 val app = app(server, data)
                 until({ "L475" }) { server.personalPosts.size >= 1 }
                 delay(SETTLE_MILLIS)
-                assertEquals(2, app.kept().size, "$status")
+                // A refusal is kept with the time it waits for, and an unavailable server is no refusal.
+                val kept = setOf("bin", "json") + if (status == HttpStatusCode.BadRequest) setOf("wait") else emptySet()
+                assertEquals(kept, app.kept().map { it.extension }.toSet(), "$status")
 
                 val other = InMemorySessionStorage().apply { save(StoredSession(server.url, OTHER_TOKEN)) }
                 server.personalPosts.clear()
@@ -623,7 +625,7 @@ class RecordingSurvivalLiveSDKTest {
                 if (status == HttpStatusCode.BadRequest) {
                     // The server refused it, so it waits for longer than a server that is unavailable.
                     delay(SETTLE_MILLIS)
-                    assertEquals(0 to 2, server.personalPosts.size to app.kept().size, "$status")
+                    assertEquals(0 to kept.size, server.personalPosts.size to app.kept().size, "$status")
                 } else {
                     until({ "back" }) { app.kept().none { it.name.startsWith("n1") } }
                     assertEquals(1, server.personalPosts.size, "$status")

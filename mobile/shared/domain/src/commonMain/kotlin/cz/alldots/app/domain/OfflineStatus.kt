@@ -11,15 +11,10 @@ enum class ChangeKind { CREATED, CHANGED, DELETED, OTHER }
 /**
  * One property that a refused change of a space did not write, since another member wrote it: what the [property] is
  * called, what the change set ([mine]) and what the other member has there ([theirs]). A text is empty for no value;
- * both are `null` for values the device has no words for. With [isNote] both are the stored Markdown of a note, which a
- * person reads through [noteText]; otherwise they are shown as they are.
+ * both are `null` for values the device has no words for. Both are shown as they are: those of a note are the text a
+ * person reads, not its Markdown.
  */
-data class RefusedValue(
-    val property: String,
-    val mine: String?,
-    val theirs: String?,
-    val isNote: Boolean = false,
-)
+data class RefusedValue(val property: String, val mine: String?, val theirs: String?)
 
 /**
  * A change the device made that the server refused: [id] names it for [OfflineStatusSource.retry] and

@@ -23,6 +23,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
@@ -189,7 +190,14 @@ class RecordingOutboxTest {
             assertTrue(File(bin.path.removeSuffix("bin") + "json").delete())
         }
 
-        fun note() = File(directory, "recordings").walkTopDown().single { it.extension == "json" }.readText()
+        fun files() = File(directory, "recordings").walkTopDown().filter { it.isFile }.toList()
+
+        fun note() = files().single { it.extension == "json" }.readText()
+
+        fun rewriteNote(text: String) = files().single { it.extension == "json" }.writeText(text)
+
+        /** The note the take was made with. */
+        fun header() = files().single { it.extension == "bin" }.readLines().first()
     }
 
     private fun eachPlace(test: suspend TestScope.(inSpace: Boolean, place: String?) -> Unit) = runTest {
@@ -291,6 +299,72 @@ class RecordingOutboxTest {
         device.round()
         assertEquals(SentTake("ann", place, EVENT, "audio-1"), device.sent.last(), "$inSpace")
         assertEquals(0, device.kept(), "$inSpace")
+    }
+
+    /** The note as v0.2.2 reads it: one with any other field is damaged to it and never sent. */
+    @Serializable
+    private data class OlderNote(
+        val version: Int,
+        val id: String,
+        val space: String? = null,
+        val eventId: String? = null,
+        val projectId: String? = null,
+        val fileName: String,
+        val mimeType: String,
+        val recordedAt: String,
+    )
+
+    @Test fun `an older app reads a refused take of the person and leaves one of a space alone`() =
+        eachPlace { inSpace, place ->
+            val device = device().apply { signIn("ann") }
+            device.upload = { HttpStatusCode.PayloadTooLarge to "{}" }
+            device.take(inSpace).leave()
+            device.round()
+
+            val note = Json.decodeFromString(OlderNote.serializer(), device.note())
+            val header = Json.decodeFromString(OlderNote.serializer(), device.header())
+            // v0.2.2 deletes a take of a space only when its note has version 1.
+            assertEquals(List(2) { if (inSpace) 2 else 1 }, listOf(note.version, header.version))
+            assertEquals(List(2) { place to EVENT }, listOf(note, header).map { it.space to it.eventId })
+        }
+
+    @Test fun `a take handed over from a space is one an older app sends`() = runTest {
+        val device = device().apply { signIn("ann") }
+        device.creates = false
+        device.upload = { HttpStatusCode.ServiceUnavailable to "{}" }
+        device.take(inSpace = true).handOver()
+        device.round()
+        val note = Json.decodeFromString(OlderNote.serializer(), device.note())
+        assertEquals(Triple(1, null, null), Triple(note.version, note.space, note.eventId))
+    }
+
+    @Test fun `a take kept by an older app or with a field the app does not know is sent`() = runTest {
+        for (change in listOf<(String) -> String>(
+            { it.replace(""""version":2""", """"version":1""") },
+            { it.removeSuffix("}") + ""","later":1}""" },
+        )) {
+            val device = device().apply { signIn("ann") }
+            device.take(inSpace = true)
+            val changed = change(device.note())
+            assertTrue(changed != device.note())
+            device.rewriteNote(changed)
+            val next = device.restarted()
+            next.round()
+            assertEquals(listOf(SentTake("ann", SPACE_A, EVENT, "audio-1")), next.sent)
+            assertEquals(emptyList(), next.files())
+        }
+    }
+
+    @Test fun `the wait of a take goes with it`() = eachPlace { inSpace, _ ->
+        val device = device().apply { signIn("ann") }
+        device.upload = { HttpStatusCode.PayloadTooLarge to "{}" }
+        device.take(inSpace).leave()
+        device.round()
+        assertEquals(setOf("bin", "json", "wait"), device.files().map { it.extension }.toSet(), "$inSpace")
+        device.upload = { HttpStatusCode.Created to "{}" }
+        device.now += 2.hours
+        device.round()
+        assertEquals(emptyList(), device.files(), "$inSpace")
     }
 
     @Test fun `a take the server is busy with goes with the next round and the ones behind it do not wait`() =
