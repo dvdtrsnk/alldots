@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.JournalPeriodType
+import cz.alldots.app.domain.PageWrite
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempChangeKind
 import cz.alldots.app.domain.SempChangeMarks
@@ -558,6 +559,24 @@ class NoteEditorJournalDayTest : NoteEditorTest() {
                 vm.close()
             }
         }
+    }
+
+    @Test fun `a refused text of a blank day that was typed on is on the page once`() = runTest(dispatcher) {
+        val vm = blankDay()
+        pages.writeAnswer = { _, _ -> PageWrite.Refused(FailureKind.REJECTED) }
+        type(vm, listOf("A", "B"))
+        settle()
+        pages.writeAnswer = null
+        pages.failing = "replace"
+        type(vm, listOf("A, more"))
+        settle()
+        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.problemFailure)
+        pages.failing = null
+        found("A\n\nB\n\nFrom the laptop")
+        vm.onAction(NoteEditorAction.Refresh)
+        settle()
+        assertEquals("A, more\n\nB\n\nFrom the laptop", pages.markdown["j1"])
+        vm.close()
     }
 
     @Test fun `what is typed while the page is created and after the merge is shown stays`() = runTest(dispatcher) {
