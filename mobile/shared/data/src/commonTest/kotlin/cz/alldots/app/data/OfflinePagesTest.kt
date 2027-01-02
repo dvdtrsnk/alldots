@@ -22,6 +22,8 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -846,6 +848,94 @@ class OfflinePagesTest {
 
         assertSaved(next, "$PLAN milk and eggs")
     }
+
+    /** The page file as v0.2.2 reads it: one with any other field is damaged to it, and deleted with its text. */
+    @Serializable
+    private data class OlderPageFile(
+        val version: Int,
+        val account: String,
+        val itemId: String,
+        val base: String? = null,
+        val etag: String? = null,
+        val local: String? = null,
+        val space: String? = null,
+        val order: Long = 0,
+    )
+
+    @Test fun `an older app reads the page whose save was not answered with its text`() = runTest {
+        val layer = layer()
+        savedWithoutAnswer(layer, "$PLAN milk")
+        assertEquals("$PLAN milk", kept(layer)?.unanswered)
+
+        val file = Json.decodeFromString(OlderPageFile.serializer(), readCacheFile(pagePath(layer)).orEmpty())
+
+        assertEquals(OlderPageFile(1, account, "p1", PLAN, "\"v1\"", "$PLAN milk", order = 1), file)
+    }
+
+    @Test fun `a page file with a field the app does not know keeps its text`() = runTest {
+        val layer = layer()
+        savedWithoutAnswer(layer, "$PLAN milk")
+        val text = readCacheFile(pagePath(layer)).orEmpty()
+        assertTrue(writeCacheFile(pagePath(layer), text.removeSuffix("}") + ""","later":1}"""))
+
+        assertEquals("$PLAN milk", kept(layer())?.local)
+    }
+
+    @Test fun `an unanswered text counts only beside the version and the local text it was sent with`() = runTest {
+        val page = KeptPage("p1", PLAN, "\"v1\"", "$PLAN milk", unanswered = "$PLAN milk")
+        val answered = page.copy(unanswered = null)
+        for (left in listOf(answered.copy(etag = "\"v2\""), answered.copy(local = null))) {
+            // Without a layer, which would send the page in the background.
+            val store = OfflineStore(newTestDirectory(), StandardTestDispatcher(testScheduler))
+            val path = "${store.root}/$account/unanswered/${keptFileName(null, "p1")}"
+            store.pages.keep(account, page)
+            assertEquals("$PLAN milk", store.pages.page(account, "p1", null)?.unanswered)
+            val remembered = readCacheFile(path).orEmpty()
+            store.pages.keep(account, left)
+            assertNull(readCacheFile(path))
+
+            // The app ended between the two files, or an older app wrote the page.
+            assertTrue(writeCacheFile(path, remembered))
+
+            assertNull(store.pages.page(account, "p1", null)?.unanswered, "$left")
+        }
+    }
+
+    @Test fun `no unanswered text stays when its page goes`() = runTest {
+        val page = KeptPage("p1", PLAN, "\"v1\"", "$PLAN milk", FIRST_SPACE, unanswered = "$PLAN milk")
+        val removals = listOf<OfflineStore.() -> Unit>(
+            { pages.delete(account, "p1", FIRST_SPACE) },
+            { pages.forgetSpace(account, FIRST_SPACE) },
+            {
+                // An older app deleted the page alone.
+                deleteCachePath("$root/$account/pages/${keptFileName(FIRST_SPACE, "p1")}")
+                pages.forgetSpace(account, FIRST_SPACE)
+            },
+        )
+        for (remove in removals) {
+            val store = OfflineStore(newTestDirectory(), StandardTestDispatcher(testScheduler))
+            store.pages.keep(account, page)
+            val directory = "${store.root}/$account/unanswered"
+            assertEquals(1, listCacheDirectory(directory).size)
+            store.using(account, keeping = true) { store.remove() }
+            assertEquals(emptyList(), listCacheDirectory(directory))
+        }
+    }
+
+    @Test fun `an unanswered text that cannot be written leaves none of an earlier save`() = runTest {
+        val store = OfflineStore(newTestDirectory(), StandardTestDispatcher(testScheduler))
+        val page = KeptPage("p1", PLAN, "\"v1\"", "$PLAN milk", unanswered = "$PLAN milk")
+        val newer = page.copy(unanswered = "$PLAN milk and eggs")
+        for ((hasRoom, expected) in listOf(true to newer.unanswered, false to null)) {
+            KeptUnanswered(store).write(account, "p1", page)
+            val files = KeptUnanswered(store) { path, text -> hasRoom && writeCacheFile(path, text) }
+            files.write(account, "p1", newer)
+            assertEquals(expected, files.textOf(account, "p1", newer))
+        }
+    }
+
+    private fun pagePath(layer: OfflineLayer) =
+        "${layer.store.root}/$account/pages/${keptFileName(null, "p1")}"
 
     @Test fun `a stored text and what another device wrote after it are both there once`() = runTest {
         val rows = mapOf(

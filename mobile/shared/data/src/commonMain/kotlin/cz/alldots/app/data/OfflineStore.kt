@@ -88,7 +88,16 @@ internal class OfflineStore(
     /** The data directory the store keeps its `offline` directory in. */
     val directory = directory.trimEnd('/')
     val root = "${this.directory}/$ROOT"
-    val json = Json { encodeDefaults = true }
+
+    /**
+     * How every kept file is written and read. A field the app does not know is skipped: an unreadable file is taken
+     * for none, and what the person wrote would go with it. The releases up to v0.2.2 refuse such a file, so what they
+     * do not know stays out of the files they read.
+     */
+    val json = Json {
+        encodeDefaults = true
+        ignoreUnknownKeys = true
+    }
     private val lock = Mutex()
 
     /** The account the memory of the parts belongs to. */

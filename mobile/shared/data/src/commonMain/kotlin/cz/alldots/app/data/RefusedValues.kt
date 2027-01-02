@@ -4,6 +4,7 @@ import cz.alldots.app.core.ItemKind
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.RefusedValue
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.noteText
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
@@ -25,23 +26,22 @@ private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Au
 
 /**
  * One property a refused change of a space did not write, as the device keeps it: what the property is called, what the
- * change set ([mine]) and what another member has there ([theirs]), as [RefusedValue] says them. A value kept without
- * [isNote] is no note.
+ * change set ([mine]) and what another member has there ([theirs]), as [RefusedValue] says them.
  */
 @Serializable
 internal data class KeptRefusedValue(
     val property: String,
     val mine: String? = null,
     val theirs: String? = null,
-    val isNote: Boolean = false,
 ) {
-    fun toDomain() = RefusedValue(property, mine, theirs, isNote)
+    fun toDomain() = RefusedValue(property, mine, theirs)
 }
 
 /**
  * The values [request] did not write over the ones [replaced] another member has in [item], the item as it was just
  * read, in words: named by the kept schema of the space, on the clock of the space and in the language of the person of
- * [account]. A property the kept schema does not name is left out.
+ * [account]. A property the kept schema does not name is left out, and a note is the text a person reads of
+ * its Markdown ([noteText]).
  */
 internal suspend fun OfflineStore.refusedValues(
     account: String,
@@ -58,13 +58,14 @@ internal suspend fun OfflineStore.refusedValues(
     return replaced.keys.mapNotNull { key ->
         val property = database.properties.firstOrNull { it.names(key) }?.takeIf { it.name.isNotBlank() }
         property?.let {
-            val mine = words.of(it, change[key] ?: JsonNull)
-            val other = words.of(it, theirs[key] ?: JsonNull)
+            val shown: (String) -> String = { text -> if (it.key == WorkKeys.DESCRIPTION) noteText(text) else text }
+            val mine = words.of(it, change[key] ?: JsonNull)?.let(shown)
+            val other = words.of(it, theirs[key] ?: JsonNull)?.let(shown)
             // One value alone would leave the person to guess the other.
             if (mine == null || other == null) {
                 KeptRefusedValue(it.name)
             } else {
-                KeptRefusedValue(it.name, mine, other, isNote = it.key == WorkKeys.DESCRIPTION)
+                KeptRefusedValue(it.name, mine, other)
             }
         }
     }

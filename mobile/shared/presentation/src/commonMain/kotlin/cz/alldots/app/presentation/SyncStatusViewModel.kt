@@ -6,7 +6,6 @@ import cz.alldots.app.core.InboxItemRefusal
 import cz.alldots.app.domain.ChangeKind
 import cz.alldots.app.domain.OfflineStatusSource
 import cz.alldots.app.domain.RefusedChange
-import cz.alldots.app.domain.RefusedValue
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.noteText
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -145,15 +144,10 @@ private fun RefusedChange.toRow() = RefusedChangeRow(
     },
     reason = reason,
     inboxItem = inboxItem,
-    values = values.map { it.toRow() },
+    values = values.map { RefusedValueRow(it.property, it.mine, it.theirs) },
     text = text?.let(::noteText)?.ifEmpty { null },
     canRetry = canRetry,
 )
-
-private fun RefusedValue.toRow(): RefusedValueRow {
-    val shown: (String) -> String = { if (isNote) noteText(it) else it }
-    return RefusedValueRow(property, mine?.let(shown), theirs?.let(shown))
-}
 
 /** How long the connection must stay lost before the window says it is offline. */
 private val OFFLINE_GRACE = 1.seconds
